@@ -1178,6 +1178,12 @@ foreach(var item in new[]{("Bottom_Plate_240mm_240mm.dxf",366,122),
         Directory.CreateDirectory(manufacturingAuditDir);
         // Preserve original entity ordering and full analytic parameters.
         // No DXF re-export or flattening is involved in this comparison.
+        var assembly=MixedContourAssembler.Assemble(imported.Document.Shapes,0.0001);
+        var topology=PreviewContourTopology.Analyze(assembly.ClosedPaths);
+        File.WriteAllText(Path.Combine(manufacturingAuditDir,item.Item1+".topology.json"),
+            JsonSerializer.Serialize(new { assembly.Complete, assembly.Warnings,
+                topology.IsValid, topology.NetAreaMm2, topology.Rings, topology.Issues }));
+        Assert(!topology.CanStartMachine,"Topology inspection never authorizes machine movement");
         var auditRows=imported.Document.Shapes.Select(shape=>shape switch
         {
             DxfLine l => new { Type="LINE", Layer=l.Layer, Values=new[]{l.Start.X,l.Start.Y,l.End.X,l.End.Y} },

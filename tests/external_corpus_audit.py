@@ -138,6 +138,28 @@ def verify_manufacturing_examples():
                 assert abs(actual_length - reference_length) <= 1e-7, (name, index, "arc length")
         print(f"{name}: independent per-entity coordinate/radius/angle audit PASS; "
               f"{len(rows)} shapes; max parameter difference {max_error:.12g}")
+        # Independently reconstruct XY edges using ezdxf and GEOS.
+        # Snap endpoints at the declared join tolerance; never repair or
+        # silently drop dangling/duplicate edges in order to pass.
+        from shapely.geometry import LineString
+        from shapely.ops import polygonize_full
+        from ezdxf import path as dxfpath
+        lines = []
+        for entity in xy:
+            if entity.dxftype() == "LINE":
+                pts = [entity.dxf.start, entity.dxf.end]
+            else:
+                pts = list(dxfpath.make_path(entity).flattening(0.0001, segments=8))
+            coords = [(round(v.x, 4), round(v.y, 4)) for v in pts]
+            lines.append(LineString(coords))
+        polygons, cuts, dangles, invalid = polygonize_full(lines)
+        core = json.loads((audit_dir / (name + ".topology.json")).read_text(encoding="utf-8-sig"))
+        print(f"{name}: independent topology observation: GEOS faces={len(polygons.geoms)}, "
+              f"cuts={len(cuts.geoms)}, dangles={len(dangles.geoms)}, invalid={len(invalid.geoms)}; "
+              f"core complete={core['Complete']}, valid={core['IsValid']}, rings={len(core['Rings'])}, "
+              f"issues={core['Warnings'] + core['Issues']}")
+        # Exploratory observation only: the source remains a rejected 3D
+        # export. Do not equate polygonized faces with material net area.
         bounds = bbox.extents(model, fast=False)
         dimensions = sorted([bounds.size.x, bounds.size.y])
         assert all(math.isfinite(v) and v > 0 for v in dimensions), name
