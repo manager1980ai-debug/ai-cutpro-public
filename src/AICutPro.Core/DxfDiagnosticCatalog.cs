@@ -110,6 +110,12 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp ClassifyGeometry(string issue)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(issue);
+        // The contour assembler appends these fixed reasons after the layer
+        // name. Classify them before scanning words that may occur in that name.
+        if (issue.EndsWith("Branching segment graph.", StringComparison.Ordinal))
+            return ByCode("GEO-3002");
+        if (issue.EndsWith("Open chain in segment graph.", StringComparison.Ordinal))
+            return ByCode("GEO-3001");
         if (issue.Contains("Open chain", StringComparison.OrdinalIgnoreCase) ||
             issue.Contains("Incomplete contour", StringComparison.OrdinalIgnoreCase) ||
             issue.Contains("Open, degenerate", StringComparison.OrdinalIgnoreCase) ||

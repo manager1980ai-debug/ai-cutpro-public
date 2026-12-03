@@ -169,6 +169,22 @@ foreach (var (issue, code) in geometryCases)
 Assert(DxfDiagnosticCatalog.All.Count(e => e.Code.StartsWith("GEO-", StringComparison.Ordinal)) == 5,
        "Geometry diagnostic catalogue contains exactly five new entries");
 
+// End-to-end geometry warnings must distinguish an open path from a branch.
+var branchShapes = new DxfShape[]
+{
+    new DxfLine("Open chain: test", new Point2(0, 0), new Point2(10, 0)),
+    new DxfLine("Open chain: test", new Point2(10, 0), new Point2(20, 0)),
+    new DxfLine("Open chain: test", new Point2(10, 0), new Point2(10, 10))
+};
+var branchPreview = MixedContourAssembler.Assemble(branchShapes);
+Assert(!branchPreview.Complete && branchPreview.ClosedPaths.Count == 0 &&
+       DxfDiagnosticCatalog.ClassifyGeometry(branchPreview.Warnings.Single()).Code == "GEO-3002",
+       "A branch must not give open-cut assignment guidance, even with those words in the layer name");
+var openPreview = MixedContourAssembler.Assemble(branchShapes.Take(2).ToArray());
+Assert(!openPreview.Complete && openPreview.ClosedPaths.Count == 0 &&
+       DxfDiagnosticCatalog.ClassifyGeometry(openPreview.Warnings.Single()).Code == "GEO-3001",
+       "A simple open chain retains its own diagnostic without loosening contour validation");
+
 // Project format: round trip, unsupported versions, and malformed dimensions.
 var project = CutProject.CreateDefault() with
 {

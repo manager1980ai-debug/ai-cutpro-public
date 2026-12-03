@@ -176,8 +176,10 @@ public static class MixedContourAssembler
                     incident[links[i].A].Add(i);
                     incident[links[i].B].Add(i);
                 }
+                if(incident.Any(es=>es.Count>2))
+                    throw new FormatException("Branching segment graph.");
                 if(incident.Any(es=>es.Count!=2))
-                    throw new FormatException("Open chain or branching segment graph.");
+                    throw new FormatException("Open chain in segment graph.");
                 var visited=new bool[edges.Count];
                 for(int first=0;first<edges.Count;first++)
                 {
