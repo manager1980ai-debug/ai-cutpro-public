@@ -399,6 +399,20 @@ Assert(auditExportBlocked && auditEditBlocked && auditSerializeBlocked &&
            .SequenceEqual(partialBytes),
        "Partial-source inspection is read-only; no editable/exportable reconstruction");
 
+// The GUI edits History.Current, not the parser's raw return value.
+var readOnlyHistory = new DxfPreviewHistory(partialWithFilteredWarnings);
+Assert(readOnlyHistory.Current.ReadAudit == partialWithFilteredWarnings.ReadAudit &&
+       readOnlyHistory.Current.Warnings.Count == 0,
+       "Defensive history copies preserve the typed read audit independently of prose");
+bool blockedFromPartial = false, blockedToPartial = false;
+var completeHistory = new DxfPreviewHistory(completeEof);
+try { readOnlyHistory.Push(completeEof); }
+catch (FormatException) { blockedFromPartial = true; }
+try { completeHistory.Push(partialWithFilteredWarnings); }
+catch (FormatException) { blockedToPartial = true; }
+Assert(blockedFromPartial && blockedToPartial && !readOnlyHistory.CanUndo && !completeHistory.CanUndo,
+       "Partial DXF is not an edit base or an admissible edited snapshot");
+
 // Exact duplicate repair is offered only if no guessing or snapping is needed.
 string[] repairLines =
 [
@@ -410,7 +424,7 @@ string[] repairLines =
     "0","LINE","8","CUT","10","0","20","0","11","100","21","0"
 ];
 var repairSource = DxfReader.Parse(SafeEntityDxf(repairLines));
-var repairProposal = PreviewDuplicateLineRepair.Propose(repairSource, 0.01);
+var repairProposal = PreviewDuplicateLineRepair.Propose(new DxfPreviewHistory(repairSource).Current, 0.01);
 Assert(repairProposal.Removed == 2 && repairSource.Shapes.Count == 6 &&
        repairProposal.Document.Shapes.SequenceEqual(repairSource.Shapes.Take(4)),
        "Repair preserves the first LINE, its orientation, layer and exact coordinates");
@@ -419,7 +433,9 @@ Assert(Math.Abs(PreviewContourTopology.Analyze(repairedRings, 0.01).NetAreaMm2 -
        "Repaired contour has the exact expected area");
 var repairHistory = new DxfPreviewHistory(repairSource);
 repairHistory.Push(repairProposal.Document);
-Assert(repairHistory.Undo().Shapes.Count == 6 && repairHistory.Redo().Shapes.Count == 4,
+Assert(repairHistory.Undo().ReadAudit == repairSource.ReadAudit &&
+       repairHistory.Redo().ReadAudit == repairProposal.Document.ReadAudit &&
+       repairHistory.Current.Shapes.Count == 4,
        "Deduplication is one reversible document edit");
 bool RefusesRepair(DxfImportResult doc)
 {

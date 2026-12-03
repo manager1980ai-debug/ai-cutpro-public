@@ -30,6 +30,7 @@ public sealed class DxfPreviewHistory
     {
         ArgumentNullException.ThrowIfNull(workspace);
         // Opening and closing the editor without changes must not discard redo.
+        RequireEditableSnapshot(_states[_index]);
         if (CurrentWorkspace == workspace)
             return;
         _workspaces[_index] = workspace;
@@ -76,7 +77,9 @@ public sealed class DxfPreviewHistory
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(lengths);
+        RequireEditableSnapshot(_states[_index]);
         var clone=Snapshot(verifiedEdit);
+        RequireEditableSnapshot(clone);
         if(rules.Count>PreviewPersistentAxisConstraints.MaximumRules)
             throw new FormatException("Too many persistent axis constraints.");
         if(lengths.Count>PreviewPersistentLengthConstraints.MaximumRules)
@@ -116,6 +119,12 @@ public sealed class DxfPreviewHistory
         return Current;
     }
 
+    private static void RequireEditableSnapshot(DxfImportResult document)
+    {
+        if (document.ReadAudit is { DiagnosticOnly: true })
+            throw new FormatException("Неполный DXF доступен только для диагностики.");
+    }
+
     private static DxfImportResult Snapshot(DxfImportResult source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -134,6 +143,6 @@ public sealed class DxfPreviewHistory
             },
             _ => throw new FormatException("Unsupported shape in DXF history.")
         }).ToArray();
-        return new DxfImportResult(shapes, source.Warnings.ToArray(), source.InsUnits);
+        return source with { Shapes = shapes, Warnings = source.Warnings.ToArray() };
     }
 }

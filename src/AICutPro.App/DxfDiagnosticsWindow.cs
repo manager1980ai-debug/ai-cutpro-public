@@ -12,7 +12,10 @@ namespace AICutPro.App;
 /// Read-only, offline diagnostic report for the last DXF import attempt.
 /// No automatic repair or cutting approval is exposed by this window.
 /// </summary>
-public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage, string? Layer = null);
+public enum DxfDiagnosticSeverity { Error, Warning, Information }
+
+public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
+    DxfDiagnosticSeverity Severity, string? Layer = null);
 
 public sealed class DxfDiagnosticsWindow : Window
 {
@@ -37,31 +40,50 @@ public sealed class DxfDiagnosticsWindow : Window
             Text = "Диагностика и советы работают без ИИ и интернета. Исправления не применяются автоматически. Резка запрещена.",
             TextWrapping = Avalonia.Media.TextWrapping.Wrap
         };
-        var list = new ListBox
-        {
-            ItemsSource = findings.Select(f =>
-                new ListBoxItem
-                {
-                    Content = $"{f.Help.Code}: {f.Help.TitleRu}" + (f.Layer is null ? "" : $" (слой {f.Layer})"),
-                    Tag = f
-                }).ToList()
-        };
         _details = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var list = new ListBox();
+        var counts = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+
+        void SetFilter(DxfDiagnosticSeverity? severity)
+        {
+            var visible = findings.Where(f => severity is null || f.Severity == severity).ToArray();
+            list.ItemsSource = visible.Select(f => new ListBoxItem
+            {
+                Content = $"{f.Help.Code}: {f.Help.TitleRu}" +
+                    (f.Layer is null ? "" : $" (слой {f.Layer})"),
+                Tag = f
+            }).ToArray();
+            counts.Text = $"Показано: {visible.Length} из {findings.Count}.";
+            if (visible.Length > 0)
+            {
+                list.SelectedIndex = 0;
+                ShowDetails(visible[0]);
+            }
+            else
+                _details.Text = findings.Count == 0
+                    ? "Пока нет диагностических записей. Откройте DXF для проверки. " +
+                      "Отсутствие сообщений само по себе не означает допуска к резке."
+                    : "В выбранной категории нет записей. Откройте «Все», чтобы увидеть полный отчёт.";
+        }
+        void AddFilter(string label, DxfDiagnosticSeverity? severity)
+        {
+            var count = severity is null ? findings.Count : findings.Count(x => x.Severity == severity);
+            var button = new Button { Content = $"{label} ({count})" };
+            button.Click += (_, _) => SetFilter(severity);
+            filters.Children.Add(button);
+        }
+        AddFilter("Все", null);
+        AddFilter("Ошибки", DxfDiagnosticSeverity.Error);
+        AddFilter("Предупреждения", DxfDiagnosticSeverity.Warning);
+        AddFilter("Сведения", DxfDiagnosticSeverity.Information);
 
         var grid = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("300,*")
         };
-        var left = new StackPanel { Spacing = 8 };
-        left.Children.Add(new TextBlock
-        {
-            Text = "Найденные ошибки и предупреждения",
-            FontWeight = Avalonia.Media.FontWeight.SemiBold,
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap
-        });
-        left.Children.Add(list);
-        Grid.SetColumn(left, 0);
-        grid.Children.Add(left);
+        Grid.SetColumn(list, 0);
+        grid.Children.Add(list);
 
         var right = new ScrollViewer { Content = _details, Margin = new Thickness(16, 0, 0, 0) };
         Grid.SetColumn(right, 1);
@@ -74,6 +96,8 @@ public sealed class DxfDiagnosticsWindow : Window
         var heading = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 16) };
         heading.Children.Add(title);
         heading.Children.Add(safety);
+        heading.Children.Add(filters);
+        heading.Children.Add(counts);
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
         DockPanel.SetDock(close, Dock.Bottom);
@@ -86,18 +110,20 @@ public sealed class DxfDiagnosticsWindow : Window
             if (list.SelectedItem is ListBoxItem { Tag: DxfDiagnosticFinding finding })
                 ShowDetails(finding);
         };
-        if (findings.Count > 0)
-            list.SelectedIndex = 0;
-        else
-            _details.Text = "Пока нет диагностических записей. Откройте DXF для проверки. " +
-                            "Отсутствие сообщений само по себе не означает допуска к резке.";
+        SetFilter(null);
     }
 
     private void ShowDetails(DxfDiagnosticFinding finding)
     {
         var help = finding.Help;
+        var severity = finding.Severity switch
+        {
+            DxfDiagnosticSeverity.Error => "Ошибка: проверка не пройдена",
+            DxfDiagnosticSeverity.Warning => "Предупреждение",
+            _ => "Сведения, не разрешение на резку"
+        };
         _details.Text =
-            $"Код: {help.Code}\n" +
+            $"Код: {help.Code}\nКатегория: {severity}\n" +
             $"Проблема: {help.TitleRu}\n" +
             (finding.Layer is null ? "Слой: не установлен\n" : $"Слой: {finding.Layer}\n") +
             "Координаты проблемы: не определены\n\n" +

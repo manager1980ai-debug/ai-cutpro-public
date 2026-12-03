@@ -341,6 +341,22 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("Populated report lacks code DXF-1005")
         if not any("Как исправить:" in t for t in texts):
             raise RuntimeError("Populated report lacks repair guidance")
+        def diagnostic_filter(prefix, show_code, hide_code):
+            matches = [b for b in report.descendants(control_type="Button")
+                       if b.window_text().startswith(prefix)]
+            if len(matches) != 1:
+                raise RuntimeError("Missing unique diagnostic filter: " + prefix)
+            matches[0].iface_invoke.Invoke()
+            for _ in range(25):
+                labels = [x.window_text() for x in report.descendants()]
+                if any(show_code in x for x in labels) and not any(hide_code in x for x in labels):
+                    return
+                time.sleep(0.2)
+            raise RuntimeError("Diagnostic filter did not isolate " + show_code)
+
+        diagnostic_filter("Сведения (1)", "DXF-2001", "DXF-1005")
+        diagnostic_filter("Ошибки (", "DXF-1005", "DXF-2001")
+        print("GUI DXF severity filters PASS: errors and information isolated")
         next(b for b in report.descendants(control_type="Button")
              if b.window_text() == "Закрыть").iface_invoke.Invoke()
         for _ in range(30):

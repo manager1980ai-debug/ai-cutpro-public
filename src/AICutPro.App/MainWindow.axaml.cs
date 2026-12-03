@@ -779,20 +779,27 @@ public partial class MainWindow : Window
             // mistake a readable DXF for an approved manufacturing profile.
             var geometryIssues = fullDiagnosticIssues
                 .Distinct(StringComparer.Ordinal).ToArray();
-            _dxfDiagnostics = geometryIssues
-                .Select(issue => new DxfDiagnosticFinding(
-                    DxfDiagnosticCatalog.ClassifyGeometry(issue), issue,
-                    DxfDiagnosticCatalog.KnownIssueLayer(issue, imported.Shapes))).ToArray();
+            var blocking = gate.BlockingIssues.ToHashSet(StringComparer.Ordinal);
+            var findings = geometryIssues.Select(issue => new DxfDiagnosticFinding(
+                DxfDiagnosticCatalog.ClassifyGeometry(issue), issue,
+                blocking.Contains(issue) ? DxfDiagnosticSeverity.Error : DxfDiagnosticSeverity.Warning,
+                DxfDiagnosticCatalog.KnownIssueLayer(issue, imported.Shapes))).ToList();
             if (partialAudit is not null)
-                _dxfDiagnostics = [new DxfDiagnosticFinding(
-                    DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu()), .._dxfDiagnostics];
+                findings.Insert(0, new DxfDiagnosticFinding(
+                    DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
+                    DxfDiagnosticSeverity.Error));
+            findings.Add(new DxfDiagnosticFinding(
+                DxfDiagnosticCatalog.ByCode("DXF-2001"),
+                encodingNote.Trim() + $" Объектов в предпросмотре: {imported.Shapes.Count}.",
+                DxfDiagnosticSeverity.Information));
+            _dxfDiagnostics = findings;
             if (geometryIssues.Length > 0)
             {
                 StatusText.Text += " Диагностика: " +
                     string.Join(" | ", geometryIssues.Take(3)
                         .Select(DxfDiagnosticCatalog.ExplainGeometryRu));
                 if (geometryIssues.Length > 3)
-                    StatusText.Text += $" (ещё {geometryIssues.Length - 3} замечаний; полная панель диагностики в разработке).";
+                    StatusText.Text += $" (ещё {geometryIssues.Length - 3} замечаний; см. панель диагностики).";
             }
             RenderSheet();
         }
@@ -803,7 +810,8 @@ public partial class MainWindow : Window
     {
         _dxfDiagnostics =
         [
-            new DxfDiagnosticFinding(DxfDiagnosticCatalog.Classify(ex), ex.Message)
+            new DxfDiagnosticFinding(DxfDiagnosticCatalog.Classify(ex), ex.Message,
+                DxfDiagnosticSeverity.Error)
         ];
         StatusText.Text = "Не удалось прочитать DXF. " + DxfDiagnosticCatalog.ExplainRu(ex) +
                           " Откройте «Диагностика DXF (все замечания)» для подробностей.";
