@@ -2111,6 +2111,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Размеры не приняты: лист должен помещаться на столе станка.";
             return;
         }
+        _project = _project with { Sheet = requested.MaterialSheet, VirtualTable = requested.Table };
         _workspace = requested;
         _virtualMachine = VirtualMachine.Create(requested);
         HeadXBox.Text = HeadYBox.Text = HeadZBox.Text = "0";
@@ -2317,12 +2318,7 @@ public partial class MainWindow : Window
     {
         // Commit only after both project and workspace checks succeed.
         CutProjectSerializer.Validate(candidate);
-        var table = _workspace.Table;
-        if (candidate.Sheet.WidthMm > table.WidthMm ||
-            candidate.Sheet.HeightMm > table.HeightMm)
-            table = new Sheet(Math.Max(table.WidthMm, candidate.Sheet.WidthMm),
-                              Math.Max(table.HeightMm, candidate.Sheet.HeightMm));
-        var workspace = new WorkspaceGeometry(table, candidate.Sheet);
+        var workspace = candidate.ResolveVirtualWorkspace();
         if (workspace.Validate().Count > 0)
             throw new FormatException("Размер листа не помещается в виртуальном столе.");
         var preview = ShelfNester.Arrange(candidate.Sheet, candidate.Parts);

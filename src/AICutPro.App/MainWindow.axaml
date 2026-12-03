@@ -50,8 +50,8 @@
           <Button Content="Сохранить проект (.json)" Click="SaveProjectClicked"/>
           <TextBlock Text="Проект сохраняет параметры деталей и листа. При активном DXF сохранение из этого блока не допускается до интеграции назначений и редактора." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <TextBlock Text="Размер стола станка, мм" Foreground="#E8F4FF" FontWeight="Bold"/>
-          <TextBox x:Name="TableWidthBox" Text="4000" Watermark="Ширина стола"/>
-          <TextBox x:Name="TableHeightBox" Text="2000" Watermark="Высота стола"/>
+          <TextBox x:Name="TableWidthBox" AutomationProperties.AutomationId="TableWidthBox" Text="4000" Watermark="Ширина стола"/>
+          <TextBox x:Name="TableHeightBox" AutomationProperties.AutomationId="TableHeightBox" Text="2000" Watermark="Высота стола"/>
           <TextBlock Text="Размер листа, мм" Foreground="#E8F4FF" FontWeight="Bold"/>
           <TextBox x:Name="SheetWidthBox" Text="3000" Watermark="Ширина листа"/>
           <TextBox x:Name="SheetHeightBox" Text="1500" Watermark="Высота листа"/>

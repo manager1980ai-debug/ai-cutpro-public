@@ -5370,6 +5370,47 @@ Assert(editedRoundtrip == editedProject ||
         editedRoundtrip.ThicknessMm == editedProject.ThicknessMm),
     "Project edit/JSON roundtrip preserves both first and additional parts");
 
+// A3: independently stored table dimensions must survive the actual file codec.
+{
+    var legacy = CutProject.CreateDefault() with { Sheet = new Sheet(5500, 1700) };
+    var custom = legacy with { VirtualTable = new Sheet(6200, 2300) };
+    var legacyJson = CutProjectSerializer.Serialize(legacy);
+    Assert(!legacyJson.Contains("\"VirtualTable\"") &&
+           CutProjectSerializer.Deserialize(legacyJson).ResolveVirtualWorkspace().Table ==
+               new Sheet(5500, 2000),
+           "Legacy project uses default dimensions expanded for its own sheet only");
+    var a3Path = Path.Combine(Path.GetTempPath(), $"aicutpro-a3-{Guid.NewGuid():N}.json");
+    try
+    {
+        CutProjectFile.Save(a3Path, custom);
+        var loaded = CutProjectSerializer.Deserialize(File.ReadAllText(a3Path));
+        Assert(loaded.VirtualTable == new Sheet(6200, 2300) &&
+               loaded.ResolveVirtualWorkspace() == new WorkspaceGeometry(
+                   new Sheet(6200, 2300), new Sheet(5500, 1700)) &&
+               CutProjectSerializer.Deserialize(legacyJson).ResolveVirtualWorkspace().Table ==
+                   new Sheet(5500, 2000),
+               "Reopening an explicit job and then a legacy job does not leak workspace state");
+        var json = File.ReadAllText(a3Path);
+        Assert(!json.Contains("WorkOrigin") && !json.Contains("Head") && !json.Contains("Motion"),
+               "Table persistence does not serialize virtual head/controller state");
+        foreach (var invalidTable in new[] {
+            new Sheet(5499,2300), new Sheet(6200,1699), new Sheet(6200,0),
+            new Sheet(double.NaN,2300), new Sheet(100001,2300) })
+        {
+            bool refused = false;
+            try { CutProjectFile.Save(a3Path, custom with { VirtualTable = invalidTable }); }
+            catch (FormatException) { refused = true; }
+            Assert(refused && File.ReadAllText(a3Path) == json,
+                   "Invalid explicit table never overwrites the existing project file");
+        }
+        bool invalidRead = false;
+        try { _ = CutProjectSerializer.Deserialize(json.Replace("6200", "5499")); }
+        catch (FormatException) { invalidRead = true; }
+        Assert(invalidRead, "Opening invalid stored dimensions fails without expanding an explicit table");
+    }
+    finally { File.Delete(a3Path); }
+}
+
 // The GUI fixture is emitted from the validated public project codec,
  // never hand-assembled JSON. It is disposable CI data, not a repo asset.
 var projectFixtureDirectory = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");

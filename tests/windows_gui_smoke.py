@@ -98,6 +98,26 @@ def probe_project_picker_roundtrip(window):
             raise RuntimeError("Native picker did not close after keyboard submission")
         return True
 
+    def wait_table(width, height):
+        expected = f"Стол: {width} × {height} мм"
+        for _ in range(40):
+            if any(expected in w.window_text()
+                   for w in window.descendants(control_type="Text")):
+                return
+            time.sleep(0.2)
+        raise RuntimeError("Virtual table did not update: " + expected)
+
+    def set_table(width, height):
+        for automation_id, value in (("TableWidthBox", width), ("TableHeightBox", height)):
+            candidates = [e for e in window.descendants(control_type="Edit")
+                          if e.element_info.automation_id == automation_id]
+            if len(candidates) != 1:
+                raise RuntimeError("Virtual table field missing: " + automation_id)
+            candidates[0].iface_value.SetValue(str(value))
+        button_named("Применить размеры").iface_invoke.Invoke()
+        wait_table(width, height)
+
+    set_table(5200, 2400)
     if not use_picker("Сохранить проект (.json)", {"save", "сохранить"}, cancel=True):
         raise RuntimeError("Native Save cancellation could not be verified")
     if target.exists():
@@ -119,6 +139,8 @@ def probe_project_picker_roundtrip(window):
     print("Native Save produced requested file: " + str(target))
     if saved["FormatVersion"] != 1 or not saved["Parts"]:
         raise RuntimeError("Saved project JSON is missing required fields")
+    if saved.get("VirtualTable") != {"WidthMm": 5200, "HeightMm": 2400}:
+        raise RuntimeError("Native Save omitted the applied virtual table dimensions")
     original_bytes = target.read_bytes()
     # A different valid project makes unintended adoption observable.
     alternate = target.with_name("a1_cancel_open_alternate.json")
@@ -137,11 +159,14 @@ def probe_project_picker_roundtrip(window):
         target = original_target
         alternate.unlink(missing_ok=True)
     print("GUI native project cancellation PASS: Save created no file; Open did not adopt alternate project")
+    set_table(6100, 3100)
     if not use_picker("Открыть проект (.json)", {"open", "открыть"}):
         return
     for _ in range(30):
         labels = [x.window_text() for x in window.descendants(control_type="Text")]
         if any("открыт:" in t and "детал" in t for t in labels):
+            wait_table(5200, 2400)
+            print("GUI virtual table Save/Open PASS: 5200 × 2400 restored over 6100 × 3100")
             print("GUI native project Save/Open pickers PASS: real JSON roundtrip")
             return
         time.sleep(0.2)

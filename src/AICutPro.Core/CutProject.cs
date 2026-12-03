@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AICutPro.Core;
 
@@ -12,13 +13,28 @@ public sealed record CutProject(
     List<Part> Parts,
     string Material,
     double ThicknessMm,
-    CutProjectDxfWorkspace? DxfWorkspace = null)
+    CutProjectDxfWorkspace? DxfWorkspace = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Sheet? VirtualTable = null)
 {
     public const int CurrentFormatVersion = 1;
 
     public static CutProject CreateDefault() =>
         new(CurrentFormatVersion, "Новый проект", new Sheet(3000, 1500),
             [new Part("Кронштейн", 180, 220, 10)], "Не задан", 1);
+
+    /// <summary>
+    /// Legacy projects never inherit another job's table. If necessary,
+    /// expand the default to fit the legacy sheet, not a stored explicit table.
+    /// No head position, work origin or controller state is serialized.
+    /// </summary>
+    public WorkspaceGeometry ResolveVirtualWorkspace()
+    {
+        var defaultTable = WorkspaceGeometry.Default.Table;
+        var table = VirtualTable ?? new Sheet(Math.Max(defaultTable.WidthMm, Sheet.WidthMm),
+                                               Math.Max(defaultTable.HeightMm, Sheet.HeightMm));
+        return new WorkspaceGeometry(table, Sheet);
+    }
+
 }
 
 /// <summary>Strict, versioned project interchange. Malformed projects are rejected rather than silently repaired.</summary>
@@ -79,6 +95,8 @@ public static class CutProjectSerializer
         if (string.IsNullOrWhiteSpace(project.Material) || project.Material.Length > 200 ||
             !Positive(project.ThicknessMm))
             throw new FormatException("Некорректные параметры материала.");
+        if (project.VirtualTable is not null && project.ResolveVirtualWorkspace().Validate().Count > 0)
+            throw new FormatException("Некорректный виртуальный стол или лист не помещается на столе.");
         if (project.DxfWorkspace is not null)
             CutProjectDxfWorkspaceCodec.Validate(project.DxfWorkspace, project.Sheet);
     }
