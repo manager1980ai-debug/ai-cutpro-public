@@ -20,6 +20,8 @@ public static class PreviewDxfExporter
         DxfImportResult document, double toleranceMm = 0.01)
     {
         ArgumentNullException.ThrowIfNull(document);
+        if (document.ReadAudit is { DiagnosticOnly: true })
+            throw new FormatException("Неполный DXF доступен только для диагностики.");
         if(document.InsUnits!=4)
             throw new FormatException("DXF units must be confirmed as millimetres.");
         if(document.Warnings.Any(w=> w is not

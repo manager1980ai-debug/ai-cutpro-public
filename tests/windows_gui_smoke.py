@@ -139,8 +139,9 @@ def probe_project_picker_roundtrip(window):
     print("Native Save produced requested file: " + str(target))
     if saved["FormatVersion"] != 1 or not saved["Parts"]:
         raise RuntimeError("Saved project JSON is missing required fields")
-    if saved.get("VirtualTable") != {"WidthMm": 5200, "HeightMm": 2400}:
-        raise RuntimeError("Native Save omitted the applied virtual table dimensions")
+    saved_table = saved.get("VirtualTable") or {}
+    if (saved_table.get("WidthMm"), saved_table.get("HeightMm")) != (5200, 2400):
+        raise RuntimeError("Native Save did not persist the applied virtual table: " + repr(saved_table))
     original_bytes = target.read_bytes()
     # A different valid project makes unintended adoption observable.
     alternate = target.with_name("a1_cancel_open_alternate.json")
@@ -282,10 +283,17 @@ def probe_malformed_dxf(executable):
     """Check populated diagnostics from real DXF bytes, not a mocked report."""
     bad_dxf = pathlib.Path.cwd() / "dist" / "gui_invalid_coordinate.dxf"
     bad_dxf.parent.mkdir(parents=True, exist_ok=True)
-    bad_dxf.write_text(
-        "0\\nSECTION\\n2\\nENTITIES\\n0\\nLINE\\n8\\n0\\n"
-        "10\\nNOT_A_NUMBER\\n20\\n0\\n11\\n20\\n21\\n0\\n"
-        "0\\nENDSEC\\n0\\nEOF\\n", encoding="ascii")
+    # Actual paired DXF: one intact rectangle, one malformed LINE and no EOF.
+    bad_dxf.write_text("\n".join([
+        "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
+        "0","SECTION","2","ENTITIES",
+        "0","LWPOLYLINE","8","OUTER","90","4","70","1",
+        "10","10","20","10","10","190","20","10",
+        "10","190","20","120","10","10","20","120",
+        "0","LINE","8","BROKEN","10","NOT_A_NUMBER","20","0","11","20","21","0",
+        "0","ENDSEC"
+    ]), encoding="ascii")
+    original = bad_dxf.read_bytes()
     # The normal --open-dxf launch option uses the exact import/diagnostic
     # pipeline as the file picker, without depending on runner dialog UIA.
     launched = subprocess.Popen(
@@ -307,11 +315,11 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("DXF command-line import main window missing")
         for _ in range(30):
             texts = [x.window_text() for x in app.descendants(control_type="Text")]
-            if any("DXF-1003" in text for text in texts):
+            if any("Объектов для просмотра: 1; пропущено: 1." in text for text in texts):
                 break
             time.sleep(0.25)
         else:
-            raise RuntimeError("Malformed DXF did not produce DXF-1003 in GUI")
+            raise RuntimeError("Partial DXF did not report one retained and one skipped entity")
         buttons = [b for b in app.descendants(control_type="Button")
                    if b.window_text() == "Диагностика DXF (все замечания)"]
         if len(buttons) != 1:
@@ -329,12 +337,24 @@ def probe_malformed_dxf(executable):
         if report is None:
             raise RuntimeError("Populated diagnostic report did not open")
         texts = [x.window_text() for x in report.descendants(control_type="Text")]
-        if not any("DXF-1003" in t for t in texts):
-            raise RuntimeError("Populated report lacks code DXF-1003")
+        if not any("DXF-1005" in t for t in texts):
+            raise RuntimeError("Populated report lacks code DXF-1005")
         if not any("Как исправить:" in t for t in texts):
             raise RuntimeError("Populated report lacks repair guidance")
         report.close()
-        print("GUI malformed DXF PASS: actual invalid data, DXF-1003 and repair guidance")
+        add_hole = next(b for b in app.descendants(control_type="Button")
+                        if b.window_text() == "Добавить круглое отверстие (предпросмотр)")
+        add_hole.iface_invoke.Invoke()
+        for _ in range(30):
+            texts = [x.window_text() for x in app.descendants(control_type="Text")]
+            if any("Добавление отверстия отклонено" in t and "только для диагностики" in t for t in texts):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Partial DXF was not refused by the actual edit action")
+        if bad_dxf.read_bytes() != original:
+            raise RuntimeError("Diagnostic-only inspection modified the source DXF")
+        print("GUI partial DXF PASS: observed counts, DXF-1005 and edit refused")
     finally:
         launched.terminate()
         try:

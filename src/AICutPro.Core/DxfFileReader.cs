@@ -81,7 +81,7 @@ public static class DxfFileReader
             if (!CodePageMatchesUnicode(declaredPage, used))
                 warnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.");
         }
-        return new(new DxfImportResult(parsed.Shapes, warnings, parsed.InsUnits), used, version);
+        return new(parsed with { Warnings = warnings }, used, version);
     }
 
     private static bool CodePageMatchesUnicode(string declared, string used) =>

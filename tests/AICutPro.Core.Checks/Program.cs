@@ -364,6 +364,39 @@ var completeEof = DxfReader.Parse(string.Join("\n", new[]
 Assert(completeEof.Shapes.Count == 1 && completeEof.Warnings.Count == 0,
        "Complete DXF with an explicit EOF remains accepted");
 
+
+// Partial audit counts entity records, not warnings or POLYLINE subrecords.
+var partialSource = SafeEntityDxf(
+    "0","LWPOLYLINE","8","OUTER","90","4","70","1",
+    "10","10","20","10","10","190","20","10",
+    "10","190","20","120","10","10","20","120",
+    "0","LINE","8","BAD","10","NOT_A_NUMBER","20","2","11","20","21","2",
+    "0","TEXT","8","NOTE","10","20","20","20","1","annotation");
+var partialCleanEnd = DxfFileReader.Read(System.Text.Encoding.ASCII.GetBytes(partialSource));
+Assert(partialCleanEnd.Document.ReadAudit == new DxfReadAudit(1,2,false),
+       "Complete byte-level scan distinguishes one preview entity and two skipped ones");
+var partialBytes = System.Text.Encoding.ASCII.GetBytes(partialSource[..partialSource.LastIndexOf("\n0\nEOF", StringComparison.Ordinal)]);
+var partialRead = DxfFileReader.Read(partialBytes);
+var partialDoc = DxfUnitConverter.ToMillimetres(partialRead.Document, 4).Document;
+Assert(partialDoc.ReadAudit is { PreviewEntities: 1, SkippedEntities: 2, StructureUncertain: true, DiagnosticOnly: true },
+       "Missing EOF marks unknown remainder and typed audit survives decoding and conversion");
+Assert(completeEof.ReadAudit is { PreviewEntities: 1, SkippedEntities: 0, DiagnosticOnly: false },
+       "A fully read ordinary drawing stays eligible for normal validation");
+// Even accidental filtering of prose warnings may not authorize a partial drawing.
+var partialWithFilteredWarnings = partialDoc with { Warnings = [] };
+var partialGate = GeometryPreflight.Inspect(partialWithFilteredWarnings, new Sheet(200,130));
+Assert(partialGate.Status == GeometryPreflightStatus.Rejected && !partialGate.CanGenerateMachineCommands,
+       "Typed partial-read evidence blocks admission");
+bool auditExportBlocked = false, auditEditBlocked = false;
+try { _ = PreviewDxfExporter.ValidateDocument(partialWithFilteredWarnings); }
+catch (FormatException) { auditExportBlocked = true; }
+try { _ = PreviewCircleHoleEditor.AddHole(partialWithFilteredWarnings, new PreviewPoint(100,50), 20); }
+catch (FormatException) { auditEditBlocked = true; }
+Assert(auditExportBlocked && auditEditBlocked &&
+       System.Text.Encoding.ASCII.GetBytes(partialSource[..partialSource.LastIndexOf("\n0\nEOF", StringComparison.Ordinal)])
+           .SequenceEqual(partialBytes),
+       "Partial-source inspection is read-only; no editable/exportable reconstruction");
+
 var unclosedSection = DxfReader.Parse(string.Join("\n", new[]
 {
     "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",

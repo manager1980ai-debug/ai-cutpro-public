@@ -44,6 +44,8 @@ public static class GeometryPreflight
         if (document.InsUnits != 4)
             issues.Add("Единицы DXF не подтверждены как миллиметры ($INSUNITS=4).");
         issues.AddRange(document.Warnings.Select(w => "DXF: " + w));
+        if (document.ReadAudit is { DiagnosticOnly: true })
+            issues.Add("Неполный DXF доступен только для диагностики.");
         if (document.Shapes.Count == 0)
             issues.Add("В DXF нет поддерживаемых геометрических элементов.");
         if (document.Shapes.Count > 10_000)

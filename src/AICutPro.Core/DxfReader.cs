@@ -8,7 +8,21 @@ public sealed record DxfLine(string Layer, Point2 Start, Point2 End) : DxfShape(
 public sealed record DxfCircle(string Layer, Point2 Center, double Radius) : DxfShape(Layer);
 public sealed record DxfArc(string Layer, Point2 Center, double Radius, double StartDeg, double EndDeg) : DxfShape(Layer);
 public sealed record DxfPolyline(string Layer, IReadOnlyList<Point2> Vertices, bool Closed) : DxfShape(Layer);
-public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits);
+public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits)
+{
+    public DxfReadAudit? ReadAudit { get; init; }
+}
+
+/// <summary>Counts observed in the scanned portion only; no repair or inferred entities.</summary>
+public sealed record DxfReadAudit(int PreviewEntities, int SkippedEntities, bool StructureUncertain)
+{
+    public bool DiagnosticOnly => SkippedEntities > 0 || StructureUncertain;
+
+    public string DescribeRu() =>
+        $"Объектов для просмотра: {PreviewEntities}; пропущено: {SkippedEntities}. " +
+        (StructureUncertain ? "Структура файла не подтверждена; число отсутствующих объектов неизвестно. " : "") +
+        "Только диагностика. Редактирование, экспорт и резка запрещены.";
+}
 
 /// <summary>
 /// Strict, read-only ASCII DXF entity preview parser. No CAM toolpaths, nesting, or machine commands.
@@ -80,26 +94,34 @@ public static class DxfReader
         int? units = null;
         var sawEof = false;
         var entitiesSectionCount = 0;
+        var encounteredEntities = 0;
+        bool structureUncertain = false;
+        bool orphanReported = false;
+        void StructureWarning(string message)
+        {
+            warnings.Add(message);
+            structureUncertain = true;
+        }
         for (int i = 0; i < pairs.Count;)
         {
             var p = pairs[i];
             if (sawEof)
             {
-                warnings.Add("DXF contains data after EOF.");
+                StructureWarning("DXF contains data after EOF.");
                 break;
             }
             if (p.Code == 0 && p.Value.Equals("EOF", StringComparison.OrdinalIgnoreCase))
             {
                 sawEof = true;
                 if (section.Length > 0 || pendingSection is not null)
-                    warnings.Add("DXF EOF occurs before ENDSEC.");
+                    StructureWarning("DXF EOF occurs before ENDSEC.");
                 i++;
                 continue;
             }
             if (p.Code == 0 && p.Value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
             {
                 if (section.Length > 0 || pendingSection is not null)
-                    warnings.Add("DXF contains a nested or malformed SECTION.");
+                    StructureWarning("DXF contains a nested or malformed SECTION.");
                 pendingSection = "yes";
                 section = "";
                 i++;
@@ -110,14 +132,14 @@ public static class DxfReader
                 section = p.Value.ToUpperInvariant();
                 pendingSection = null;
                 if (section == "ENTITIES" && ++entitiesSectionCount > 1)
-                    warnings.Add("DXF contains multiple ENTITIES sections.");
+                    StructureWarning("DXF contains multiple ENTITIES sections.");
                 i++;
                 continue;
             }
             if (p.Code == 0 && p.Value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
             {
                 if (section.Length == 0 || pendingSection is not null)
-                    warnings.Add("DXF ENDSEC has no matching SECTION.");
+                    StructureWarning("DXF ENDSEC has no matching SECTION.");
                 section = "";
                 pendingSection = null;
                 i++;
@@ -146,6 +168,18 @@ public static class DxfReader
             var fields = new List<Pair>();
             while (i < pairs.Count && pairs[i].Code != 0) fields.Add(pairs[i++]);
             if (type is "ENDSEC" or "EOF") continue;
+            if (type is "VERTEX" or "SEQEND")
+            {
+                // Legacy subrecords already consumed by their parent are not
+                // independent entities. Orphan ones make the inventory uncertain.
+                if (!orphanReported)
+                {
+                    StructureWarning("DXF contains orphan POLYLINE subrecords.");
+                    orphanReported = true;
+                }
+                continue;
+            }
+            encounteredEntities++;
             // Legacy R12 POLYLINE consists of a header followed by VERTEX
             // entities and a mandatory SEQEND terminator. Fail closed on
             // 3D, fitted, mesh and polyface variants.
@@ -328,16 +362,20 @@ public static class DxfReader
         // topology-sensitive editing or manufacturing preflight. Keep parsed
         // entities visible for diagnosis, but attach a blocking warning.
         if (pendingSection is not null || section.Length > 0)
-            warnings.Add("DXF contains an unterminated or malformed SECTION.");
+            StructureWarning("DXF contains an unterminated or malformed SECTION.");
         // Reaching the end of the input is not equivalent to an explicit
         // DXF EOF marker. A truncated file may contain apparently valid
         // closed geometry but must remain diagnostic-only.
         if (!sawEof)
-            warnings.Add("DXF is missing its mandatory EOF marker.");
+            StructureWarning("DXF is missing its mandatory EOF marker.");
         if (units != 4)
             warnings.Add(units == null || units == 0
                 ? "DXF unit is unspecified. Confirm units before importing into millimetre jobs."
                 : $"DXF $INSUNITS={units}. Only millimetres (4) may be used in cutting jobs without conversion.");
-        return new(shapes, warnings, units);
+        return new(shapes, warnings, units)
+        {
+            ReadAudit = new DxfReadAudit(shapes.Count, encounteredEntities - shapes.Count,
+                                         structureUncertain || entitiesSectionCount != 1)
+        };
     }
 }

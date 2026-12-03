@@ -256,7 +256,7 @@ public static class CutProjectDxfWorkspaceCodec
         var unknownWarnings = parsed.Warnings.Where(w => w is not
             ("Bulged LWPOLYLINE is preview-only: CAD/CAM geometry is not yet certified." or
              "Legacy bulged POLYLINE is preview-only: CAD/CAM not certified.")).ToArray();
-        if (parsed.Shapes.Count is < 1 or > 1000 ||
+        if (parsed.ReadAudit is { DiagnosticOnly: true } || parsed.Shapes.Count is < 1 or > 1000 ||
             parsed.InsUnits != 4 || unknownWarnings.Length > 0)
             throw new FormatException(
                 "Embedded DXF must contain supported entities, declare millimetres and have no unsupported import warnings.");

@@ -58,7 +58,7 @@ public static class DxfUnitConverter
         var warnings=source.Warnings.Where(w=>
             !(confirmedSourceUnits!=4 &&
               string.Equals(w,unitWarning,StringComparison.Ordinal))).ToArray();
-        var doc=new DxfImportResult(converted,warnings,4);
+        var doc=source with { Shapes = converted, Warnings = warnings, InsUnits = 4 };
         return new(doc,confirmedSourceUnits,factor);
     }
 }

@@ -432,6 +432,8 @@ public partial class MainWindow : Window
         }
         try
         {
+            if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true })
+                throw new FormatException("Неполный DXF доступен только для диагностики.");
             var editor = new SheetOperationsWindow(
                 _dxfPreview, _workspace.MaterialSheet, _selectedDxfLine,
                 _project.DxfWorkspace);
@@ -686,7 +688,10 @@ public partial class MainWindow : Window
                 imported = conversion.Document;
                 conversionNote = $" Подтверждены исходные единицы {unitCode}; масштаб ×{conversion.MillimetresPerUnit:0.####} в мм.";
             }
-            var mixedTopology = imported.InsUnits == 4
+            var partialAudit = imported.ReadAudit is { DiagnosticOnly: true } audit ? audit : null;
+            var mixedTopology = partialAudit is not null
+                ? new MixedContourAssembly([], [], false)
+                : imported.InsUnits == 4
                 ? MixedContourAssembler.Assemble(imported.Shapes, toleranceMm)
                 : new MixedContourAssembly([], ["Единицы не подтверждены как миллиметры."], false);
             var gate = GeometryPreflight.Inspect(imported, _workspace.MaterialSheet);
@@ -695,7 +700,7 @@ public partial class MainWindow : Window
             fullDiagnosticIssues.AddRange(mixedTopology.Warnings);
             // Cross-layer open components are not caught by per-path or
             // closed-ring-only topology checks. This is diagnostics, not CAM.
-            if (imported.InsUnits == 4 &&
+            if (partialAudit is null && imported.InsUnits == 4 &&
                 imported.Shapes.Count is > 0 and <= 100 &&
                 imported.Shapes.Any(shape => shape is DxfLine or DxfArc or
                     DxfPolyline { Closed: false } or
@@ -766,6 +771,8 @@ public partial class MainWindow : Window
                 ? $"DXF: проверка геометрии НЕ пройдена. {string.Join("; ", issues)}. Резка запрещена."
                 : $"DXF: {gate.Profiles.Count} деталь(ей), чистая площадь {gate.NetAreaMm2 / 1_000_000:F3} м². " +
                   $"Геометрия прошла предварительную проверку; ещё требуется CAM и проверка станка. Резка запрещена.");
+            if (partialAudit is not null)
+                StatusText.Text += " " + partialAudit.DescribeRu();
             StatusText.Text += contourNote;
             // Preview remains visible even for rejected geometry. Surface a
             // stable, offline diagnostic with a repair explanation; do not
@@ -776,6 +783,9 @@ public partial class MainWindow : Window
                 .Select(issue => new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ClassifyGeometry(issue), issue,
                     DxfDiagnosticCatalog.KnownIssueLayer(issue, imported.Shapes))).ToArray();
+            if (partialAudit is not null)
+                _dxfDiagnostics = [new DxfDiagnosticFinding(
+                    DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu()), .._dxfDiagnostics];
             if (geometryIssues.Length > 0)
             {
                 StatusText.Text += " Диагностика: " +
@@ -805,6 +815,8 @@ public partial class MainWindow : Window
     {
         if (_activeOperationsEditor is { IsVisible: true })
             throw new FormatException("Закройте редактор назначений перед изменением DXF.");
+        if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true })
+            throw new FormatException("Неполный DXF доступен только для диагностики.");
         if (_dxfHistory is null)
             throw new InvalidOperationException("No active DXF editing session.");
         var rules=_dxfHistory.CurrentAxisRules;
