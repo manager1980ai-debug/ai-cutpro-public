@@ -1383,6 +1383,70 @@ foreach (var (name, version, lines, arcs, circles, openPolylines, holes, area) i
     }
 }
 
+// Some R14 exports write the identity object coordinate system explicitly.
+static DxfImportResult ExplicitCircleOcs(params string[] ocs) => DxfReader.Parse(SafeEntityDxf(
+    ["0","CIRCLE","8","OCS","10","40","20","50","30","0","40","4", ..ocs]));
+var identityCircle = ExplicitCircleOcs("210","0","220","-0","230","1");
+Assert(identityCircle.Warnings.Count == 0 &&
+       identityCircle.Shapes.Single() is DxfCircle { Center: { X: 40, Y: 50 }, Radius: 4 },
+       "Exactly +Z CIRCLE OCS is an identity, including signed zero");
+foreach (var nonIdentityOcs in new string[][]
+{
+    ["210","0","220","0","230","-1"],
+    ["210","0.000000000001","220","0","230","1"],
+    ["210","0","220","0","230","0"],
+    ["210","0","230","1"],
+    ["210","0","220","0","230","1","230","1"],
+    ["210","0","220","0","230","NaN"],
+    ["210","0","220","0","230","1","39","2"],
+    ["210","0","220","0","230","1","38","2"]
+})
+{
+    var refused = ExplicitCircleOcs(nonIdentityOcs);
+    Assert(refused.Shapes.Count == 0 && refused.Warnings.Count == 1 &&
+           !GeometryPreflight.Inspect(refused, new Sheet(100, 100)).CanGenerateMachineCommands,
+           $"Refused tilted, ambiguous or nonflat explicit circle OCS: {string.Join(" ", nonIdentityOcs)}");
+}
+
+// Original R14 manufacturing files with signed bulges and explicit +Z circles.
+foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
+{
+    ("mid-acrylic.dxf", 10, 2, 0, 2, 10, 6376.576729951955),
+    ("foldkb-bottom-plate.dxf", 11, 1, 0, 1, 11, 20373.032140427826),
+    ("foldkb-switch-plate-left.dxf", 10, 1, 39, 1, 49, 12938.400723898403)
+})
+{
+    var read = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures", "foldkb", name)));
+    var doc = read.Document;
+    var nativeCircles = doc.Shapes.OfType<DxfCircle>().ToArray();
+    Assert(read.AcadVersion == "AC1014" && doc.InsUnits == 4 &&
+           doc.Shapes.Count == circles + curved + straight && nativeCircles.Length == circles &&
+           doc.Shapes.Count(s => s is DxfBulgedPolyline { Closed: true }) == curved &&
+           doc.Shapes.Count(s => s is DxfPolyline { Closed: true }) == straight &&
+           doc.Warnings.Count == curved && doc.Warnings.All(w => w.Contains("preview-only")),
+           $"{name}: no silently dropped CIRCLE, POLYLINE or unexpectedly accepted flags");
+    const double joinMm = 0.0001;
+    var assembly = MixedContourAssembler.Assemble(doc.Shapes, joinMm);
+    var top = PreviewContourTopology.Analyze(assembly.ClosedPaths, joinMm);
+    Assert(assembly.Complete && top.IsValid && !top.CanStartMachine &&
+           top.Rings.Count == parts + holes &&
+           top.Rings.Count(ring => ring.Depth == 0) == parts &&
+           top.Rings.Count(ring => ring.Depth == 1) == holes &&
+           Math.Abs(top.NetAreaMm2 - expected) < 1e-8,
+           $"{name}: complete geometry preview with exact nested hole counts");
+    var gate = GeometryPreflight.Inspect(doc, new Sheet(10000, 10000));
+    Assert(gate.Status == GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
+           $"{name}: new fixture stays outside manufacturing admission");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".foldkb.json"), JsonSerializer.Serialize(
+            new { top.NetAreaMm2, top.Rings, Circles = nativeCircles.Select(c => new[] { c.Center.X, c.Center.Y, c.Radius }) }));
+    }
+    Console.WriteLine($"FoldKB production DXF {name}: {parts} parts, {holes} holes, preview only");
+}
+
 // Licensed external DXF files from the CADCraft Corpus (not production blueprints).
 foreach(var name in new[]{"cadcraft-sample-bracket.dxf","cadcraft-sample-floorplan.dxf"})
 {

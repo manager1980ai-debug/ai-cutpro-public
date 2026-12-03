@@ -349,9 +349,80 @@ def verify_independently_encoded_bulges():
     print(f"{name}: independent signed bulge PASS; 4 rings and net delta {delta:.8f} mm²")
 
 
+def verify_foldkb_manufacturing_examples():
+    """Compare untouched R14 parts to ezdxf OCS geometry and GEOS rings."""
+    from ezdxf.lldxf.validator import dxf_info
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+
+    rows = (
+        ("mid-acrylic.dxf", "1980a91311524f9ebde85d98c5bc1a183ec45e28b25e6170c5a3c116d6f0fdc3",
+         10, 2, 4, 13, 2, 10),
+        ("foldkb-bottom-plate.dxf", "d33beb9c936d6b710f4164f6bd356b5bc9081dca00a4ee2fa919e968eb882fdf",
+         11, 1, 0, 5, 1, 11),
+        ("foldkb-switch-plate-left.dxf", "62211223a43455a238e31f5e47cc63fa3738fd314887629e554fac12535852c0",
+         10, 40, 0, 5, 1, 49),
+    )
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for name, fingerprint, circles, polys, positive, negative, parts, holes in rows:
+        path = ROOT / "foldkb" / name
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == fingerprint, name
+        with path.open(encoding="ascii") as source:
+            assert dxf_info(source).version == "AC1014", name
+        drawing = ezdxf.readfile(path)  # upgrades AC1014 to AC1015 in memory
+        model = list(drawing.modelspace())
+        assert drawing.units == 4, name
+        assert collections.Counter(e.dxftype() for e in model) == {"CIRCLE": circles, "LWPOLYLINE": polys}, name
+        polygons, bulges, expected_circles = [], [], []
+        for entity in model:
+            if entity.dxftype() == "CIRCLE":
+                assert tuple(entity.dxf.extrusion) == (0, 0, 1), name
+                center = entity.ocs().to_wcs(entity.dxf.center)
+                assert center.z == 0, name
+                expected_circles.append([center.x, center.y, entity.dxf.radius])
+                segments = [entity]
+            else:
+                assert entity.closed, name
+                bulges.extend(b for (b,) in entity.get_points("b"))
+                segments = entity.virtual_entities()
+            edges = []
+            for segment in segments:
+                if segment.dxftype() == "LINE":
+                    points = [segment.dxf.start, segment.dxf.end]
+                else:
+                    assert segment.dxftype() in ("ARC", "CIRCLE")
+                    points = list(segment.flattening(0.0000005))
+                assert all(abs(v.z) < 1e-10 for v in points), name
+                edges.append(LineString([(round(v.x, 8), round(v.y, 8)) for v in points]))
+            faces, cuts, dangles, invalid = polygonize_full(edges)
+            assert all(g.is_empty for g in (cuts, dangles, invalid)) and len(faces.geoms) == 1, name
+            polygons.append(Polygon(faces.geoms[0].exterior))
+        assert (sum(b > 1e-12 for b in bulges), sum(b < -1e-12 for b in bulges)) == (positive, negative), name
+        assert all(poly.is_valid for poly in polygons), name
+        assert all(a.boundary.disjoint(b.boundary)
+                   for i, a in enumerate(polygons) for b in polygons[i+1:]), name
+        depths = [sum(other.contains(poly) for other in polygons if other is not poly) for poly in polygons]
+        assert collections.Counter(depths) == {0: parts, 1: holes}, name
+        core = json.loads((audit_dir / (name + ".foldkb.json")).read_text(encoding="utf-8-sig"))
+        assert len(core["Circles"]) == len(expected_circles), name
+        for actual, expected in zip(core["Circles"], expected_circles):
+            assert all(abs(a-e) <= 1e-10 for a, e in zip(actual, expected)), (name, actual, expected)
+        assert collections.Counter(ring["Depth"] for ring in core["Rings"]) == {0: parts, 1: holes}, name
+        for d in (0, 1):
+            actual = sorted(ring["AreaMm2"] for ring in core["Rings"] if ring["Depth"] == d)
+            expected = sorted(poly.area for poly, depth in zip(polygons, depths) if depth == d)
+            assert all(abs(a-e) < 0.0003 for a, e in zip(actual, expected)), name
+        net = math.fsum(poly.area * (-1)**d for poly, d in zip(polygons, depths))
+        delta = abs(net - core["NetAreaMm2"])
+        assert delta < 0.0003, (name, delta)
+        print(f"{name}: independent FoldKB PASS; {positive+negative} bulges, {circles} circles, "
+              f"{parts} parts, {holes} holes; net delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
     verify_flat_fabrication_examples()
     verify_curved_fabrication_examples()
     verify_independently_encoded_bulges()
+    verify_foldkb_manufacturing_examples()
