@@ -442,7 +442,7 @@ Assert(trailingExportBlocked,
 
 // B1: unknown LWPOLYLINE flags must not be masked into a safe closed ring.
 var unsupportedPolylineFlags = DxfReader.Parse(SafeEntityDxf(
-    "0","LWPOLYLINE","90","4","70","129",
+    "0","LWPOLYLINE","90","4","70","131",
     "10","0","20","0","10","10","20","0",
     "10","10","20","10","10","0","20","10"));
 Assert(unsupportedPolylineFlags.Shapes.Count == 0 &&
@@ -1251,6 +1251,60 @@ foreach (var (name, lines, parts, holes, area) in new[]
             JsonSerializer.Serialize(new { topology.NetAreaMm2, topology.Rings }));
     }
     Console.WriteLine($"External flat DXF {name}: {lines} edges; {parts} parts; {holes} holes");
+}
+
+// Cannot auto-close an isolated or cross-layer chains while accepting
+// a verified ring whose component edges share one layer.
+var styledOpen = DxfReader.Parse(SafeEntityDxf(
+    "0","LWPOLYLINE","8","PROFILE","90","3","70","128",
+    "10","0","20","0","10","10","20","0","10","10","20","10"));
+Assert(styledOpen.Warnings.Count == 0 &&
+       styledOpen.Shapes.Single() is DxfPolyline { Closed: false } &&
+       !MixedContourAssembler.Assemble(styledOpen.Shapes).Complete,
+       "PLINEGEN does not close an isolated open polyline");
+var styledCloseA = new DxfLine("PROFILE", new Point2(10,10), new Point2(0,10));
+var styledCloseB = new DxfLine("PROFILE", new Point2(0,10), new Point2(0,0));
+Assert(MixedContourAssembler.Assemble([..styledOpen.Shapes, styledCloseA, styledCloseB]).Complete &&
+       !MixedContourAssembler.Assemble([..styledOpen.Shapes, styledCloseA,
+           new DxfLine("OTHER", new Point2(0,10), new Point2(0,0))]).Complete,
+       "Open polyline edge chains can close only with actual edges on the same layer");
+
+// Real CC0 mechanical plate drawings: supported circular geometry and
+// open, styled polylines that only form rings after joining their actual edges.
+foreach (var (name, version, lines, arcs, circles, openPolylines, holes, area) in new[]
+{
+    ("back-cover-mdf-3mm.dxf", "AC1015", 11, 3, 11, 0, 12, 135093.40586443924),
+    ("faceplate-steel-2mm.dxf", "AC1021", 1042, 125, 4, 314, 122, 132112.85603375477)
+})
+{
+    var original = File.ReadAllBytes(Path.Combine("tests", "fixtures", "textime", name));
+    var read = DxfFileReader.Read(original);
+    Assert(read.AcadVersion == version && read.Document.InsUnits == 4 &&
+           read.Document.Warnings.Count == 0 &&
+           read.Document.Shapes.Count == lines + arcs + circles + openPolylines &&
+           read.Document.Shapes.Count(x => x is DxfLine) == lines &&
+           read.Document.Shapes.Count(x => x is DxfArc) == arcs &&
+           read.Document.Shapes.Count(x => x is DxfCircle) == circles &&
+           read.Document.Shapes.Count(x => x is DxfPolyline { Closed: false }) == openPolylines,
+           $"{name}: preserve original types, explicit units and open state");
+    var assembly = MixedContourAssembler.Assemble(read.Document.Shapes, 0.0001);
+    var top = PreviewContourTopology.Analyze(assembly.ClosedPaths, 0.0001);
+    Assert(assembly.Complete && top.IsValid && !top.CanStartMachine,
+           $"{name}: {string.Join("; ", assembly.Warnings.Concat(top.Issues))}");
+    Assert(top.Rings.Count == holes + 1 && top.Rings.Count(r => r.Depth == 0) == 1 &&
+           top.Rings.Count(r => r.Depth == 1) == holes && Math.Abs(top.NetAreaMm2-area) < 1e-6,
+           $"{name}: preview contour or area regression");
+    var gate = GeometryPreflight.Inspect(read.Document, new Sheet(10000, 10000));
+    Assert(gate.Status == GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
+           $"{name}: broader preview must not broaden CAM admission");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".curved-topology.json"),
+            JsonSerializer.Serialize(new { top.NetAreaMm2, top.Rings }));
+    }
+    Console.WriteLine($"External curved DXF: {name}, {top.Rings.Count} rings, preview only");
 }
 
 // Licensed external DXF files from the CADCraft Corpus (not production blueprints).

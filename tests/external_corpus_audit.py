@@ -226,7 +226,73 @@ def verify_flat_fabrication_examples():
         print(f"{name}: independent flat DXF PASS; {parts} parts, {holes} holes, net {net:.6f}")
 
 
+def verify_curved_fabrication_examples():
+    """Sample true ARC/CIRCLE entities, not cubic path approximations."""
+    from collections import Counter
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+
+    fixtures = (
+        ("back-cover-mdf-3mm.dxf", "a7afc464bc97865db84d9e118a5dacb4f8a3ac90ade7ed126ab23d5ac3098fe8",
+         {"LINE": 11, "ARC": 3, "CIRCLE": 11}, 12),
+        ("faceplate-steel-2mm.dxf", "e8e138a4655322c8ae9d5a9290ea7e995cd9d54af4430dc23ffda47571050641",
+         {"LINE": 1042, "ARC": 125, "CIRCLE": 4, "LWPOLYLINE": 314}, 122),
+    )
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for name, sha256, counts, holes in fixtures:
+        source = ROOT / "textime" / name
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == sha256, name
+        drawing = ezdxf.readfile(source)
+        assert drawing.header.get("$INSUNITS") == 4, name
+        model = list(drawing.modelspace())
+        assert Counter(e.dxftype() for e in model) == counts, name
+
+        def polygonize(sagitta):
+            edges = []
+            for e in model:
+                kind = e.dxftype()
+                if kind == "LINE":
+                    vertices = [e.dxf.start, e.dxf.end]
+                elif kind in ("ARC", "CIRCLE"):
+                    vertices = list(e.flattening(sagitta))
+                else:
+                    assert kind == "LWPOLYLINE" and e.dxf.flags == 128 and not e.has_arc, name
+                    vertices = list(e.vertices_in_wcs())
+                assert all(abs(v.z) <= 1e-10 for v in vertices), name
+                edges.append(LineString([(round(v.x, 6), round(v.y, 6)) for v in vertices]))
+            faces, cuts, dangles, invalid = polygonize_full(edges)
+            assert all(g.is_empty for g in (cuts, dangles, invalid)), name
+            rings = {}
+            for face in faces.geoms:
+                for ring in (face.exterior, *face.interiors):
+                    key = frozenset(frozenset((a, b)) for a, b in zip(ring.coords, ring.coords[1:]))
+                    rings[key] = Polygon(ring)
+            polygons = list(rings.values())
+            assert all(poly.is_valid for poly in polygons), name
+            boundaries = [poly.boundary for poly in polygons]
+            assert all(a.disjoint(b) for i, a in enumerate(boundaries) for b in boundaries[i+1:]), name
+            depths = [sum(other.contains(poly) for other in polygons if other is not poly)
+                      for poly in polygons]
+            assert Counter(depths) == {0: 1, 1: holes}, name
+            return {depth: sorted(poly.area for poly, d in zip(polygons, depths) if d == depth)
+                    for depth in (0, 1)}
+
+        coarse, fine = polygonize(0.0001), polygonize(0.00001)
+        core = json.loads((audit_dir / (name + ".curved-topology.json")).read_text(encoding="utf-8-sig"))
+        assert Counter(ring["Depth"] for ring in core["Rings"]) == {0: 1, 1: holes}, name
+        net = lambda areas: math.fsum(areas[0]) - math.fsum(areas[1])
+        area_tol = 0.015  # mm²; evaluation tolerance, not a machining tolerance
+        fine_error = abs(core["NetAreaMm2"] - net(fine))
+        assert fine_error <= area_tol and fine_error < abs(core["NetAreaMm2"] - net(coarse)), name
+        for depth in (0, 1):
+            actual = sorted(ring["AreaMm2"] for ring in core["Rings"] if ring["Depth"] == depth)
+            assert all(math.isclose(a, e, rel_tol=0, abs_tol=area_tol)
+                       for a, e in zip(actual, fine[depth])), (name, depth)
+        print(f"{name}: independent curved DXF PASS; {holes + 1} rings; net delta {fine_error:.6f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
     verify_flat_fabrication_examples()
+    verify_curved_fabrication_examples()

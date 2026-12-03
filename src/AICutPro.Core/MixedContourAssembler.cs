@@ -48,6 +48,8 @@ public static class MixedContourAssembler
                 {
                     if(shape is DxfLine line)
                     {
+                        if (edges.Count >= 10000)
+                            throw new FormatException("Too many segments for preview.");
                         var a=new PreviewPoint(line.Start.X,line.Start.Y);
                         var b=new PreviewPoint(line.End.X,line.End.Y);
                         if(!Finite(a.X)||!Finite(a.Y)||!Finite(b.X)||!Finite(b.Y)||
@@ -57,11 +59,14 @@ public static class MixedContourAssembler
                     }
                     else if (shape is DxfPolyline straight)
                     {
-                        if (!straight.Closed || straight.Vertices.Count < 3 ||
-                            straight.Vertices.Count > 10000 ||
-                            edges.Count + straight.Vertices.Count > 10000)
-                            throw new FormatException("Open, degenerate, or oversized LWPOLYLINE.");
-                        for (int k=0;k<straight.Vertices.Count;k++)
+                        // An open polyline is an edge chain, not a closed
+                        // contour by itself. Allow it to participate in the
+                        // same bounded endpoint graph as separate LINE/ARC.
+                        var edgeCount=straight.Vertices.Count-(straight.Closed ? 0 : 1);
+                        if (straight.Vertices.Count < (straight.Closed ? 3 : 2) ||
+                            edgeCount > 10000-edges.Count)
+                            throw new FormatException("Degenerate or oversized LWPOLYLINE.");
+                        for (int k=0;k<edgeCount;k++)
                         {
                             var p=straight.Vertices[k];
                             var q=straight.Vertices[(k+1)%straight.Vertices.Count];
@@ -132,6 +137,8 @@ public static class MixedContourAssembler
                     }
                     else if(shape is DxfArc arc)
                     {
+                        if (edges.Count >= 10000)
+                            throw new FormatException("Too many segments for preview.");
                         if(!Finite(arc.Center.X)||!Finite(arc.Center.Y)||
                            !Finite(arc.Radius)||arc.Radius<=0||
                            !Finite(arc.StartDeg)||!Finite(arc.EndDeg)||
