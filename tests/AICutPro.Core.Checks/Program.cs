@@ -1253,6 +1253,31 @@ foreach (var (name, lines, parts, holes, area) in new[]
     Console.WriteLine($"External flat DXF {name}: {lines} edges; {parts} parts; {holes} holes");
 }
 
+// Four near endpoints in a tolerance chain admit two apparent greedy joins,
+// but the middle endpoints each have two candidates. No ordering can choose.
+{
+    const double join = 0.0001;
+    var edges = new DxfLine[]
+    {
+        new("CHAIN", new Point2(0,0), new Point2(-10,10)),
+        new("CHAIN", new Point2(0.00006,0), new Point2(10,10)),
+        new("CHAIN", new Point2(0.00012,0), new Point2(-10,10)),
+        new("CHAIN", new Point2(0.00018,0), new Point2(10,10))
+    };
+    for (int first = 0; first < 4; first++)
+    for (int second = 0; second < 4; second++)
+    for (int third = 0; third < 4; third++)
+    for (int fourth = 0; fourth < 4; fourth++)
+    {
+        var order = new[] { first, second, third, fourth };
+        if (order.Distinct().Count() != 4) continue;
+        var assembled = MixedContourAssembler.Assemble(order.Select(i => edges[i]).ToArray(), join);
+        Assert(!assembled.Complete && assembled.ClosedPaths.Count == 0 &&
+            assembled.Warnings.Any(w => w.EndsWith("Ambiguous endpoint clustering.")),
+            $"Non-unique endpoint graph fails closed in DXF order {string.Join(",", order)}");
+    }
+}
+
 // Cannot auto-close an isolated or cross-layer chains while accepting
 // a verified ring whose component edges share one layer.
 var styledOpen = DxfReader.Parse(SafeEntityDxf(
@@ -1326,6 +1351,15 @@ foreach (var (name, version, lines, arcs, circles, openPolylines, holes, area) i
            top.Rings.Count == 4 && top.Rings.Count(r => r.Depth == 1) == 1 &&
            Math.Abs(top.NetAreaMm2 - (Math.PI * (400 - 25) + 2 * majorArea)) < 1e-8,
            $"Signed bulge topology: {string.Join("; ", assembly.Warnings.Concat(top.Issues))}");
+    foreach (var reordered in new[] { shapes.Reverse(), shapes.Skip(3).Concat(shapes.Take(3)) })
+    {
+        var replay = MixedContourAssembler.Assemble(reordered.ToArray(), 0.0001);
+        var replayTopology = PreviewContourTopology.Analyze(replay.ClosedPaths, 0.0001);
+        Assert(replay.Complete && replayTopology.IsValid && replayTopology.Rings.Count == 4 &&
+               replayTopology.Rings.Count(r => r.Depth == 1) == 1 &&
+               Math.Abs(replayTopology.NetAreaMm2 - top.NetAreaMm2) < 1e-8,
+               "Reordering valid DXF entities preserves topology and area");
+    }
     var gate = GeometryPreflight.Inspect(read.Document, new Sheet(200, 200));
     Assert(gate.Status == GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
            "Independent bulge example must not pass manufacturing preflight");
@@ -5284,9 +5318,26 @@ if (!string.IsNullOrWhiteSpace(projectFixtureDirectory))
     // Closed contour fixture for direct CAD editing; the open-chain fixture
     // above deliberately cannot pass the closed-contour topology gate.
     var closedEditSource = CurvedEnvelopeDxf(
-        "0\\nLWPOLYLINE\\n8\\nOUTER\\n90\\n4\\n70\\n1\\n10\\n10\\n20\\n10\\n10\\n190\\n20\\n10\\n10\\n190\\n20\\n120\\n10\\n10\\n20\\n120\\n".Replace("\\n", "\n"));
-    var closedEditProject = CutProjectDxfWorkspaceCodec.ReplaceSource(
-        projectWithDxf, closedEditSource, discardExistingAssignments: true);
+        "0\nLINE\n8\nOUTER\n10\n10\n20\n10\n11\n190\n21\n10\n" +
+        "0\nLINE\n8\nOUTER\n10\n190\n20\n10\n11\n190\n21\n120\n" +
+        "0\nLINE\n8\nOUTER\n10\n190\n20\n120\n11\n10\n21\n120\n" +
+        "0\nLINE\n8\nOUTER\n10\n10\n20\n120\n11\n10\n21\n10\n");
+    var closedEditDocument = DxfReader.Parse(closedEditSource);
+    Assert(PreviewCircleHoleEditor.AddHole(closedEditDocument, new PreviewPoint(100,50), 20)
+        .Shapes.OfType<DxfCircle>().Single().Radius == 10,
+        "Windows annotated GUI fixture accepts the same default edit in the core");
+    var directLine = (DxfLine)closedEditDocument.Shapes[0];
+    var directLineAnnotations = new SheetLineAssignmentRegister();
+    Assert(directLineAnnotations.Assign(0, directLine.Start, directLine.End,
+        new SheetLineOperation(SheetOperationKind.BendReference, directLine.Start, directLine.End,
+                               Processing: SheetLineProcessingMode.NoCut), mixedOpenSheet).IsValid,
+        "Windows direct edit fixture starts with a valid nonempty LINE annotation");
+    var closedEditProject = projectWithDxf with
+    {
+        DxfWorkspace = CutProjectDxfWorkspaceCodec.Create(closedEditSource, mixedOpenSheet,
+            directLineAnnotations, new SheetUShapeAssignmentRegister(),
+            new SheetChainAssignmentRegister(), new SheetMixedChainAssignmentRegister())
+    };
     File.WriteAllText(Path.Combine(projectFixtureDirectory, "embedded_gui_edit.json"),
         CutProjectSerializer.Serialize(closedEditProject));
 }

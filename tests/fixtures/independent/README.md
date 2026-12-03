@@ -16,7 +16,18 @@ the side of each major arc, nesting and areas via GEOS. Its area comparison
 limit is 0.0001 mm², not a CNC or manufacturing tolerance. The preview
 continues to reject this DXF for machine-command generation.
 
-This supplements the external straight and ARC drawings; it does not
-constitute manufacturing qualification or close stage 2. Next: verify
-order-independent tolerance behavior at ambiguous near endpoints, and extend
-the Windows direct-edit acceptance to restore nonempty assignments via Undo.
+## Additional B3 and Windows acceptance checks
+
+The preview assembler now links only mutually unique endpoints. An ambiguous
+four-edge case is rejected in all 24 entity orders; reversing and rotating
+the valid signed-bulge fixture preserves its four rings and net area.
+This does not snap, repair, or authorize any drawing for manufacturing.
+
+The Windows direct-edit smoke now opens a project with an existing LINE
+annotation and verifies the editor's counts after cancel, apply, Undo and
+Redo: 1, 0, 1, 0. Core checks verify that the fixture accepts the same round
+hole edit; only a Windows GUI run can confirm interactive behavior.
+
+These tests supplement the licensed external straight and ARC drawings,
+not manufacturing qualification. Do not close stage 2 without checking the
+Windows result, corpus limitations and the remaining acceptance gates.

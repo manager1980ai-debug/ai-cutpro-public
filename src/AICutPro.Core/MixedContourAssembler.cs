@@ -155,37 +155,54 @@ public static class MixedContourAssembler
                             arc.Radius,Normalize(arc.StartDeg),sweep),a,b));
                     }
                 }
-                var nodes=new List<PreviewPoint>();
-                var links=new (int A,int B)[edges.Count];
-                int Node(PreviewPoint p)
+                // A join must be a mutual, unique pair of endpoints. Greedy
+                // representative-based clustering could hide a second neighbour
+                // depending on the order of the DXF entities.
+                var endpoints = edges.SelectMany(e => new[] { e.Start, e.End }).ToArray();
+                var sorted = Enumerable.Range(0, endpoints.Length)
+                    .OrderBy(i => endpoints[i].X).ThenBy(i => endpoints[i].Y).ToArray();
+                var mates = Enumerable.Repeat(-1, endpoints.Length).ToArray();
+                for (int i = 0; i < sorted.Length; i++)
                 {
-                    int match=-1;
-                    for(int i=0;i<nodes.Count;i++)
+                    var firstIndex = sorted[i];
+                    var p = endpoints[firstIndex];
+                    for (int j = i + 1; j < sorted.Length; j++)
                     {
-                        if(Dist2(nodes[i],p)>tol2)continue;
-                        if(match!=-1)throw new FormatException("Ambiguous endpoint clustering.");
-                        match=i;
+                        var secondIndex = sorted[j];
+                        var q = endpoints[secondIndex];
+                        if (q.X - p.X > toleranceMm) break;
+                        if (Dist2(p, q) > tol2) continue;
+                        if (firstIndex / 2 == secondIndex / 2)
+                            throw new FormatException("Collapsed segment.");
+                        NoteMate(firstIndex, secondIndex);
+                        NoteMate(secondIndex, firstIndex);
                     }
-                    if(match>=0)return match;
-                    nodes.Add(p);
-                    return nodes.Count-1;
                 }
-                for(int i=0;i<edges.Count;i++)
+                int Node(int index) => mates[index] < 0 ? index : Math.Min(index, mates[index]);
+                var links = new (int A, int B)[edges.Count];
+                var incident = Enumerable.Range(0, endpoints.Length).Select(_ => new List<int>()).ToArray();
+                for (int i = 0; i < edges.Count; i++)
                 {
-                    var a=Node(edges[i].Start);
-                    var b=Node(edges[i].End);
-                    if(a==b)throw new FormatException("Collapsed segment.");
-                    links[i]=(a,b);
-                }
-                var incident=Enumerable.Range(0,nodes.Count).Select(_=>new List<int>()).ToArray();
-                for(int i=0;i<edges.Count;i++)
-                {
+                    links[i] = (Node(2*i), Node(2*i+1));
                     incident[links[i].A].Add(i);
                     incident[links[i].B].Add(i);
                 }
+
+                void NoteMate(int index, int candidate)
+                {
+                    int prior = mates[index];
+                    if (prior < 0)
+                    {
+                        mates[index] = candidate;
+                        return;
+                    }
+                    if (endpoints[index] == endpoints[prior] && endpoints[index] == endpoints[candidate])
+                        throw new FormatException("Branching segment graph.");
+                    throw new FormatException("Ambiguous endpoint clustering.");
+                }
                 if(incident.Any(es=>es.Count>2))
                     throw new FormatException("Branching segment graph.");
-                if(incident.Any(es=>es.Count!=2))
+                if(incident.Any(es=>es.Count==1))
                     throw new FormatException("Open chain in segment graph.");
                 var visited=new bool[edges.Count];
                 for(int first=0;first<edges.Count;first++)

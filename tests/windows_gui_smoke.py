@@ -923,6 +923,24 @@ def probe_embedded_direct_edit(executable):
         window = wait_for(lambda: next((w for w in Desktop(backend="uia").windows()
                           if w.process_id() == proc.pid and
                           "AI CutPro" in w.window_text()), None), "main window")
+        def expect_line_annotations(count):
+            def find_editor():
+                candidates = Desktop(backend="uia").windows()
+                candidates += window.descendants(control_type="Window")
+                return next((w for w in candidates if w.process_id() == proc.pid
+                             and "Технологические линии" in w.window_text()
+                             and w.is_visible()), None)
+            label = "Технологические линии (предпросмотр)"
+            wait_for(lambda: button(window, label), label).iface_invoke.Invoke()
+            editor = wait_for(find_editor, "technology editor")
+            try:
+                status(editor, f"Из проекта восстановлено: LINE {count},")
+            finally:
+                editor.close()
+            wait_for(lambda: not find_editor(), "technology editor did not close")
+            status(window, "Назначения DXF сохранены в текущем проекте")
+
+        expect_line_annotations(1)
         label = "Добавить круглое отверстие (предпросмотр)"
         def edit_dialog():
             wait_for(lambda: button(window, label), label).iface_invoke.Invoke()
@@ -950,18 +968,22 @@ def probe_embedded_direct_edit(executable):
         status(window, "Круговых элементов нет.")
         wait_for(lambda: button(window, "Отменить изменение"), "undo").iface_invoke.Invoke()
         status(window, "Нет изменений DXF для отмены")
+        expect_line_annotations(1)
         dialog = edit_dialog()
         wait_for(lambda: button(dialog, "Применить и сбросить назначения"),
                  "confirm").iface_invoke.Invoke()
         status(window, "Новое отверстие")
         status(window, "Ø 20 мм: 1 шт.")
+        expect_line_annotations(0)
         button(window, "Отменить изменение").iface_invoke.Invoke()
         status(window, "Изменение отменено")
         status(window, "Круговых элементов нет.")
+        expect_line_annotations(1)
         button(window, "Повторить изменение").iface_invoke.Invoke()
         status(window, "Изменение повторено")
         status(window, "Ø 20 мм: 1 шт.")
-        print("GUI embedded direct edit PASS: cancel, circle edit, Undo/Redo")
+        expect_line_annotations(0)
+        print("GUI embedded direct edit PASS: circle and LINE annotation cancel/apply/Undo/Redo")
     finally:
         proc.terminate()
         try:
