@@ -1,11 +1,13 @@
-"""Independent parser audit for two licensed CADCraft external DXF examples.
+"""Independent parser and topology audit for licensed external DXF examples.
 
-These upstream CADCraft-generated examples are NOT industrial production files.
+CADCraft samples and flat fabrication examples are not industrial qualification.
 Intentionally do not manufacture, repair or export a cutting program.
 """
 import collections
 import hashlib
+import json
 import math
+import os
 import pathlib
 
 import ezdxf
@@ -109,8 +111,6 @@ def verify_manufacturing_examples():
         xy = [entity for entity in model if in_xy(entity)]
         assert len(xy) == expected_xy, (name, len(xy))
         print(f"{name}: independent XY classification: {len(xy)} planar, {len(model)-len(xy)} nonplanar")
-        import json
-        import os
         audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
         rows = json.loads((audit_dir / (name + ".geometry.json")).read_text(encoding="utf-8-sig"))
         assert len(rows) == len(xy), name
@@ -173,6 +173,60 @@ def verify_manufacturing_examples():
                 assert math.isfinite(entity.dxf.radius) and entity.dxf.radius > 0, name
 
 
+def verify_flat_fabrication_examples():
+    """Compare original LINE graphs against the analytical preview; no snapping."""
+    from collections import Counter
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+
+    fixtures = (
+        ("generate.dxf", "68d3f17e1c2d804f6e3e90ce910d5d32550a19cfd0d7bec38c18fd2ce2447d76", 510, 9, 11),
+        ("examples_flattened.dxf", "7a052036a4f1f4c94dca0135ba8d186b3a6dc28214b3f73adc162c4641ace74c", 434, 10, 11),
+    )
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for name, sha256, edge_count, parts, holes in fixtures:
+        source = ROOT / "openscad-lasercut" / name
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == sha256, name
+        drawing = ezdxf.readfile(source)
+        assert not any(line.strip() in (b"HEADER", b"$INSUNITS")
+                       for line in source.read_bytes().splitlines()), name
+        model = list(drawing.modelspace())
+        assert len(model) == edge_count, name
+        edges = []
+        for entity in model:
+            assert entity.dxftype() == "LINE", name
+            start, end = entity.dxf.start, entity.dxf.end
+            assert start.z == end.z == 0, name
+            edges.append(LineString([(start.x, start.y), (end.x, end.y)]))
+        faces, cuts, dangles, invalid = polygonize_full(edges)
+        assert all(g.is_empty for g in (cuts, dangles, invalid)), name
+        # The same ring can occur as a face exterior and as a hole in a
+        # neighbouring face. Deduplicate by its undirected edges, not winding.
+        rings = {}
+        for face in faces.geoms:
+            for ring in (face.exterior, *face.interiors):
+                key = frozenset(frozenset((a, b)) for a, b in zip(ring.coords, ring.coords[1:]))
+                rings[key] = Polygon(ring)
+        polygons = list(rings.values())
+        assert all(poly.is_valid for poly in polygons), name
+        assert all(a.boundary.disjoint(b.boundary)
+                   for i, a in enumerate(polygons) for b in polygons[i+1:]), name
+        depths = [sum(other.contains(poly) for other in polygons if other is not poly)
+                  for poly in polygons]
+        assert Counter(depths) == {0: parts, 1: holes}, name
+        net = math.fsum(poly.area * (-1)**depth for poly, depth in zip(polygons, depths))
+        core = json.loads((audit_dir / (name + ".flat-topology.json")).read_text(encoding="utf-8-sig"))
+        assert Counter(ring["Depth"] for ring in core["Rings"]) == Counter(depths), name
+        for depth in (0, 1):
+            actual = sorted(ring["AreaMm2"] for ring in core["Rings"] if ring["Depth"] == depth)
+            expected = sorted(poly.area for poly, d in zip(polygons, depths) if d == depth)
+            assert all(math.isclose(a, e, rel_tol=0, abs_tol=1e-6)
+                       for a, e in zip(actual, expected)), (name, depth)
+        assert math.isclose(core["NetAreaMm2"], net, rel_tol=0, abs_tol=1e-6), (name, net)
+        print(f"{name}: independent flat DXF PASS; {parts} parts, {holes} holes, net {net:.6f}")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
+    verify_flat_fabrication_examples()

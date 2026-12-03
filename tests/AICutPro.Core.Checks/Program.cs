@@ -1196,6 +1196,47 @@ foreach(var item in new[]{("Bottom_Plate_240mm_240mm.dxf",366,122),
     }
 
 }
+// Preserved third-party flat fabrication drawings: exercise real closed
+// LINE networks with multiple parts and holes. The original exporter omitted
+// units; only the test copy supplies an explicit unit contract.
+foreach (var (name, lines, parts, holes, area) in new[]
+{
+    ("generate.dxf", 510, 9, 11, 96812.28601975003),
+    ("examples_flattened.dxf", 434, 10, 11, 103832.411313695)
+})
+{
+    var original = File.ReadAllBytes(Path.Combine("tests", "fixtures", "openscad-lasercut", name));
+    var unconfirmed = DxfFileReader.Read(original);
+    Assert(unconfirmed.AcadVersion is null && unconfirmed.Document.InsUnits != 4 &&
+           GeometryPreflight.Inspect(unconfirmed.Document, new Sheet(10000, 10000)).Status ==
+               GeometryPreflightStatus.Rejected, $"{name}: no implicit millimetre admission");
+    var header = System.Text.Encoding.ASCII.GetBytes("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n");
+    var imported = DxfFileReader.Read(header.Concat(original).ToArray());
+    Assert(imported.AcadVersion == "AC1015" && imported.Document.InsUnits == 4 &&
+           imported.Document.Warnings.Count == 0 && imported.Document.Shapes.Count == lines &&
+           imported.Document.Shapes.All(x => x is DxfLine) &&
+           imported.Document.Shapes.SequenceEqual(unconfirmed.Document.Shapes),
+           $"{name}: test header changes metadata only and preserves every edge");
+    var assembly = MixedContourAssembler.Assemble(imported.Document.Shapes, 0.0001);
+    Assert(assembly.Complete, $"{name}: {string.Join("; ", assembly.Warnings)}");
+    var topology = PreviewContourTopology.Analyze(assembly.ClosedPaths, 0.0001);
+    Assert(topology.IsValid && !topology.CanStartMachine,
+           $"{name}: {string.Join("; ", topology.Issues)}");
+    Assert(topology.Rings.Count == parts + holes &&
+           topology.Rings.Count(x => x.Depth == 0 && x.IsMaterialBoundary) == parts &&
+           topology.Rings.Count(x => x.Depth == 1 && !x.IsMaterialBoundary) == holes &&
+           Math.Abs(topology.NetAreaMm2 - area) <= 1e-6,
+           $"{name}: wrong containment or area {topology.NetAreaMm2:R}");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".flat-topology.json"),
+            JsonSerializer.Serialize(new { topology.NetAreaMm2, topology.Rings }));
+    }
+    Console.WriteLine($"External flat DXF {name}: {lines} edges; {parts} parts; {holes} holes");
+}
+
 // Licensed external DXF files from the CADCraft Corpus (not production blueprints).
 foreach(var name in new[]{"cadcraft-sample-bracket.dxf","cadcraft-sample-floorplan.dxf"})
 {
