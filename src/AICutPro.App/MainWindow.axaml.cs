@@ -1771,6 +1771,65 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ReviewDuplicateLinesClicked(object? sender,
+        Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try
+        {
+            if (_dxfPreview is not { } source || _dxfHistory is not { } history)
+                throw new FormatException("Сначала откройте DXF.");
+            if (_project.DxfWorkspace is not null)
+                throw new FormatException("Ремонт доступен только для отдельного DXF без назначений.");
+            if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
+                throw new FormatException("Некорректный допуск DXF.");
+            var repair = PreviewDuplicateLineRepair.Propose(source, toleranceMm);
+            var dialog = new Window
+            {
+                Title = "AI CutPro | Точные дубли LINE", Width = 565, Height = 245,
+                CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var content = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Можно удалить точных дублей LINE: {repair.Removed}. " +
+                       "На каждом слое сохранится первый совпадающий отрезок. " +
+                       "Замкнутость, вложенность и повторное открытие DXF проверены. " +
+                       "Изменится только предпросмотр, исходный файл сохранится. Доступны Undo/Redo.",
+                TextWrapping = TextWrapping.Wrap
+            });
+            var cancel = new Button { Content = "Оставить без изменений" };
+            cancel.Click += (_, _) => dialog.Close(false);
+            var confirm = new Button { Content = "Удалить точные дубли" };
+            confirm.Click += (_, _) => dialog.Close(true);
+            content.Children.Add(cancel);
+            content.Children.Add(confirm);
+            dialog.Content = content;
+            if (!await dialog.ShowDialog<bool>(this))
+            {
+                StatusText.Text = "Удаление дублей отменено. DXF не изменён.";
+                return;
+            }
+            if (!ReferenceEquals(_dxfPreview, source) || !ReferenceEquals(_dxfHistory, history) ||
+                !TryParseGeometryTolerance(DxfToleranceBox.Text, out var currentTolerance) ||
+                toleranceMm != currentTolerance)
+                throw new FormatException("Исходный DXF или допуск изменился; повторите проверку.");
+            if (!await CommitDxfPreview(repair.Document)) return;
+            _dxfDiagnostics = [];
+            _selectedDxfLine = null;
+            ResetView();
+            UpdatePartCard();
+            UpdateHoleSummary();
+            PanelTitle.Text = "DXF: точные дубли LINE удалены из предпросмотра";
+            StatusText.Text = $"Удалено точных дублей LINE: {repair.Removed}. " +
+                "Исходный файл не изменён. Undo/Redo доступны. CAM и резка запрещены.";
+            RenderSheet();
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            StatusText.Text = "Удаление дублей отклонено: " + ex.Message;
+        }
+    }
+
     private async void AddCircleHoleClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -1778,6 +1837,8 @@ public partial class MainWindow : Window
         {
             if (_dxfPreview is null)
                 throw new FormatException("Сначала откройте DXF или создайте эскиз.");
+            if (_dxfPreview.ReadAudit is { DiagnosticOnly: true })
+                throw new FormatException("Неполный DXF доступен только для диагностики.");
             if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
                 throw new FormatException("Некорректный допуск DXF.");
             static bool Coordinate(string? raw, out double value) =>

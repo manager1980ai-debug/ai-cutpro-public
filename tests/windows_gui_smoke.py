@@ -341,7 +341,16 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("Populated report lacks code DXF-1005")
         if not any("Как исправить:" in t for t in texts):
             raise RuntimeError("Populated report lacks repair guidance")
-        report.close()
+        next(b for b in report.descendants(control_type="Button")
+             if b.window_text() == "Закрыть").iface_invoke.Invoke()
+        for _ in range(30):
+            if not any(w.process_id() == launched.pid and w.is_visible()
+                       and "Диагностика DXF" in w.window_text()
+                       for w in Desktop(backend="uia").windows()):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("DXF diagnostic window did not close")
         add_hole = next(b for b in app.descendants(control_type="Button")
                         if b.window_text() == "Добавить круглое отверстие (предпросмотр)")
         add_hole.iface_invoke.Invoke()
@@ -351,7 +360,17 @@ def probe_malformed_dxf(executable):
                 break
             time.sleep(0.2)
         else:
-            raise RuntimeError("Partial DXF was not refused by the actual edit action")
+            raise RuntimeError("Partial DXF was not refused by the actual edit action; status: "
+                               + repr(texts[-24:]))
+        next(b for b in app.descendants(control_type="Button")
+             if b.window_text() == "Отменить изменение").iface_invoke.Invoke()
+        for _ in range(30):
+            if any("Нет изменений DXF для отмены" in t.window_text()
+                   for t in app.descendants(control_type="Text")):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Refused edit must not create an Undo entry")
         if bad_dxf.read_bytes() != original:
             raise RuntimeError("Diagnostic-only inspection modified the source DXF")
         print("GUI partial DXF PASS: observed counts, DXF-1005 and edit refused")
@@ -437,6 +456,81 @@ def probe_open_contour_layer(executable):
         except subprocess.TimeoutExpired:
             launched.kill()
 
+
+
+def probe_exact_line_repair(executable):
+    target = (pathlib.Path.cwd() / "dist" / "exact_line_repair.dxf").resolve()
+    pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
+             "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for x, y, xx, yy in [(10, 10, 190, 10), (190, 10, 190, 120),
+                           (190, 120, 10, 120), (10, 120, 10, 10), (190, 10, 10, 10)]:
+        pairs += ["0", "LINE", "8", "CUT", "10", str(x), "20", str(y),
+                  "11", str(xx), "21", str(yy)]
+    pairs += ["0", "ENDSEC", "0", "EOF"]
+    target.write_text("\n".join(pairs) + "\n", encoding="ascii")
+    original = target.read_bytes()
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)],
+                            cwd=executable.parent)
+
+    def wait_for(check, label):
+        for _ in range(40):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Exact LINE repair GUI: missing " + label)
+
+    def windows():
+        return [w for w in Desktop(backend="uia").windows()
+                if w.process_id() == proc.pid and w.is_visible()]
+
+    def button(win, label):
+        return next((b for b in win.descendants(control_type="Button")
+                     if b.window_text() == label), None)
+
+    def click(win, label):
+        wait_for(lambda: button(win, label), label).iface_invoke.Invoke()
+
+    def status(win, fragment):
+        wait_for(lambda: any(fragment in t.window_text()
+                             for t in win.descendants(control_type="Text")), fragment)
+
+    try:
+        main = wait_for(lambda: next((w for w in windows()
+                                      if "AI CutPro" in w.window_text()), None), "main window")
+        status(main, "DXF: проверка геометрии НЕ пройдена")
+
+        def proposal():
+            click(main, "Проверить точные дубли LINE")
+            dialog = wait_for(lambda: next((w for w in windows() + main.descendants(control_type="Window")
+                                            if w.is_visible() and "Точные дубли LINE" in w.window_text()), None),
+                              "repair confirmation dialog")
+            status(dialog, "Можно удалить точных дублей LINE: 1")
+            return dialog
+
+        click(proposal(), "Оставить без изменений")
+        status(main, "Удаление дублей отменено")
+        click(main, "Отменить изменение")
+        status(main, "Нет изменений DXF для отмены")
+        click(proposal(), "Удалить точные дубли")
+        status(main, "Удалено точных дублей LINE: 1")
+        click(main, "Отменить изменение")
+        status(main, "Изменение отменено")
+        click(main, "Повторить изменение")
+        status(main, "Изменение повторено")
+        click(main, "Проверить точные дубли LINE")
+        status(main, "Точных дубликатов LINE на одном слое не найдено")
+        if target.read_bytes() != original:
+            raise RuntimeError("Exact LINE repair modified the original")
+        print("GUI exact LINE repair PASS: cancel/apply/Undo/Redo and original unchanged")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 def probe_selected_dxf_line(executable):
@@ -1079,6 +1173,7 @@ def main() -> None:
                     capture.save(screenshot)
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
+                    probe_exact_line_repair(executable)
                     probe_open_contour_layer(executable)
                     probe_selected_dxf_line(executable)
                     probe_project_file(executable)

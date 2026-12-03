@@ -387,15 +387,62 @@ var partialWithFilteredWarnings = partialDoc with { Warnings = [] };
 var partialGate = GeometryPreflight.Inspect(partialWithFilteredWarnings, new Sheet(200,130));
 Assert(partialGate.Status == GeometryPreflightStatus.Rejected && !partialGate.CanGenerateMachineCommands,
        "Typed partial-read evidence blocks admission");
-bool auditExportBlocked = false, auditEditBlocked = false;
+bool auditExportBlocked = false, auditEditBlocked = false, auditSerializeBlocked = false;
 try { _ = PreviewDxfExporter.ValidateDocument(partialWithFilteredWarnings); }
 catch (FormatException) { auditExportBlocked = true; }
 try { _ = PreviewCircleHoleEditor.AddHole(partialWithFilteredWarnings, new PreviewPoint(100,50), 20); }
 catch (FormatException) { auditEditBlocked = true; }
-Assert(auditExportBlocked && auditEditBlocked &&
+try { _ = CutProjectDxfWorkspaceCodec.SerializeEditedDocument(partialWithFilteredWarnings); }
+catch (FormatException) { auditSerializeBlocked = true; }
+Assert(auditExportBlocked && auditEditBlocked && auditSerializeBlocked &&
        System.Text.Encoding.ASCII.GetBytes(partialSource[..partialSource.LastIndexOf("\n0\nEOF", StringComparison.Ordinal)])
            .SequenceEqual(partialBytes),
        "Partial-source inspection is read-only; no editable/exportable reconstruction");
+
+// Exact duplicate repair is offered only if no guessing or snapping is needed.
+string[] repairLines =
+[
+    "0","LINE","8","CUT","10","0","20","0","11","100","21","0",
+    "0","LINE","8","CUT","10","100","20","0","11","100","21","70",
+    "0","LINE","8","CUT","10","100","20","70","11","0","21","70",
+    "0","LINE","8","CUT","10","0","20","70","11","0","21","0",
+    "0","LINE","8","CUT","10","100","20","0","11","0","21","0",
+    "0","LINE","8","CUT","10","0","20","0","11","100","21","0"
+];
+var repairSource = DxfReader.Parse(SafeEntityDxf(repairLines));
+var repairProposal = PreviewDuplicateLineRepair.Propose(repairSource, 0.01);
+Assert(repairProposal.Removed == 2 && repairSource.Shapes.Count == 6 &&
+       repairProposal.Document.Shapes.SequenceEqual(repairSource.Shapes.Take(4)),
+       "Repair preserves the first LINE, its orientation, layer and exact coordinates");
+var repairedRings = PreviewDxfExporter.ValidateDocument(repairProposal.Document, 0.01);
+Assert(Math.Abs(PreviewContourTopology.Analyze(repairedRings, 0.01).NetAreaMm2 - 7000) < 1e-8,
+       "Repaired contour has the exact expected area");
+var repairHistory = new DxfPreviewHistory(repairSource);
+repairHistory.Push(repairProposal.Document);
+Assert(repairHistory.Undo().Shapes.Count == 6 && repairHistory.Redo().Shapes.Count == 4,
+       "Deduplication is one reversible document edit");
+bool RefusesRepair(DxfImportResult doc)
+{
+    try { _ = PreviewDuplicateLineRepair.Propose(doc, 0.01); return false; }
+    catch (FormatException) { return true; }
+}
+var crossLayerOnly = repairLines.Take(60).ToArray();
+crossLayerOnly[51] = "ANNOTATION";
+var almostDuplicate = repairLines.Take(60).ToArray();
+almostDuplicate[53] = "100.000001";
+var intersecting = repairLines.Concat(new[]
+{
+    "0","LINE","8","OTHER","10","50","20","-10","11","150","21","-10",
+    "0","LINE","8","OTHER","10","150","20","-10","11","150","21","60",
+    "0","LINE","8","OTHER","10","150","20","60","11","50","21","60",
+    "0","LINE","8","OTHER","10","50","20","60","11","50","21","-10"
+}).ToArray();
+Assert(RefusesRepair(partialWithFilteredWarnings) && RefusesRepair(repairSource with { InsUnits = 1 }) &&
+       RefusesRepair(repairProposal.Document) &&
+       RefusesRepair(DxfReader.Parse(SafeEntityDxf(crossLayerOnly))) &&
+       RefusesRepair(DxfReader.Parse(SafeEntityDxf(almostDuplicate))) &&
+       RefusesRepair(DxfReader.Parse(SafeEntityDxf(intersecting))),
+       "Repair rejects partial sources, unconfirmed units, different layers, near matches and intersections");
 
 var unclosedSection = DxfReader.Parse(string.Join("\n", new[]
 {

@@ -156,6 +156,8 @@ public static class CutProjectDxfWorkspaceCodec
     public static string SerializeEditedDocument(DxfImportResult document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        if (document.ReadAudit is { DiagnosticOnly: true })
+            throw new FormatException("A partial DXF cannot be serialized as an editable source.");
         if (document.InsUnits != 4 || document.Shapes.Count is < 1 or > 1000)
             throw new FormatException("Invalid embedded DXF edit.");
         var output = new System.Text.StringBuilder();
