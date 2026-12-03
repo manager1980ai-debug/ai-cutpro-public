@@ -291,8 +291,67 @@ def verify_curved_fabrication_examples():
         print(f"{name}: independent curved DXF PASS; {holes + 1} rings; net delta {fine_error:.6f} mm²")
 
 
+def verify_independently_encoded_bulges():
+    """Use ezdxf's DXF-to-ARC conversion and GEOS instead of core bulge math."""
+    from collections import Counter
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+
+    name = "signed-bulge.dxf"
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    drawing = ezdxf.readfile(ROOT / "independent" / name)
+    assert drawing.dxfversion == "AC1015" and drawing.units == 4, name
+    model = list(drawing.modelspace())
+    assert Counter(e.dxftype() for e in model) == {"LWPOLYLINE": 2, "POLYLINE": 2, "LINE": 1}
+    expected = {"OUTER": [1, 1], "HOLE": [-1, -1], "MAJOR": [2, 0], "MIRROR": [-2, 0]}
+    edges = collections.defaultdict(list)
+    for e in model:
+        kind, layer = e.dxftype(), e.dxf.layer
+        if kind == "LWPOLYLINE":
+            actual = [b for (b,) in e.get_points("b")]
+        elif kind == "POLYLINE":
+            actual = [v.dxf.bulge for v in e.vertices]
+        else:
+            actual = None
+        if actual is not None:
+            assert actual == expected[layer], (layer, actual)
+        for seg in ([e] if kind == "LINE" else e.virtual_entities()):
+            if seg.dxftype() == "LINE":
+                pts = [seg.dxf.start, seg.dxf.end]
+            else:
+                assert seg.dxftype() == "ARC" and abs(seg.dxf.center.z) < 1e-10
+                pts = list(seg.flattening(0.00000025))
+            # Remove independent trig roundoff, not CAD endpoint gaps.
+            edges[layer].append(LineString([(round(p.x, 9), round(p.y, 9)) for p in pts]))
+    polygons = {}
+    for layer, lines in edges.items():
+        faces, cuts, dangles, invalid = polygonize_full(lines)
+        assert all(g.is_empty for g in (cuts, dangles, invalid)) and len(faces.geoms) == 1, layer
+        polygons[layer] = Polygon(faces.geoms[0].exterior)
+        assert polygons[layer].is_valid, layer
+    assert polygons["OUTER"].contains(polygons["HOLE"])
+    assert polygons["MAJOR"].bounds[1] < 30 and abs(polygons["MAJOR"].bounds[3] - 30) < 1e-8
+    assert polygons["MIRROR"].bounds[3] > 30 and abs(polygons["MIRROR"].bounds[1] - 30) < 1e-8
+    pairs = [(a, b) for i, a in enumerate(polygons) for b in list(polygons)[i+1:]]
+    assert all(polygons[a].boundary.disjoint(polygons[b].boundary) for a, b in pairs)
+    depths = {layer: sum(other.contains(poly) for other in polygons.values() if other is not poly)
+              for layer, poly in polygons.items()}
+    assert depths == {"OUTER": 0, "HOLE": 1, "MAJOR": 0, "MIRROR": 0}
+    core = json.loads((audit_dir / "signed-bulge.topology.json").read_text(encoding="utf-8-sig"))
+    assert Counter(r["Depth"] for r in core["Rings"]) == {0: 3, 1: 1}, name
+    for depth in (0, 1):
+        a = sorted(r["AreaMm2"] for r in core["Rings"] if r["Depth"] == depth)
+        b = sorted(p.area for layer, p in polygons.items() if depths[layer] == depth)
+        assert all(abs(x-y) < 0.0001 for x, y in zip(a, b)), (depth, a, b)
+    net = math.fsum(p.area * (-1)**depths[layer] for layer, p in polygons.items())
+    delta = abs(net - core["NetAreaMm2"])
+    assert delta < 0.0001, (name, delta)
+    print(f"{name}: independent signed bulge PASS; 4 rings and net delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
     verify_flat_fabrication_examples()
     verify_curved_fabrication_examples()
+    verify_independently_encoded_bulges()

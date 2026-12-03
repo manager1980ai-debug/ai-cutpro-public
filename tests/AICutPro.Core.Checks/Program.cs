@@ -1307,6 +1307,48 @@ foreach (var (name, version, lines, arcs, circles, openPolylines, holes, area) i
     Console.WriteLine($"External curved DXF: {name}, {top.Rings.Count} rings, preview only");
 }
 
+// Externally encoded DXF: both bulge signs, both polyline formats and a
+// major open arc joined to a separately stored (reversed) chord.
+{
+    var read = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures",
+        "independent", "signed-bulge.dxf")));
+    var shapes = read.Document.Shapes;
+    Assert(read.AcadVersion == "AC1015" && read.Document.InsUnits == 4 &&
+           shapes.Count == 5 && shapes.OfType<DxfBulgedPolyline>().Count() == 4 &&
+           read.Document.Warnings.Count == 4 &&
+           read.Document.Warnings.All(w => w.Contains("preview-only")),
+           "Both independently encoded bulge DXF formats retain their preview-only warning");
+    var assembly = MixedContourAssembler.Assemble(shapes, 0.0001);
+    var top = PreviewContourTopology.Analyze(assembly.ClosedPaths, 0.0001);
+    double sweep = 4 * Math.Atan(2);
+    double majorArea = 0.5 * 12.5 * 12.5 * (sweep - Math.Sin(sweep));
+    Assert(assembly.Complete && top.IsValid && !top.CanStartMachine &&
+           top.Rings.Count == 4 && top.Rings.Count(r => r.Depth == 1) == 1 &&
+           Math.Abs(top.NetAreaMm2 - (Math.PI * (400 - 25) + 2 * majorArea)) < 1e-8,
+           $"Signed bulge topology: {string.Join("; ", assembly.Warnings.Concat(top.Issues))}");
+    var gate = GeometryPreflight.Inspect(read.Document, new Sheet(200, 200));
+    Assert(gate.Status == GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
+           "Independent bulge example must not pass manufacturing preflight");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, "signed-bulge.topology.json"),
+            JsonSerializer.Serialize(new { top.NetAreaMm2, top.Rings }));
+    }
+
+    var major = shapes.OfType<DxfBulgedPolyline>().Single(p => p.Layer == "MAJOR");
+    foreach (var (offset, shouldClose) in new[] { (0.000099, true), (0.000101, false) })
+    {
+        var shiftedChord = new DxfLine("MAJOR", new Point2(70 + offset, 30),
+                                      new Point2(90, 30));
+        var probe = MixedContourAssembler.Assemble([major, shiftedChord], 0.0001);
+        Assert(probe.Complete == shouldClose &&
+               probe.ClosedPaths.Count == (shouldClose ? 1 : 0),
+               $"Actual endpoint gap {offset}: expected preview closure {shouldClose}: {string.Join("; ", probe.Warnings)}");
+    }
+}
+
 // Licensed external DXF files from the CADCraft Corpus (not production blueprints).
 foreach(var name in new[]{"cadcraft-sample-bracket.dxf","cadcraft-sample-floorplan.dxf"})
 {
