@@ -4,6 +4,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Platform.Storage;
 using AICutPro.Core;
 
 namespace AICutPro.App;
@@ -12,11 +13,6 @@ namespace AICutPro.App;
 /// Read-only, offline diagnostic report for the last DXF import attempt.
 /// No automatic repair or cutting approval is exposed by this window.
 /// </summary>
-public enum DxfDiagnosticSeverity { Error, Warning, Information }
-
-public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
-    DxfDiagnosticSeverity Severity, string? Layer = null);
-
 public sealed class DxfDiagnosticsWindow : Window
 {
     private readonly TextBlock _details;
@@ -43,10 +39,15 @@ public sealed class DxfDiagnosticsWindow : Window
         _details = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var list = new ListBox();
         var counts = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        DxfDiagnosticSeverity? currentFilter = null;
+        var exportBusy = false;
+        var saveStatus = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var export = new Button { Content = "Сохранить показанный отчёт (.txt)" };
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
         void SetFilter(DxfDiagnosticSeverity? severity)
         {
+            currentFilter = severity;
             var visible = findings.Where(f => severity is null || f.Severity == severity).ToArray();
             list.ItemsSource = visible.Select(f => new ListBoxItem
             {
@@ -54,6 +55,7 @@ public sealed class DxfDiagnosticsWindow : Window
                     (f.Layer is null ? "" : $" (слой {f.Layer})"),
                 Tag = f
             }).ToArray();
+            export.IsEnabled = !exportBusy && visible.Length > 0;
             counts.Text = $"Показано: {visible.Length} из {findings.Count}.";
             if (visible.Length > 0)
             {
@@ -92,6 +94,51 @@ public sealed class DxfDiagnosticsWindow : Window
         var close = new Button { Content = "Закрыть", HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => Close();
 
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(export);
+        actions.Children.Add(close);
+        var footer = new StackPanel { Spacing = 5 };
+        footer.Children.Add(saveStatus);
+        footer.Children.Add(actions);
+        export.Click += async (_, _) =>
+        {
+            if (exportBusy) return;
+            exportBusy = true;
+            var filter = currentFilter;
+            export.IsEnabled = false;
+            try
+            {
+                var report = DxfDiagnosticReport.Format(findings, filter);
+                var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Сохранить отчёт диагностики AI CutPro",
+                    SuggestedFileName = "AICutPro-DXF-diagnostics.txt",
+                    DefaultExtension = "txt",
+                    FileTypeChoices = [new FilePickerFileType("Текст UTF-8") { Patterns = ["*.txt"] }]
+                });
+                if (target is null)
+                {
+                    saveStatus.Text = "Сохранение отчёта отменено.";
+                    return;
+                }
+                var path = target.TryGetLocalPath();
+                if (path is null)
+                    throw new System.IO.IOException("Выберите локальный файл .txt.");
+                await DxfDiagnosticReport.SaveNewTextFileAsync(path, report);
+                saveStatus.Text = "Отчёт сохранён: " + System.IO.Path.GetFileName(path);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException)
+            {
+                saveStatus.Text = "Отчёт не сохранён. Выберите новое имя .txt. " + ex.Message;
+            }
+            finally
+            {
+                exportBusy = false;
+                export.IsEnabled = findings.Any(x => currentFilter is null || x.Severity == currentFilter);
+            }
+        };
+
         var panel = new DockPanel { LastChildFill = true, Margin = new Thickness(18) };
         var heading = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 0, 16) };
         heading.Children.Add(title);
@@ -100,8 +147,8 @@ public sealed class DxfDiagnosticsWindow : Window
         heading.Children.Add(counts);
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
-        DockPanel.SetDock(close, Dock.Bottom);
-        panel.Children.Add(close);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        panel.Children.Add(footer);
         panel.Children.Add(grid);
         Content = panel;
 
@@ -116,12 +163,7 @@ public sealed class DxfDiagnosticsWindow : Window
     private void ShowDetails(DxfDiagnosticFinding finding)
     {
         var help = finding.Help;
-        var severity = finding.Severity switch
-        {
-            DxfDiagnosticSeverity.Error => "Ошибка: проверка не пройдена",
-            DxfDiagnosticSeverity.Warning => "Предупреждение",
-            _ => "Сведения, не разрешение на резку"
-        };
+        var severity = DxfDiagnosticReport.DescribeSeverity(finding.Severity);
         _details.Text =
             $"Код: {help.Code}\nКатегория: {severity}\n" +
             $"Проблема: {help.TitleRu}\n" +

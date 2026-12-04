@@ -357,6 +357,59 @@ def probe_malformed_dxf(executable):
         diagnostic_filter("Сведения (1)", "DXF-2001", "DXF-1005")
         diagnostic_filter("Ошибки (", "DXF-1005", "DXF-2001")
         print("GUI DXF severity filters PASS: errors and information isolated")
+        export_dir = (pathlib.Path.cwd() / "dist").resolve()
+        filtered_path = export_dir / "diagnostics_filtered.txt"
+        full_path = export_dir / "diagnostics_full.txt"
+        for path in (filtered_path, full_path):
+            path.unlink(missing_ok=True)
+
+        def export_report(path, cancel=False):
+            next(b for b in report.descendants(control_type="Button")
+                 if b.window_text() == "Сохранить показанный отчёт (.txt)").iface_invoke.Invoke()
+            picker = None
+            for _ in range(40):
+                pickers = Desktop(backend="uia").windows() + report.descendants(control_type="Window")
+                picker = next((w for w in pickers if w.process_id() == launched.pid
+                               and w.is_visible() and w.window_text() == "Сохранить отчёт диагностики AI CutPro"), None)
+                if picker is not None:
+                    break
+                time.sleep(0.2)
+            if picker is None:
+                raise RuntimeError("No native diagnostic report Save picker")
+            field = next((e for e in picker.descendants(control_type="Edit")
+                          if e.is_visible() and e.is_enabled()
+                          and (e.element_info.automation_id in ("1148", "1001")
+                               or "file name" in e.window_text().lower())), None)
+            if field is None:
+                raise RuntimeError("Diagnostic report picker has no filename input")
+            field.set_focus()
+            field.type_keys("^a", set_foreground=True)
+            field.type_keys(str(path), with_spaces=True, pause=0.01, set_foreground=True)
+            if field.iface_value.CurrentValue != str(path):
+                raise RuntimeError("Diagnostic report filename did not update")
+            field.type_keys("{ESC}" if cancel else "{ENTER}", set_foreground=True)
+            expected = "Сохранение отчёта отменено." if cancel else f"Отчёт сохранён: {path.name}"
+            for _ in range(35):
+                if any(expected in t.window_text() for t in report.descendants(control_type="Text")):
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("Diagnostic report Save did not report outcome")
+            if cancel and path.exists():
+                raise RuntimeError("Cancelling diagnostic report Save created a file")
+
+        export_report(filtered_path, cancel=True)
+        export_report(filtered_path)
+        filtered = filtered_path.read_text(encoding="utf-8")
+        if "DXF-1005" not in filtered or "DXF-2001" in filtered or "Не является разрешением на резку" not in filtered:
+            raise RuntimeError("Filtered diagnostics text includes the wrong entries or no safety note")
+        next(b for b in report.descendants(control_type="Button")
+             if b.window_text().startswith("Все (")).iface_invoke.Invoke()
+        export_report(full_path)
+        full = full_path.read_text(encoding="utf-8")
+        if "DXF-1005" not in full or "DXF-2001" not in full:
+            raise RuntimeError("Full diagnostics export does not contain both categories")
+        print("GUI native DXF diagnostic report PASS: cancel and filtered/full UTF-8 saves")
         next(b for b in report.descendants(control_type="Button")
              if b.window_text() == "Закрыть").iface_invoke.Invoke()
         for _ in range(30):

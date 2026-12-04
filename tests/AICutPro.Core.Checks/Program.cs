@@ -460,6 +460,41 @@ Assert(RefusesRepair(partialWithFilteredWarnings) && RefusesRepair(repairSource 
        RefusesRepair(DxfReader.Parse(SafeEntityDxf(intersecting))),
        "Repair rejects partial sources, unconfirmed units, different layers, near matches and intersections");
 
+var reportEntries = new DxfDiagnosticFinding[]
+{
+    new(DxfDiagnosticCatalog.ByCode("DXF-1005"), "Объект пропущен.", DxfDiagnosticSeverity.Error, "CUT"),
+    new(DxfDiagnosticCatalog.ByCode("DXF-2001"), "Один объект виден.", DxfDiagnosticSeverity.Information)
+};
+var fullDiagnosticText = DxfDiagnosticReport.Format(reportEntries);
+var filteredDiagnosticText = DxfDiagnosticReport.Format(reportEntries, DxfDiagnosticSeverity.Error);
+Assert(fullDiagnosticText.Contains("DXF-1005") && fullDiagnosticText.Contains("DXF-2001") &&
+       filteredDiagnosticText.Contains("DXF-1005") && !filteredDiagnosticText.Contains("DXF-2001") &&
+       filteredDiagnosticText.Contains("1 из 2") && filteredDiagnosticText.Contains("Слой: CUT") &&
+       filteredDiagnosticText.Contains("Не является разрешением на резку"),
+       "Filtered export reports only visible entries without implying approval");
+
+var diagnosticTemp = Directory.CreateTempSubdirectory("aicutpro-report-check-");
+try
+{
+    var exportedReport = Path.Combine(diagnosticTemp.FullName, "diagnostics.txt");
+    var originalDxf = Path.Combine(diagnosticTemp.FullName, "source.dxf");
+    File.WriteAllBytes(originalDxf, partialBytes);
+    await DxfDiagnosticReport.SaveNewTextFileAsync(exportedReport, filteredDiagnosticText);
+    var outputBytes = File.ReadAllBytes(exportedReport);
+    Assert(new System.Text.UTF8Encoding(false, true).GetString(outputBytes) == filteredDiagnosticText,
+           "UTF-8 report round-trips Cyrillic text without BOM");
+    bool refusedExisting = false, refusedDxf = false;
+    try { await DxfDiagnosticReport.SaveNewTextFileAsync(exportedReport, fullDiagnosticText); }
+    catch (IOException) { refusedExisting = true; }
+    try { await DxfDiagnosticReport.SaveNewTextFileAsync(originalDxf, fullDiagnosticText); }
+    catch (ArgumentException) { refusedDxf = true; }
+    Assert(refusedExisting && refusedDxf && Directory.GetFiles(diagnosticTemp.FullName).Length == 2 &&
+           File.ReadAllBytes(exportedReport).SequenceEqual(outputBytes) &&
+           File.ReadAllBytes(originalDxf).SequenceEqual(partialBytes),
+           "Export refuses overwrite and DXF paths without leaving temporary files");
+}
+finally { diagnosticTemp.Delete(recursive: true); }
+
 var unclosedSection = DxfReader.Parse(string.Join("\n", new[]
 {
     "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
