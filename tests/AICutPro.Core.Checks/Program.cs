@@ -1362,6 +1362,17 @@ Console.WriteLine("DXF screen mixed quantities PASS: stable copies, per-source h
            "Screen share uses net material minus holes, full sheet area and true bounds, only on success");
     var pickedPanel = DxfDisplayInspection.Find(tight, new PreviewPoint(30, 90), 8);
     var pickedTallPanel = DxfDisplayInspection.Find(tight, new PreviewPoint(70, 50), 8);
+    var numberedPanel = DxfDisplayInspection.FindCopy(tight, pickedPanel!.Copy.Number, 8);
+    Assert(numberedPanel is not null && numberedPanel.Copy == pickedPanel.Copy &&
+           numberedPanel.SourceName == pickedPanel.SourceName &&
+           numberedPanel.MaterialBoundaries == pickedPanel.MaterialBoundaries &&
+           numberedPanel.Cutouts == pickedPanel.Cutouts &&
+           numberedPanel.RoundCutouts.SequenceEqual(pickedPanel.RoundCutouts) &&
+           DxfDisplayInspection.FindCopy(tight, pickedPanel.Copy.Number, 7) is null &&
+           DxfDisplayInspection.FindCopy(tight, 999, 8) is null &&
+           DxfDisplayInspection.FindCopy(impossible, 1, 0) is null,
+           "Selecting a numbered copy matches point selection only when all rings are visible");
+
     Assert(pickedPanel is { Copy: { Number: 1, SourceNumber: 1 }, SourceName: "A.dxf",
                MaterialBoundaries: 1, Cutouts: 1 } &&
            pickedTallPanel is { Copy: { Number: 3, SourceNumber: 3 }, SourceName: "C.dxf" } &&

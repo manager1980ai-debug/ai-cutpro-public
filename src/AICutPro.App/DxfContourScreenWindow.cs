@@ -99,12 +99,19 @@ public sealed class DxfContourScreenWindow : Window
         var centerDetails = new Button { Content = "Центры отверстий", IsVisible = false };
         var focus = new Button { Content = "Показать только эту копию", IsVisible = preview.CopyLayout is not null,
             IsEnabled = false };
+        var pickCopy = new Button { Content = "Выбрать размещение из списка", IsVisible = preview.CopyLayout is not null };
         DxfDisplaySelection? inspectedPart = null;
         string DiameterLabel(DxfDisplayDiameterGroup group) =>
             $"Ø{group.DiameterMm:R} × {group.Count}";
-        if (preview.CopyLayout is not null)
+        if (preview.CopyLayout is { } copyLayout)
         {
             header.Children.Add(inspection);
+            pickCopy.Click += async (_, _) =>
+            {
+                if (!pickCopy.IsEnabled) return;
+                var copy = await PickCopyAsync(copyLayout, inspectedPart?.Copy.Number);
+                if (copy is { } number) drawing.SelectCopy(number);
+            };
             diameterDetails.Click += async (_, _) =>
             {
                 if (inspectedPart is not { } part) return;
@@ -148,6 +155,7 @@ public sealed class DxfContourScreenWindow : Window
         void Refresh()
         {
             drawing.ShowRings(playback.VisibleCount);
+            pickCopy.IsEnabled = playback.IsComplete && drawing.FocusedCopy is null;
             focus.Content = drawing.FocusedCopy is null ? "Показать только эту копию" : "Вернуть всю раскладку";
             progress.Text = drawing.FocusedCopy is { } copy && inspectedPart is { } part
                 ? $"Только размещение №{copy}: {part.MaterialBoundaries + part.Cutouts} из {playback.Total} колец на листе."
@@ -172,7 +180,7 @@ public sealed class DxfContourScreenWindow : Window
         focus.Click += (_, _) => { drawing.ToggleFocus(); Refresh(); };
         Closed += (_, _) => { playback.Pause(); timer.Stop(); };
         var commands = new WrapPanel();
-        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails, centerDetails, focus })
+        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails, centerDetails, focus, pickCopy })
         {
             button.Margin = new Thickness(0, 0, 8, 6);
             commands.Children.Add(button);
@@ -223,6 +231,47 @@ public sealed class DxfContourScreenWindow : Window
         body.Children.Add(commands);
         Refresh();
         Content = body;
+    }
+
+    private async System.Threading.Tasks.Task<int?> PickCopyAsync(DxfDisplayCopyLayout layout, int? current)
+    {
+        var dialog = new Window
+        {
+            Title = "AI CutPro | Размещения на экранном листе", Width = 480, Height = 365,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var body = new Grid { Margin = new Thickness(14), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        var hint = new TextBlock { Text = "Выберите копию по номеру и исходному файлу.", TextWrapping = TextWrapping.Wrap };
+        var copies = layout.Copies.OrderBy(copy => copy.Number).ToArray();
+        var rows = copies.Select(copy =>
+        {
+            var name = layout.SourceNames is { } names && copy.SourceNumber > 0 && copy.SourceNumber <= names.Count
+                ? names[copy.SourceNumber - 1] : null;
+            return $"Размещение №{copy.Number} · источник №{copy.SourceNumber}" +
+                (name is null ? "" : $" · {name}");
+        }).ToArray();
+        var list = new ListBox { ItemsSource = rows, SelectedIndex = current is null ? 0 :
+            Array.FindIndex(copies, copy => copy.Number == current.Value), Margin = new Thickness(0, 8) };
+        Avalonia.Automation.AutomationProperties.SetAutomationId(list, "DxfPlacementList");
+        Avalonia.Automation.AutomationProperties.SetName(list, "Размещения на экранном листе");
+        var choose = new Button { Content = "Выбрать копию", IsEnabled = list.SelectedIndex >= 0 };
+        var cancel = new Button { Content = "Отмена" };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(choose);
+        buttons.Children.Add(cancel);
+        list.SelectionChanged += (_, _) => choose.IsEnabled = list.SelectedIndex >= 0;
+        choose.Click += (_, _) =>
+        {
+            if (list.SelectedIndex is var index && index >= 0 && index < copies.Length)
+                dialog.Close(copies[index].Number);
+        };
+        cancel.Click += (_, _) => dialog.Close();
+        dialog.Opened += (_, _) => list.Focus();
+        Grid.SetRow(list, 1);
+        Grid.SetRow(buttons, 2);
+        foreach (var control in new Control[] { hint, list, buttons }) body.Children.Add(control);
+        dialog.Content = body;
+        return await dialog.ShowDialog<int?>(this);
     }
 
     private async System.Threading.Tasks.Task ShowDiameterDetailsAsync(
@@ -381,6 +430,13 @@ public sealed class DxfContourScreenWindow : Window
             var point = e.GetPosition(this);
             SetSelection(DxfDisplayInspection.Find(preview,
                 new((point.X - left) / scale, (top + height - point.Y) / scale), _visibleCount));
+        }
+
+        public void SelectCopy(int number)
+        {
+            if (FocusedCopy is not null) return;
+            if (DxfDisplayInspection.FindCopy(preview, number, _visibleCount) is { } selection)
+                SetSelection(selection);
         }
 
         private void SetSelection(DxfDisplaySelection? selection)

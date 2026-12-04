@@ -62,7 +62,7 @@ public sealed record DxfDisplaySelection(DxfDisplayCopy Copy, string? SourceName
     public int OtherCutouts => Cutouts - RoundCutoutGroups.Sum(group => group.Count);
 }
 
-/// <summary>Hit-testing screen geometry only; nothing is changed or exported.</summary>
+/// <summary>Selects screen geometry only; nothing is changed or exported.</summary>
 public static class DxfDisplayInspection
 {
     public static DxfDisplaySelection? Find(DxfVirtualContourResult preview, PreviewPoint location, int visibleCount)
@@ -78,6 +78,25 @@ public static class DxfDisplayInspection
         // XOR across nested visible rings: a point in a hole is not on material,
         // and a material island inside a hole is selectable again.
         if (rings.Count(r => Contains(r.Polyline, location)) % 2 == 0) return null;
+        return Describe(layout, copy, rings);
+    }
+
+    /// <summary>Selects a numbered copy without approximating a point on screen.</summary>
+    public static DxfDisplaySelection? FindCopy(DxfVirtualContourResult preview, int copyNumber, int visibleCount)
+    {
+        if (!preview.IsReadyForDisplay || visibleCount != preview.Frames.Count ||
+            preview.CopyLayout is not { } layout)
+            return null;
+        var copy = layout.Copies.FirstOrDefault(b => b.Number == copyNumber);
+        if (copy is null) return null;
+        var rings = preview.Frames.Where(frame => frame.CopyNumber == copy.Number &&
+            frame.SourceNumber == copy.SourceNumber).ToArray();
+        return rings.Length == 0 ? null : Describe(layout, copy, rings);
+    }
+
+    private static DxfDisplaySelection Describe(DxfDisplayCopyLayout layout, DxfDisplayCopy copy,
+        DxfVirtualContourFrame[] rings)
+    {
         var source = layout.SourceNames is { } names && copy.SourceNumber >= 1 && copy.SourceNumber <= names.Count
             ? names[copy.SourceNumber - 1] : null;
         var roundGroups = rings.Where(r => !r.IsMaterialBoundary && r.ExactRoundCutoutDiameterMm.HasValue)

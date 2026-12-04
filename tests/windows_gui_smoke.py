@@ -1135,9 +1135,27 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                                   if c.element_info.automation_id == "DxfScreenDrawing"), None), "sheet geometry")
                     rect = canvas.rectangle()
                     scale = min((rect.width() - 36) / 790, (rect.height() - 36) / 450)
-                    mouse.click(coords=(round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
-                                        round((rect.top + rect.bottom) / 2 + (225 - point.y) * scale)))
+                    if number == 2:
+                        def open_copy_list():
+                            click(screen, "Выбрать размещение из списка")
+                            return wait(lambda: next((w for w in windows()
+                                        if "Размещения на экранном листе" in w.window_text()), None), "placement list")
+
+                        picker = open_copy_list()
+                        click(picker, "Отмена")
+                        status(screen, f"Размещение №1. Источник №1 ({real_files[0].name}).")
+                        picker = open_copy_list()
+                        listing = wait(lambda: next((c for c in picker.descendants()
+                                       if c.element_info.automation_id == "DxfPlacementList"), None),
+                                       "keyboard placement list")
+                        listing.type_keys("{HOME}{DOWN}", set_foreground=True)
+                        click(picker, "Выбрать копию")
+                    else:
+                        mouse.click(coords=(round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
+                                            round((rect.top + rect.bottom) / 2 + (225 - point.y) * scale)))
                     status(screen, f"Размещение №{number}. Источник №{number} ({source.name}).")
+                    if number == 2:
+                        print("GUI original DXF copy keyboard PASS: cancel preserves old selection and keyboard selects copy 2")
                     click(screen, "Показать только эту копию")
                     status(screen, f"Только размещение №{number}: {rings} из 40 колец на листе.")
                     click(screen, "Вернуть всю раскладку")
