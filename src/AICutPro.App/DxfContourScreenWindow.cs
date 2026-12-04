@@ -33,6 +33,14 @@ public sealed class DxfContourScreenWindow : Window
                 $"Чистая площадь: {preview.NetAreaMm2:0.###} мм².",
             TextWrapping = TextWrapping.Wrap
         });
+        if (preview.SheetMetrics is { } metrics)
+            header.Children.Add(new TextBlock
+            {
+                Text = $"Доля площади деталей на листе: {metrics.PartAreaPercent:0.00} %. " +
+                    $"Габарит всей раскладки: {metrics.SpanWidthMm:0.###} × {metrics.SpanHeightMm:0.###} мм. " +
+                    "Без учёта реза; остаток не рассчитан.",
+                TextWrapping = TextWrapping.Wrap
+            });
         header.Children.Add(new TextBlock
         {
             Text = "Голубой: материал. Розовый: вырезы. Кольца показаны отдельно, без линий перехода.",

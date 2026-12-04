@@ -1265,6 +1265,13 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
     Assert(wider.IsReadyForDisplay && wider.CopyLayout is { HeightReordered: false } &&
            !impossible.IsReadyForDisplay && impossible.CopyLayout is null && impossible.Frames.Count == 0,
            "Old layout remains when it fits; a failed fallback does not expose a partial arrangement");
+    Assert(tight.SheetMetrics is { SheetAreaMm2: 12075, SpanWidthMm: 105, SpanHeightMm: 95 } metrics &&
+           Math.Abs(metrics.PartAreaPercent - 62.003334695410075) < 1e-10 &&
+           wider.SheetMetrics is { SheetAreaMm2: 18400 } widerMetrics &&
+           widerMetrics.PartAreaPercent < metrics.PartAreaPercent &&
+           impossible.SheetMetrics is null,
+           "Screen share uses net material minus holes, full sheet area and true bounds, only on success");
+    Console.WriteLine("DXF screen sheet metrics PASS: hole-adjusted area, full sheet and independent span");
     Console.WriteLine("DXF display height rows PASS: compact batch, stable identity, no partial layout or commands");
 }
 

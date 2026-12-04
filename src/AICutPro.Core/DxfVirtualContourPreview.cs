@@ -14,8 +14,13 @@ public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int 
 public sealed record DxfDisplayCopyLayout(IReadOnlyList<DxfDisplayCopy> Copies, double MarginAndGapMm,
     IReadOnlyList<string>? SourceNames = null, bool HeightReordered = false);
 
+/// <summary>Geometric screen metrics only; excluded area is not a reusable offcut estimate.</summary>
+public sealed record DxfDisplaySheetMetrics(double SheetAreaMm2, double PartAreaPercent,
+    double SpanWidthMm, double SpanHeightMm);
+
 public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFrame> Frames,
-    double NetAreaMm2, IReadOnlyList<string> Issues, DxfDisplayCopyLayout? CopyLayout = null)
+    double NetAreaMm2, IReadOnlyList<string> Issues, DxfDisplayCopyLayout? CopyLayout = null,
+    DxfDisplaySheetMetrics? SheetMetrics = null)
 {
     public bool IsReadyForDisplay => Frames.Count > 0 && Issues.Count == 0;
     public bool CanStartMachine => false;
@@ -198,8 +203,12 @@ public static class DxfVirtualContourPreview
                 });
             }
         }
+        var sheetArea = sheet.WidthMm * sheet.HeightMm;
+        var metrics = new DxfDisplaySheetMetrics(sheetArea, 100 * (totalArea / sheetArea),
+            placements.Max(p => p.MaxX) - placements.Min(p => p.MinX),
+            placements.Max(p => p.MaxY) - placements.Min(p => p.MinY));
         return new(frames.AsReadOnly(), totalArea, [], new(placements.AsReadOnly(), gap,
-            batch ? Array.AsReadOnly(names) : null, heightReordered));
+            batch ? Array.AsReadOnly(names) : null, heightReordered), metrics);
     }
 
     private static Prepared Prepare(DxfImportResult document, double toleranceMm)

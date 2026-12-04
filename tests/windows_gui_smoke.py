@@ -920,6 +920,11 @@ def probe_dxf_batch_screen(executable, height_rows=False):
             status(screen, "Ряды подобраны по высоте. Номера DXF сохранены.")
             status(screen, "Источников: 4; размещений: 4.")
             status(screen, "Материальные контуры: 4; вырезы: 4.")
+            wait(lambda: any(
+                "Доля площади деталей на листе: 62.00 %" in t.window_text().replace(",", ".")
+                for t in screen.descendants(control_type="Text")), "62.00% net material share")
+            status(screen, "Габарит всей раскладки: 1005 × 905 мм.")
+            status(screen, "Без учёта реза; остаток не рассчитан.")
             status(screen, "Без CAM и команд станку.")
             for source in height_files:
                 status(screen, source.name)
@@ -927,7 +932,7 @@ def probe_dxf_batch_screen(executable, height_rows=False):
             wait(lambda: screen_now() is None, "height-ordered batch closed")
             if any(path.read_bytes() != original for path, original in originals.items()):
                 raise RuntimeError("Height-ordered screen changed an input")
-            print("GUI DXF display height rows PASS: compact batch, original IDs, four holes, inputs unchanged")
+            print("GUI DXF display height rows PASS: compact batch, original IDs, four holes, inputs unchanged; sheet metrics PASS")
             return
         pick(a, b)
         screen = wait(screen_now, "batch preview")
