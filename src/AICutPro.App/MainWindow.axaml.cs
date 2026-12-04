@@ -811,10 +811,8 @@ public partial class MainWindow : Window
             var geometryIssues = fullDiagnosticIssues
                 .Distinct(StringComparer.Ordinal).ToArray();
             var blocking = gate.BlockingIssues.ToHashSet(StringComparer.Ordinal);
-            var findings = geometryIssues.Select(issue => new DxfDiagnosticFinding(
-                DxfDiagnosticCatalog.ClassifyGeometry(issue), issue,
-                blocking.Contains(issue) ? DxfDiagnosticSeverity.Error : DxfDiagnosticSeverity.Warning,
-                DxfDiagnosticCatalog.KnownIssueLayer(issue, imported.Shapes))).ToList();
+            var findings = geometryIssues.Select(issue => DxfDiagnosticCatalog.CreateDocumentFinding(
+                imported, issue, blocking.Contains(issue) ? DxfDiagnosticSeverity.Error : DxfDiagnosticSeverity.Warning)).ToList();
             if (partialAudit is not null)
                 findings.Insert(0, new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
@@ -833,7 +831,7 @@ public partial class MainWindow : Window
             {
                 StatusText.Text += " Диагностика: " +
                     string.Join(" | ", geometryIssues.Take(3)
-                        .Select(DxfDiagnosticCatalog.ExplainGeometryRu));
+                        .Select(issue => DxfDiagnosticCatalog.ExplainGeometryRu(issue, imported)));
                 if (geometryIssues.Length > 3)
                     StatusText.Text += $" (ещё {geometryIssues.Length - 3} замечаний; см. панель диагностики).";
             }

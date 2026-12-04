@@ -278,6 +278,38 @@ static string SafeEntityDxf(params string[] entityPairs) =>
         "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
         "0","SECTION","2","ENTITIES"
     }.Concat(entityPairs).Concat(new[] { "0","ENDSEC","0","EOF" }));
+// Distinguish a skipped unsupported entity from a malformed numeric field
+// after the full reader -> preflight -> report path. File text cannot set codes.
+var mixedReadReasons = DxfFileReader.Read(System.Text.Encoding.ASCII.GetBytes(SafeEntityDxf(
+    ["0","CIRCLE","8","MODEL","10","20","20","20","40","10",
+     "0","SPLINE","8","Invalid DXF number for group 10","10","NAN",
+     "0","LINE","8","Unsupported entity SPLINE skipped","10","Duplicate","20","0","11","20","21","0",
+     "0","CIRCLE","8","MISSING_RADIUS","10","30","20","30"]))).Document;
+var mixedReadGate = GeometryPreflight.Inspect(mixedReadReasons, new Sheet(100, 100));
+var mixedReadFindings = mixedReadGate.BlockingIssues.Select(issue =>
+    DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadReasons, issue, DxfDiagnosticSeverity.Error)).ToArray();
+Assert(mixedReadReasons.ReadAudit is { PreviewEntities: 1, SkippedEntities: 3, DiagnosticOnly: true } &&
+       mixedReadGate.Status == GeometryPreflightStatus.Rejected &&
+       mixedReadFindings.Count(f => f.Help.Code == "DXF-2004" &&
+           f.TechnicalMessage == "DXF: Unsupported entity SPLINE skipped") == 1 &&
+       mixedReadFindings.Count(f => f.Help.Code == "DXF-1003" &&
+           f.TechnicalMessage.StartsWith("DXF: Entity LINE skipped: Invalid DXF number for group 10:")) == 1 &&
+       mixedReadFindings.Count(f => f.Help.Code == "DXF-1003" &&
+           f.TechnicalMessage.EndsWith("Missing required DXF group 40")) == 1,
+       "Structured diagnostics preserve distinct parser reasons through preflight");
+var typedReadFindings = mixedReadFindings.Where(f => f.Help.Code is "DXF-2004" or "DXF-1003").ToArray();
+var mixedReadReport = DxfDiagnosticReport.Format(typedReadFindings, DxfDiagnosticSeverity.Error);
+Assert(typedReadFindings.All(f => f.Layer is null && f.LinePair is null) &&
+       mixedReadReport.Contains("DXF-2004:") && mixedReadReport.Contains("DXF-1003:") &&
+       mixedReadReport.Contains("Координаты проблемы: не определены") &&
+       DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadReasons,
+           "DXF: Unsupported entity INSERT skipped", DxfDiagnosticSeverity.Error).Help.Code != "DXF-2004",
+       "Technical reason is preserved in the report without guessing a layer or accepting forged provenance");
+var mixedReadHistory = new DxfPreviewHistory(mixedReadReasons);
+Assert(DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadHistory.Current,
+       "DXF: Unsupported entity SPLINE skipped", DxfDiagnosticSeverity.Error).Help.Code == "DXF-2004",
+       "History snapshots preserve the parser's typed read diagnostics");
+
 var ambiguousLine = DxfReader.Parse(SafeEntityDxf(
     "0","LINE","10","0","10","100","20","0","11","10","21","0"));
 Assert(ambiguousLine.Shapes.Count == 0 &&

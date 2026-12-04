@@ -283,7 +283,7 @@ def probe_malformed_dxf(executable):
     """Check populated diagnostics from real DXF bytes, not a mocked report."""
     bad_dxf = pathlib.Path.cwd() / "dist" / "gui_invalid_coordinate.dxf"
     bad_dxf.parent.mkdir(parents=True, exist_ok=True)
-    # Actual paired DXF: one intact rectangle, one malformed LINE and no EOF.
+    # Actual paired DXF: one intact rectangle, a malformed LINE, an unsupported SPLINE and no EOF.
     bad_dxf.write_text("\n".join([
         "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
         "0","SECTION","2","ENTITIES",
@@ -291,6 +291,7 @@ def probe_malformed_dxf(executable):
         "10","10","20","10","10","190","20","10",
         "10","190","20","120","10","10","20","120",
         "0","LINE","8","BROKEN","10","NOT_A_NUMBER","20","0","11","20","21","0",
+        "0","SPLINE","8","UNSUPPORTED","70","0",
         "0","ENDSEC"
     ]), encoding="ascii")
     original = bad_dxf.read_bytes()
@@ -315,11 +316,11 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("DXF command-line import main window missing")
         for _ in range(30):
             texts = [x.window_text() for x in app.descendants(control_type="Text")]
-            if any("Объектов для просмотра: 1; пропущено: 1." in text for text in texts):
+            if any("Объектов для просмотра: 1; пропущено: 2." in text for text in texts):
                 break
             time.sleep(0.25)
         else:
-            raise RuntimeError("Partial DXF did not report one retained and one skipped entity")
+            raise RuntimeError("Partial DXF did not report one retained and two skipped entities")
         buttons = [b for b in app.descendants(control_type="Button")
                    if b.window_text() == "Диагностика DXF (все замечания)"]
         if len(buttons) != 1:
@@ -341,6 +342,21 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("Populated report lacks code DXF-1005")
         if not any("Как исправить:" in t for t in texts):
             raise RuntimeError("Populated report lacks repair guidance")
+        for code, technical in (("DXF-1003", "Invalid DXF number for group 10"),
+                                ("DXF-2004", "Unsupported entity SPLINE skipped")):
+            item = next((row for row in report.descendants(control_type="ListItem")
+                         if row.window_text().startswith(code + ":")), None)
+            if item is None:
+                raise RuntimeError("Import diagnostics did not distinguish " + code)
+            item.iface_selection_item.Select()
+            for _ in range(20):
+                details = [x.window_text() for x in report.descendants(control_type="Text")]
+                if any(technical in t and "Координаты проблемы: не определены" in t for t in details):
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("DXF diagnostic details missing or incorrectly located: " + code)
+        print("GUI DXF read causes PASS: DXF-1003 malformed coordinates and DXF-2004 unsupported type")
         def diagnostic_filter(prefix, show_code, hide_code):
             matches = [b for b in report.descendants(control_type="Button")
                        if b.window_text().startswith(prefix)]
@@ -401,10 +417,10 @@ def probe_malformed_dxf(executable):
         export_report(filtered_path, cancel=True)
         export_report(filtered_path)
         filtered = filtered_path.read_text(encoding="utf-8")
-        if "DXF-1005" not in filtered or "DXF-2001" in filtered or "Не является разрешением на резку" not in filtered:
-            raise RuntimeError("Filtered diagnostics text includes the wrong entries or no safety note")
-        next(b for b in report.descendants(control_type="Button")
-             if b.window_text().startswith("Все (")).iface_invoke.Invoke()
+        if (not all(marker in filtered for marker in
+                    ("DXF-1005", "DXF-1003", "DXF-2004", "Не является разрешением на резку"))
+                or "DXF-2001" in filtered):
+            raise RuntimeError("Filtered diagnostics export does not preserve distinct read causes")
         export_report(full_path)
         full = full_path.read_text(encoding="utf-8")
         if "DXF-1005" not in full or "DXF-2001" not in full:

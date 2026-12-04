@@ -8,9 +8,14 @@ public sealed record DxfLine(string Layer, Point2 Start, Point2 End) : DxfShape(
 public sealed record DxfCircle(string Layer, Point2 Center, double Radius) : DxfShape(Layer);
 public sealed record DxfArc(string Layer, Point2 Center, double Radius, double StartDeg, double EndDeg) : DxfShape(Layer);
 public sealed record DxfPolyline(string Layer, IReadOnlyList<Point2> Vertices, bool Closed) : DxfShape(Layer);
+internal enum DxfReadIssueKind { UnsupportedEntity, InvalidNumericGroup }
+
 public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits)
 {
     public DxfReadAudit? ReadAudit { get; init; }
+    // Typed provenance keyed by the exact parser warning, not by substrings
+    // of layer names or file-controlled values. Read-only across snapshots.
+    internal IReadOnlyDictionary<string, DxfReadIssueKind>? ReadIssueKinds { get; init; }
 }
 
 /// <summary>Counts observed in the scanned portion only; no repair or inferred entities.</summary>
@@ -33,10 +38,11 @@ internal sealed class DxfUnitMetadataException(string message) : FormatException
 public static class DxfReader
 {
     private readonly record struct Pair(int Code, string Value);
+    private sealed class EntityNumericGroupException(string message) : FormatException(message);
     private static double Number(Pair pair)
     {
         if (!double.TryParse(pair.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
-            throw new FormatException($"Invalid DXF number for group {pair.Code}: {pair.Value}");
+            throw new EntityNumericGroupException($"Invalid DXF number for group {pair.Code}: {pair.Value}");
         return value;
     }
     private static double Required(IReadOnlyList<Pair> fields, int code)
@@ -50,11 +56,11 @@ public static class DxfReader
             if (p.Code == code)
             {
                 if (found)
-                    throw new FormatException($"Duplicate DXF scalar group {code}");
+                    throw new EntityNumericGroupException($"Duplicate DXF scalar group {code}");
                 value = Number(p);
                 found = true;
             }
-        if (!found) throw new FormatException($"Missing required DXF group {code}");
+        if (!found) throw new EntityNumericGroupException($"Missing required DXF group {code}");
         return value;
     }
     private static int Integer(IReadOnlyList<Pair> fields, int code, int fallback = 0)
@@ -65,9 +71,9 @@ public static class DxfReader
             if (p.Code == code)
             {
                 if (found)
-                    throw new FormatException($"Duplicate DXF integer group {code}");
+                    throw new EntityNumericGroupException($"Duplicate DXF integer group {code}");
                 if (!int.TryParse(p.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result))
-                    throw new FormatException($"Invalid DXF integer group {code}");
+                    throw new EntityNumericGroupException($"Invalid DXF integer group {code}");
                 found = true;
             }
         return result;
@@ -115,6 +121,12 @@ public static class DxfReader
 
         var shapes = new List<DxfShape>();
         var warnings = new List<string>();
+        var readIssues = new Dictionary<string, DxfReadIssueKind>(StringComparer.Ordinal);
+        void WarnAboutReadIssue(DxfReadIssueKind kind, string message)
+        {
+            warnings.Add(message);
+            readIssues.TryAdd(message, kind);
+        }
         string section = "";
         string? pendingSection = null;
         int? units = null;
@@ -309,14 +321,19 @@ public static class DxfReader
                 }
                 catch(Exception ex) when (ex is FormatException or ArgumentException)
                 {
-                    warnings.Add($"Legacy POLYLINE skipped: {ex.Message}");
+                    string warning = $"Legacy POLYLINE skipped: {ex.Message}";
+                    if (ex is EntityNumericGroupException)
+                        WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning);
+                    else
+                        warnings.Add(warning);
                 }
                 continue;
             }
 
             if (type is not ("LINE" or "CIRCLE" or "ARC" or "LWPOLYLINE"))
             {
-                if (warnings.Count < 100) warnings.Add($"Unsupported entity {type} skipped");
+                if (warnings.Count < 100)
+                    WarnAboutReadIssue(DxfReadIssueKind.UnsupportedEntity, $"Unsupported entity {type} skipped");
                 continue;
             }
 
@@ -421,7 +438,11 @@ public static class DxfReader
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException)
             {
-                warnings.Add($"Entity {type} skipped: {ex.Message}");
+                string warning = $"Entity {type} skipped: {ex.Message}";
+                if (ex is EntityNumericGroupException)
+                    WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning);
+                else
+                    warnings.Add(warning);
             }
             if (shapes.Count > 10000) throw new ArgumentException("Too many shapes for preview.");
         }
@@ -442,7 +463,9 @@ public static class DxfReader
         return new(shapes, warnings, units)
         {
             ReadAudit = new DxfReadAudit(shapes.Count, encounteredEntities - shapes.Count,
-                                         structureUncertain || entitiesSectionCount != 1)
+                                         structureUncertain || entitiesSectionCount != 1),
+            ReadIssueKinds = readIssues.Count == 0 ? null
+                : new System.Collections.ObjectModel.ReadOnlyDictionary<string, DxfReadIssueKind>(readIssues)
         };
     }
 }

@@ -49,6 +49,11 @@ public static class DxfDiagnosticCatalog
             "The object belongs to a paper layout, not to the model. It was not added to the part preview.",
             "Проверьте вкладку «Модель» в исходном чертеже и выгрузите отдельный DXF только с нужной геометрией. Этот файл доступен только для диагностики.",
             "Check the Model tab in the source drawing and export a separate DXF with the intended geometry only. This file is diagnostic-only.", false),
+        new("DXF-2004", "Тип объекта DXF не поддерживается", "Unsupported DXF entity type",
+            "Тип объекта не входит в набор поддерживаемых данным импортом. Объект не добавлен в предпросмотр; это не доказывает повреждение файла.",
+            "This importer does not support the entity type. It was omitted from preview; this does not prove that the file is damaged.",
+            "Проверьте тип объекта в подробностях и экспортируйте отдельную копию с поддерживаемыми 2D-объектами. Не дорисовывайте пропущенную геометрию по предпросмотру.",
+            "Check the entity type in Technical Details and export a separate copy with supported 2D entities. Do not reconstruct omitted geometry from the preview.", false),
         new("GEO-3001", "Открытая геометрия: требуется назначение", "Open geometry: intent required",
             "Незамкнутая линия может быть намеренным сквозным резом, прерывистым резом, разрезом под отгиб или повреждённым контуром детали. Без назначения операция не определена.",
             "An open path may be an intentional cut, perforation, bend relief or a broken part outline. Its purpose must be assigned.",
@@ -193,9 +198,24 @@ public static class DxfDiagnosticCatalog
         return null;
     }
 
-    public static string ExplainGeometryRu(string issue)
+    public static DxfDiagnosticFinding CreateDocumentFinding(DxfImportResult document,
+        string issue, DxfDiagnosticSeverity severity)
     {
-        var help = ClassifyGeometry(issue);
+        ArgumentNullException.ThrowIfNull(document);
+        var knownReadIssue = issue.StartsWith("DXF: ", StringComparison.Ordinal) &&
+            document.ReadIssueKinds?.TryGetValue(issue[5..], out var kind) == true
+            ? kind : (DxfReadIssueKind?)null;
+        if (knownReadIssue == DxfReadIssueKind.UnsupportedEntity)
+            return new(ByCode("DXF-2004"), issue, severity);
+        if (knownReadIssue == DxfReadIssueKind.InvalidNumericGroup)
+            return new(ByCode("DXF-1003"), issue, severity);
+        return new(ClassifyGeometry(issue), issue, severity, KnownIssueLayer(issue, document.Shapes));
+    }
+
+    public static string ExplainGeometryRu(string issue, DxfImportResult? document = null)
+    {
+        var help = document is null ? ClassifyGeometry(issue)
+            : CreateDocumentFinding(document, issue, DxfDiagnosticSeverity.Error).Help;
         return $"{help.Code}: {help.TitleRu}. {help.ExplanationRu} " +
                $"Что делать: {help.AdviceRu} Технические подробности: {issue}";
     }
