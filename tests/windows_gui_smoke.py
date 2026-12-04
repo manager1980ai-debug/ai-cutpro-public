@@ -345,8 +345,10 @@ def probe_malformed_dxf(executable):
         if not any("Доступность ремонта:" in t and "DXF-экспорт неполного чертежа недоступны" in t
                    for t in texts):
             raise RuntimeError("Populated report does not explain the read-only restriction")
-        for code, technical in (("DXF-1003", "Invalid DXF number for group 10"),
-                                ("DXF-2004", "Unsupported entity SPLINE skipped")):
+        source_lines = original.decode("ascii").splitlines()
+        for code, technical, entity in (("DXF-1003", "Invalid DXF number for group 10", "LINE"),
+                                        ("DXF-2004", "Unsupported entity SPLINE skipped", "SPLINE")):
+            anchor = f"начало первого проблемного объекта, строка №{source_lines.index(entity)}."
             item = next((row for row in report.descendants(control_type="ListItem")
                          if row.window_text().startswith(code + ":")), None)
             if item is None:
@@ -354,7 +356,8 @@ def probe_malformed_dxf(executable):
             item.iface_selection_item.Select()
             for _ in range(20):
                 details = [x.window_text() for x in report.descendants(control_type="Text")]
-                if any(technical in t and "Координаты проблемы: не определены" in t for t in details):
+                if any(technical in t and anchor in t and "Координаты проблемы: не определены" in t
+                       for t in details):
                     break
                 time.sleep(0.2)
             else:
@@ -451,7 +454,9 @@ def probe_malformed_dxf(executable):
         export_report(filtered_path)
         filtered = filtered_path.read_text(encoding="utf-8")
         if (not all(marker in filtered for marker in
-                    ("DXF-1005", "DXF-1003", "DXF-2004", "Не является разрешением на резку"))
+                    ("DXF-1005", "DXF-1003", "DXF-2004", "Не является разрешением на резку",
+                     f"начало первого проблемного объекта, строка №{source_lines.index('LINE')}.",
+                     f"начало первого проблемного объекта, строка №{source_lines.index('SPLINE')}."))
                 or "DXF-2001" in filtered):
             raise RuntimeError("Filtered diagnostics export does not preserve distinct read causes")
         next(b for b in report.descendants(control_type="Button")

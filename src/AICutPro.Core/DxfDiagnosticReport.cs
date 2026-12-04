@@ -6,14 +6,16 @@ public enum DxfDiagnosticSeverity { Error, Warning, Information }
 
 public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
     DxfDiagnosticSeverity Severity, string? Layer = null, DuplicateLineChange? LinePair = null,
-    DxfPairStop? SourcePairStop = null)
+    DxfPairStop? SourcePairStop = null, int? FirstEntityRecordLine = null)
 {
     public string LocationRu => LinePair is { } pair
         ? FormattableString.Invariant(
             $"Координаты проблемы: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) мм; LINE №{pair.KeptNumber} и №{pair.RemovedNumber}.")
         : SourcePairStop is { CodeLine: > 0 } stop
             ? FormattableString.Invariant($"Место в исходном DXF: строка кода группы №{stop.CodeLine}. Координаты проблемы: не определены.")
-            : "Координаты проблемы: не определены";
+            : FirstEntityRecordLine is > 0
+                ? FormattableString.Invariant($"Место в исходном DXF: начало первого проблемного объекта, строка №{FirstEntityRecordLine}. Координаты проблемы: не определены.")
+                : "Координаты проблемы: не определены";
 
     // A suggested check is not a decision that this drawing can be edited.
     // Applicability remains in the repair tool, after full geometry validation.

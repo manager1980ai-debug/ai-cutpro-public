@@ -313,6 +313,20 @@ Assert(DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadHistory.Current,
        "DXF: Unsupported entity SPLINE skipped", DxfDiagnosticSeverity.Error).Help.Code == "DXF-2004",
        "History snapshots preserve the parser's typed read diagnostics");
 
+Assert(mixedReadReport.Contains("начало первого проблемного объекта, строка №25.") &&
+       mixedReadReport.Contains("начало первого проблемного объекта, строка №31.") &&
+       mixedReadReport.Contains("начало первого проблемного объекта, строка №43.") &&
+       DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadReasons,
+           "DXF: Unsupported entity INSERT skipped", DxfDiagnosticSeverity.Error).FirstEntityRecordLine is null,
+       "Read omissions carry exact group-0 source lines, never lines from forged warning text");
+var repeatedReadWarnings = DxfReader.Parse(SafeEntityDxf(
+    "0","SPLINE","8","FIRST","999","comment","0","SPLINE","8","SECOND").ReplaceLineEndings("\r\n"));
+Assert(DxfDiagnosticCatalog.CreateDocumentFinding(repeatedReadWarnings,
+    "DXF: Unsupported entity SPLINE skipped", DxfDiagnosticSeverity.Warning).FirstEntityRecordLine == 15 &&
+       repeatedReadWarnings.ReadAudit?.SkippedEntities == 2,
+       "Repeated identical warnings anchor to the first, with comments and CRLF counted physically");
+Console.WriteLine("DXF omitted entity location PASS: group 0, first repeat, comments and CRLF");
+
 // A real imported branch must diagnose the known layer, not invent XY or
 // suggest duplicate deletion; attempting closure changes no preview history.
 var branchDrawing = DxfReader.Parse(SafeEntityDxf(

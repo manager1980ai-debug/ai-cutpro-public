@@ -217,17 +217,19 @@ public static class DxfDiagnosticCatalog
         string issue, DxfDiagnosticSeverity severity)
     {
         ArgumentNullException.ThrowIfNull(document);
-        var knownReadIssue = issue.StartsWith("DXF: ", StringComparison.Ordinal) &&
-            document.ReadIssueKinds?.TryGetValue(issue[5..], out var kind) == true
-            ? kind : (DxfReadIssueKind?)null;
-        if (knownReadIssue == DxfReadIssueKind.UnsupportedEntity)
-            return new(ByCode("DXF-2004"), issue, severity);
-        if (knownReadIssue == DxfReadIssueKind.InvalidNumericGroup)
-            return new(ByCode("DXF-1003"), issue, severity);
-        if (knownReadIssue == DxfReadIssueKind.UnsupportedSpatialGeometry)
-            return new(ByCode("DXF-2005"), issue, severity);
-        if (knownReadIssue == DxfReadIssueKind.UnsupportedPolylineWidth)
-            return new(ByCode("DXF-2006"), issue, severity);
+        if (issue.StartsWith("DXF: ", StringComparison.Ordinal) &&
+            document.ReadIssues?.TryGetValue(issue[5..], out var readIssue) == true)
+        {
+            var code = readIssue.Kind switch
+            {
+                DxfReadIssueKind.UnsupportedEntity => "DXF-2004",
+                DxfReadIssueKind.InvalidNumericGroup => "DXF-1003",
+                DxfReadIssueKind.UnsupportedSpatialGeometry => "DXF-2005",
+                DxfReadIssueKind.UnsupportedPolylineWidth => "DXF-2006",
+                _ => throw new ArgumentOutOfRangeException(nameof(readIssue))
+            };
+            return new(ByCode(code), issue, severity, FirstEntityRecordLine: readIssue.FirstEntityRecordLine);
+        }
         return new(ClassifyGeometry(issue), issue, severity, KnownIssueLayer(issue, document.Shapes));
     }
 

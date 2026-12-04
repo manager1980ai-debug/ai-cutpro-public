@@ -10,12 +10,14 @@ public sealed record DxfArc(string Layer, Point2 Center, double Radius, double S
 public sealed record DxfPolyline(string Layer, IReadOnlyList<Point2> Vertices, bool Closed) : DxfShape(Layer);
 internal enum DxfReadIssueKind { UnsupportedEntity, InvalidNumericGroup, UnsupportedSpatialGeometry, UnsupportedPolylineWidth }
 
+internal sealed record DxfReadIssue(DxfReadIssueKind Kind, int FirstEntityRecordLine);
+
 public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits)
 {
     public DxfReadAudit? ReadAudit { get; init; }
     // Typed provenance keyed by the exact parser warning, not by substrings
     // of layer names or file-controlled values. Read-only across snapshots.
-    internal IReadOnlyDictionary<string, DxfReadIssueKind>? ReadIssueKinds { get; init; }
+    internal IReadOnlyDictionary<string, DxfReadIssue>? ReadIssues { get; init; }
 }
 
 /// <summary>Counts observed in the scanned portion only; no repair or inferred entities.</summary>
@@ -123,11 +125,11 @@ public static class DxfReader
 
         var shapes = new List<DxfShape>();
         var warnings = new List<string>();
-        var readIssues = new Dictionary<string, DxfReadIssueKind>(StringComparer.Ordinal);
-        void WarnAboutReadIssue(DxfReadIssueKind kind, string message)
+        var readIssues = new Dictionary<string, DxfReadIssue>(StringComparer.Ordinal);
+        void WarnAboutReadIssue(DxfReadIssueKind kind, string message, int entityRecordLine)
         {
             warnings.Add(message);
-            readIssues.TryAdd(message, kind);
+            readIssues.TryAdd(message, new DxfReadIssue(kind, entityRecordLine));
         }
         string section = "";
         string? pendingSection = null;
@@ -207,6 +209,7 @@ public static class DxfReader
             }
             if (section != "ENTITIES" || p.Code != 0) { i++; continue; }
             var type = p.Value.ToUpperInvariant();
+            int entityRecordLine = i * 2 + 1; // physical line of group 0, not a coordinate or guessed bad field
             i++;
             var fields = new List<Pair>();
             while (i < pairs.Count && pairs[i].Code != 0) fields.Add(pairs[i++]);
@@ -325,7 +328,7 @@ public static class DxfReader
                 {
                     string warning = $"Legacy POLYLINE skipped: {ex.Message}";
                     if (ex is EntityNumericGroupException)
-                        WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning);
+                        WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning, entityRecordLine);
                     else
                         warnings.Add(warning);
                 }
@@ -335,7 +338,7 @@ public static class DxfReader
             if (type is not ("LINE" or "CIRCLE" or "ARC" or "LWPOLYLINE"))
             {
                 if (warnings.Count < 100)
-                    WarnAboutReadIssue(DxfReadIssueKind.UnsupportedEntity, $"Unsupported entity {type} skipped");
+                    WarnAboutReadIssue(DxfReadIssueKind.UnsupportedEntity, $"Unsupported entity {type} skipped", entityRecordLine);
                 continue;
             }
 
@@ -356,14 +359,14 @@ public static class DxfReader
                     (hasExtrusion && !identityPlanarOcs))
                 {
                     WarnAboutReadIssue(DxfReadIssueKind.UnsupportedSpatialGeometry,
-                        $"Entity {type} with elevation/extrusion is unsupported");
+                        $"Entity {type} with elevation/extrusion is unsupported", entityRecordLine);
                     continue;
                 }
                 if (type == "LWPOLYLINE" && fields.Any(x =>
                     x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > 1e-12))
                 {
                     WarnAboutReadIssue(DxfReadIssueKind.UnsupportedPolylineWidth,
-                        "Entity LWPOLYLINE with nonzero width is unsupported");
+                        "Entity LWPOLYLINE with nonzero width is unsupported", entityRecordLine);
                     continue;
                 }
                 switch (type)
@@ -447,7 +450,7 @@ public static class DxfReader
             {
                 string warning = $"Entity {type} skipped: {ex.Message}";
                 if (ex is EntityNumericGroupException)
-                    WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning);
+                    WarnAboutReadIssue(DxfReadIssueKind.InvalidNumericGroup, warning, entityRecordLine);
                 else
                     warnings.Add(warning);
             }
@@ -471,8 +474,8 @@ public static class DxfReader
         {
             ReadAudit = new DxfReadAudit(shapes.Count, encounteredEntities - shapes.Count,
                                          structureUncertain || entitiesSectionCount != 1),
-            ReadIssueKinds = readIssues.Count == 0 ? null
-                : new System.Collections.ObjectModel.ReadOnlyDictionary<string, DxfReadIssueKind>(readIssues)
+            ReadIssues = readIssues.Count == 0 ? null
+                : new System.Collections.ObjectModel.ReadOnlyDictionary<string, DxfReadIssue>(readIssues)
         };
     }
 }
