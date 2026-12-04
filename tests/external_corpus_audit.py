@@ -826,6 +826,61 @@ def verify_external_screen_arrangement():
           f"screen boundary max distance {worst_distance:.8f} mm")
 
 
+def verify_keycool_original():
+    """Independent LINE polygon area minus the analytical area of four circles."""
+    from ezdxf.lldxf.validator import dxf_info
+    from fetch_keycool_dxf import SHA256
+    from shapely.geometry import LineString, Point
+    from shapely.ops import polygonize_full
+
+    filename = os.environ.get("AI_CUTPRO_KEYCOOL_DXF")
+    if not filename:
+        return
+    path = pathlib.Path(filename)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    with path.open(encoding="utf-8") as file:
+        assert dxf_info(file).version == "AC1021"
+    original = ezdxf.readfile(path)
+    model = tuple(original.modelspace())
+    assert original.units == 4 and original.dxfversion == "AC1021"
+    assert collections.Counter(e.dxftype() for e in model) == {"LINE": 468, "CIRCLE": 4}
+    segments = []
+    for edge in original.modelspace().query("LINE"):
+        start, end = edge.dxf.start, edge.dxf.end
+        assert start.z == end.z == 0
+        segments.append(LineString([(start.x, start.y), (end.x, end.y)]))
+    faces, cuts, dangles, invalid = polygonize_full(segments)
+    assert len(faces.geoms) == 85 and all(g.is_empty for g in (cuts, dangles, invalid))
+    body, = (face for face in faces.geoms if len(face.interiors) == 84)
+    bounds = (27.5, -307.0, 364.9135, -186.50705)
+    assert max(abs(a - b) for a, b in zip(body.bounds, bounds)) < 1e-8
+    radii = []
+    for circle in original.modelspace().query("CIRCLE"):
+        center, radius = circle.dxf.center, circle.dxf.radius
+        assert tuple(circle.dxf.extrusion) == (0, 0, 1) and center.z == 0 and radius == 2.15
+        point = Point(center.x, center.y)
+        assert body.contains(point) and body.boundary.distance(point) > radius
+        assert all(point.distance(previous) > radius + size for previous, size in radii)
+        radii.append((point, radius))
+    exact = body.area - math.pi * math.fsum(radius * radius for _, radius in radii)
+
+    folder = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    core = json.loads((folder / "keycool-plate.json").read_text(encoding="utf-8-sig"))
+    assert abs(exact - core["NetAreaMm2"]) < 1e-7
+    outer, = (ring for ring in core["Rings"] if not ring["Depth"])
+    assert len(core["Rings"]) == 89 and all(ring["Depth"] == 1 and ring["ParentIndex"] == outer["Index"]
+                                           for ring in core["Rings"] if ring is not outer)
+    exported = ezdxf.readfile(folder / "keycool-plate.roundtrip.dxf")
+    assert exported.dxfversion == "AC1032" and exported.units == 4
+    a, parents_a, _, length_a, _ = latte_panda_rings(model, {0: 1, 1: 88})
+    b, parents_b, area_b, length_b, _ = latte_panda_rings(exported.modelspace(), {0: 1, 1: 88})
+    assert abs(exact - area_b) < 0.0001 and abs(length_a - length_b) < 1e-7
+    compare_lattepanda_rings(a, parents_a, b, parents_b)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    print(f"Keycool independent R2007 topology PASS: 88 holes, original keyboard plate, "
+          f"net {exact:.10f} mm² and perimeter {length_a:.10f} mm, separate R2018 verified")
+
+
 def verify_platez_diagnostic_original():
     """Reference XY geometry only; never normalize or accept this 3D source."""
     from ezdxf.lldxf.validator import dxf_info
@@ -920,3 +975,4 @@ if __name__ == "__main__":
     verify_framedeck_original()
     verify_platez_diagnostic_original()
     verify_external_screen_arrangement()
+    verify_keycool_original()

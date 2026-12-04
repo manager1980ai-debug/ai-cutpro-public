@@ -13,3 +13,9 @@
 | Неполные файлы | Читаемая часть доступна для диагностики, но не для CAD-правок и проверенного экспорта; неизвестный остаток не восстанавливается. Бинарный DXF не поддержан. | Windows UIA и регрессии ядра; результаты в [TASKS.md](../TASKS.md). |
 
 Источники по формату: [Autodesk: группы строковых значений](https://help.autodesk.com/cloudhelp/2020/ENU/AutoCAD-DXF/files/GUID-2553CF98-44F6-4828-82DD-FE3BC7448113.htm), [Autodesk: переменные заголовка](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-A85E8E67-27CD-4C59-BE61-4DC9FADBE74A.htm), [ezdxf: чтение и запись R2007+](https://ezdxf.readthedocs.io/en/stable/drawing/management.html).
+
+### Дополнительный оригинал R2007: клавиатурная пластина Keycool
+
+[Исходный DXF](https://github.com/overlordpro-sys/keycool84keyboard/blob/c505d7653902419f2b7ee0ff40b025c08966ea5a/production_files/plate.dxf) опубликован автором overlordpro-sys ([MIT](https://github.com/overlordpro-sys/keycool84keyboard/blob/c505d7653902419f2b7ee0ff40b025c08966ea5a/LICENSE)). В репозиторий и комплект доказательств сам DXF не входит; `tests/fetch_keycool_dxf.py` загружает оригинал по закреплённой ревизии и проверяет SHA-256 `25ee6c2165462a1b09ea46be347079cfadf2dfbbfce75250dc7e2dbccfe06f4d`.
+
+Это AC1021 в миллиметрах, 468 LINE и 4 CIRCLE: один внешний контур, 84 многоугольных и 4 круглых выреза. Габариты 337,4135 × 120,49295 мм; чистая площадь 23014,259627833 мм², суммарная длина границ 6114,071151642 мм. Независимая сверка строит полигоны из исходных LINE без округления и отдельно вычитает точную площадь окружностей, затем сопоставляет контуры отдельного экспорта R2018. Исходник остаётся неизменным. Этот пример расширяет покрытие реальных R2007, но не закрывает B3: внешний контур без ARC.

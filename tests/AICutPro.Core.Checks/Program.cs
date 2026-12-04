@@ -2638,6 +2638,43 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: 
     Console.WriteLine("LattePanda original R2013 PASS: 21 entities, 11 nested rings, separate R2018 reimport");
 }
 
+// Licensed R2007 physical keyboard plate: modern straight outline and many real holes.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_KEYCOOL_DXF") is { Length: > 0 } keycoolPath)
+{
+    var original = File.ReadAllBytes(keycoolPath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))
+               .Equals("25ee6c2165462a1b09ea46be347079cfadf2dfbbfce75250dc7e2dbccfe06f4d",
+                   StringComparison.OrdinalIgnoreCase), "Keycool original bytes");
+    var read = DxfFileReader.Read(original);
+    var doc = read.Document;
+    Assert(read.AcadVersion == "AC1021" && doc.InsUnits == 4 && doc.Warnings.Count == 0 &&
+           doc.ReadAudit is { DiagnosticOnly: false, PreviewEntities: 472, SkippedEntities: 0 } &&
+           doc.Shapes.Count(s => s is DxfLine) == 468 && doc.Shapes.Count(s => s is DxfCircle) == 4,
+           "Keycool original R2007: mm and complete LINE/CIRCLE read");
+    const double joinMm = 0.0001;
+    var paths = PreviewDxfExporter.ValidateDocument(doc, joinMm);
+    var topo = PreviewContourTopology.Analyze(paths, joinMm);
+    var outer = topo.Rings.Single(r => r.Depth == 0);
+    Assert(topo.IsValid && !topo.CanStartMachine && topo.Rings.Count == 89 &&
+           topo.Rings.Count(r => r.Depth == 1 && r.ParentIndex == outer.Index) == 88,
+           "Keycool: all 88 cutouts are contained by the same exterior");
+    var export = PreviewDxfExporter.Export(paths, joinMm);
+    var reopened = PreviewDxfRoundTripVerifier.Verify(paths, export, joinMm);
+    var restored = PreviewContourTopology.Analyze(reopened, joinMm);
+    Assert(restored.IsValid && restored.Rings.Count == 89 &&
+           Math.Abs(restored.NetAreaMm2 - topo.NetAreaMm2) < 1e-8 &&
+           original.SequenceEqual(File.ReadAllBytes(keycoolPath)),
+           "Keycool: separate R2018 drawing, preserved hierarchy and unchanged original");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } auditDir)
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, "keycool-plate.roundtrip.dxf"), export);
+        File.WriteAllText(Path.Combine(auditDir, "keycool-plate.json"), JsonSerializer.Serialize(
+            new { topo.NetAreaMm2, topo.Rings }));
+    }
+    Console.WriteLine("Keycool original R2007 PASS: 472 entities, 88 owned holes, separate R2018 reimport");
+}
+
 // Original civil electronics bracket with an exterior consisting of LINE and ARC.
 if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: > 0 } casePath)
 {

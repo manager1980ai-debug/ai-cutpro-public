@@ -24,12 +24,15 @@ jobs:
         run: python tests/fetch_lattepanda_dxf.py external-dxf-fixtures/input/lattepanda-stand.dxf
       - name: Fetch and verify the original Framedeck R14 drawing
         run: python tests/fetch_framedeck_dxf.py external-dxf-fixtures/input/framedeck-case-j2.dxf
+      - name: Fetch and verify the external Keycool R2007 plate
+        run: python tests/fetch_keycool_dxf.py external-dxf-fixtures/input/keycool-plate.dxf
       - run: dotnet run --project tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj --configuration Release
         if: matrix.os != 'ubuntu-latest'
         env:
           AI_CUTPRO_CI_DXF_DIR: external-dxf-fixtures
           AI_CUTPRO_LATTEPANDA_DXF: external-dxf-fixtures/input/lattepanda-stand.dxf
           AI_CUTPRO_FRAMEDECK_DXF: external-dxf-fixtures/input/framedeck-case-j2.dxf
+          AI_CUTPRO_KEYCOOL_DXF: external-dxf-fixtures/input/keycool-plate.dxf
       - name: Fetch and verify the external plate-z diagnostic example
         if: matrix.os != 'macos-latest'
         run: python tests/fetch_platez_dxf.py external-dxf-fixtures/input/platez-front.dxf
@@ -44,6 +47,7 @@ jobs:
           --lattepanda external-dxf-fixtures/input/lattepanda-stand.dxf
           --framedeck external-dxf-fixtures/input/framedeck-case-j2.dxf
           --platez external-dxf-fixtures/input/platez-front.dxf
+          --keycool external-dxf-fixtures/input/keycool-plate.dxf
           --out "${{ runner.temp }}/stage2-evidence"
       - name: Upload DXF evidence and logs, not the source drawings
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.stage2_evidence.outcome != 'skipped' }}
