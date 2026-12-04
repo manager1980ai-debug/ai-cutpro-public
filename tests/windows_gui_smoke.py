@@ -928,11 +928,30 @@ def probe_dxf_batch_screen(executable, height_rows=False):
             status(screen, "Без CAM и команд станку.")
             for source in height_files:
                 status(screen, source.name)
+            report = directory / "height-screen-report.txt"
+            if report.exists():
+                raise RuntimeError("Unexpected pre-existing GUI report destination")
+            title = "Сохранить отчёт экранной раскладки"
+            click(screen, "Сохранить отчёт раскладки")
+            choose_dxf(windows, wait, title, report, key="{ESC}")
+            status(screen, "Сохранение отчёта отменено.")
+            if report.exists():
+                raise RuntimeError("Cancelling the report created a file")
+            click(screen, "Сохранить отчёт раскладки")
+            choose_dxf(windows, wait, title, report)
+            status(screen, "Отчёт раскладки сохранён:")
+            content = report.read_text(encoding="utf-8")
+            for marker in ("Доля площади деталей на листе: 62.003335 %",
+                           "Габарит всей раскладки: 1005 × 905 мм",
+                           "Размещений: 4", "вырезы 1", "Нет команд станку.",
+                           *(source.name for source in height_files)):
+                if marker not in content:
+                    raise RuntimeError(f"Screen report missing {marker!r}: {content}")
             click(screen, "Закрыть контуры")
             wait(lambda: screen_now() is None, "height-ordered batch closed")
             if any(path.read_bytes() != original for path, original in originals.items()):
                 raise RuntimeError("Height-ordered screen changed an input")
-            print("GUI DXF display height rows PASS: compact batch, original IDs, four holes, inputs unchanged; sheet metrics PASS")
+            print("GUI DXF display height rows PASS: compact batch, original IDs, four holes, inputs unchanged; sheet metrics PASS; native TXT report and cancel PASS")
             return
         pick(a, b)
         screen = wait(screen_now, "batch preview")

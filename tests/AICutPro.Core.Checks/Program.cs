@@ -1271,6 +1271,24 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            widerMetrics.PartAreaPercent < metrics.PartAreaPercent &&
            impossible.SheetMetrics is null,
            "Screen share uses net material minus holes, full sheet area and true bounds, only on success");
+    var printable = DxfScreenLayoutReport.Describe(tight, new Sheet(115, 105));
+    Assert(printable.Contains("Доля площади деталей на листе: 62.003335 %") &&
+           printable.Contains("Габарит всей раскладки: 105 × 95 мм") &&
+           printable.Contains("Источник №4: D.dxf") &&
+           printable.Contains("Размещение №4: источник №4; контуры материала 1; вырезы 1; поворот 0°") &&
+           printable.Contains("Нет команд станку.") && printable.EndsWith('\n'),
+           "Screen report matches layout and original numbering without executable data");
+    var tricky = DxfVirtualContourPreview.BuildBatch(
+        [candidates[0] with { Name = "A\u2028next-line.dxf" }, candidates[1]], new Sheet(115, 105));
+    Assert(DxfScreenLayoutReport.Describe(tricky, new Sheet(115, 105)).Contains("Источник №1: A next-line.dxf"),
+           "A Unicode line separator in a source name cannot add a report row");
+    try
+    {
+        DxfScreenLayoutReport.Describe(impossible, new Sheet(115, 104.99));
+        throw new Exception("Screen report must refuse a failed layout");
+    }
+    catch (ArgumentException) { }
+    Console.WriteLine("DXF screen layout report PASS: verified arrangement only, stable source IDs, text metrics");
     Console.WriteLine("DXF screen sheet metrics PASS: hole-adjusted area, full sheet and independent span");
     Console.WriteLine("DXF display height rows PASS: compact batch, stable identity, no partial layout or commands");
 }

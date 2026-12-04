@@ -26,7 +26,7 @@ CORE_MARKERS = (
     "Framedeck original R14 PASS", "DXF display copies PASS", "Framedeck display copies PASS",
     "DXF display batch PASS", "External DXF display batch PASS", "DXF reflected flat CIRCLE OCS PASS",
     "DXF explicit +Z LINE/LWPOLYLINE PASS", "DXF display quarter turn PASS", "DXF display height rows PASS",
-    "DXF screen sheet metrics PASS",
+    "DXF screen sheet metrics PASS", "DXF screen layout report PASS",
 )
 
 

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using AICutPro.Core;
 
@@ -123,6 +124,48 @@ public sealed class DxfContourScreenWindow : Window
         {
             button.Margin = new Thickness(0, 0, 8, 6);
             commands.Children.Add(button);
+        }
+        if (preview.SheetMetrics is not null)
+        {
+            var export = new Button { Content = "Сохранить отчёт раскладки", Margin = close.Margin };
+            var exportStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+            header.Children.Add(exportStatus);
+            export.Click += async (_, _) =>
+            {
+                if (!export.IsEnabled) return;
+                export.IsEnabled = false;
+                exportStatus.IsVisible = false;
+                try
+                {
+                    var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                    {
+                        Title = "Сохранить отчёт экранной раскладки",
+                        SuggestedFileName = "AICutPro-screen-layout.txt",
+                        DefaultExtension = "txt",
+                        FileTypeChoices = [new FilePickerFileType("Текст UTF-8") { Patterns = ["*.txt"] }]
+                    });
+                    if (target is null)
+                    {
+                        exportStatus.Text = "Сохранение отчёта отменено.";
+                        return;
+                    }
+                    var path = target.TryGetLocalPath() ??
+                        throw new System.IO.IOException("Выберите локальный файл .txt.");
+                    await DxfDiagnosticReport.SaveNewTextFileAsync(path, DxfScreenLayoutReport.Describe(preview, sheet));
+                    exportStatus.Text = "Отчёт раскладки сохранён: " + System.IO.Path.GetFileName(path);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                    or ArgumentException or NotSupportedException)
+                {
+                    exportStatus.Text = "Отчёт не сохранён. Выберите новое имя .txt. " + ex.Message;
+                }
+                finally
+                {
+                    exportStatus.IsVisible = true;
+                    export.IsEnabled = true;
+                }
+            };
+            commands.Children.Add(export);
         }
         Grid.SetRow(commands, 2);
         body.Children.Add(commands);
