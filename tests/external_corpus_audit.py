@@ -541,6 +541,50 @@ def verify_dxf_layout_separation():
         print(f"{name}: independent DXF layout PASS; 1 model entity, 2 paper entities omitted")
 
 
+def verify_cad_n_reference_examples():
+    from ezdxf import bbox
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for name, fingerprint, expected in (
+        ("04_arc_profile.dxf", "74a2472c296761c394b5ef31bd60eeba0e7d7aed00fe73ecc391b7b4a24d91ff",
+         {"LINE": 2, "ARC": 2}),
+        ("02_rectangle_with_hole.dxf", "4b82e647def7d7f9cd097aef713e0e81aa08e5effe8130f7d6f421ec8036cdee",
+         {"LWPOLYLINE": 1, "CIRCLE": 1}),
+    ):
+        source = ROOT / "cad-n" / name
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == fingerprint
+        drawing = ezdxf.readfile(source)
+        model = tuple(drawing.modelspace())
+        assert drawing.dxfversion == "AC1024" and drawing.units == 4
+        assert dict(collections.Counter(e.dxftype() for e in model)) == expected
+        edges = []
+        for e in model:
+            if e.dxftype() == "LINE":
+                coords = [(v.x, v.y) for v in (e.dxf.start, e.dxf.end)]
+            elif e.dxftype() == "LWPOLYLINE":
+                assert e.closed
+                coords = list(e.get_points("xy"))
+                coords.append(coords[0])
+            else:
+                coords = [(v.x, v.y) for v in e.flattening(1e-8)]
+            edges.append(LineString([(round(x, 9), round(y, 9)) for x, y in coords]))
+        faces, cuts, dangles, invalid = polygonize_full(edges)
+        assert all(g.is_empty for g in (cuts, dangles, invalid))
+        rings = [Polygon(g.exterior) for g in faces.geoms]
+        assert all(g.is_valid for g in rings)
+        depths = [sum(other.contains(g) for other in rings if g is not other) for g in rings]
+        assert sorted(depths) == ([0] if "ARC" in expected else [0, 1])
+        net = math.fsum(g.area * (-1)**depth for g, depth in zip(rings, depths))
+        box = bbox.extents(model)
+        observed = json.loads((audit_dir / (name + ".cadn.json")).read_text(encoding="utf-8-sig"))
+        assert all(abs(a - b) < 1e-6 for a, b in zip(observed["Bounds"], (box.extmin.x, box.extmin.y, box.extmax.x, box.extmax.y)))
+        delta = abs(observed["NetAreaMm2"] - net)
+        assert observed["Rings"] == len(rings) and delta < 1e-5, (name, delta)
+        print(f"{name}: independent CAD-N original DXF PASS; {len(rings)} rings, net area delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
@@ -552,3 +596,4 @@ if __name__ == "__main__":
     verify_independent_unit_profiles()
     verify_identity_arc_ocs()
     verify_dxf_layout_separation()
+    verify_cad_n_reference_examples()

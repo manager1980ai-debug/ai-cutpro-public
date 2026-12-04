@@ -1919,6 +1919,36 @@ Assert(conflictingLayoutVertex.Shapes.Count == 0 &&
        conflictingLayoutVertex.Warnings.Any(w => w.Contains("paper-space VERTEX")),
        "A model-space legacy POLYLINE cannot take vertices from paper space");
 
+// Two unchanged modern CAD-N upstream synthetic examples (not production drawings).
+foreach (var (fixtureName, width, height, ringCount, netArea) in new[]
+{
+    ("04_arc_profile.dxf", 80d, 40d, 1, 1600d + 400d * Math.PI),
+    ("02_rectangle_with_hole.dxf", 100d, 100d, 2, 10000d - 225d * Math.PI)
+})
+{
+    var read = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures", "cad-n", fixtureName)));
+    Assert(read.AcadVersion == "AC1024" && read.Document.InsUnits == 4 &&
+           read.Document.ReadAudit is { DiagnosticOnly: false }, fixtureName + ": original R2010 millimetres");
+    var (fixturePaths, fixtureTopology) = (PreviewDxfExporter.ValidateDocument(read.Document, 0.0001),
+        DxfVirtualContourPreview.Build(read.Document, new Sheet(100, 100), 0.0001));
+    var allBounds = fixturePaths.Select(PreviewContourBounds.Measure).ToArray();
+    double[] bounds = [allBounds.Min(r => r.MinX), allBounds.Min(r => r.MinY),
+                       allBounds.Max(r => r.MaxX), allBounds.Max(r => r.MaxY)];
+    Assert(allBounds.All(r => r.IsValid) && fixtureTopology.IsReadyForDisplay &&
+           !fixtureTopology.CanStartMachine && fixtureTopology.Frames.Count == ringCount &&
+           fixtureTopology.Frames.Count(r => r.Depth == 1) == ringCount - 1 &&
+           bounds.Zip(new[] { 0d, 0d, width, height }).All(z => Math.Abs(z.First - z.Second) < 1e-8) &&
+           Math.Abs(fixtureTopology.NetAreaMm2 - netArea) < 1e-8,
+           fixtureName + ": real serialized geometry matches the analytic reference");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, fixtureName + ".cadn.json"), JsonSerializer.Serialize(
+            new { Bounds = bounds, Rings = ringCount, fixtureTopology.NetAreaMm2 }));
+    }
+}
+
 // Original R14 manufacturing files with signed bulges and explicit +Z circles.
 foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
 {

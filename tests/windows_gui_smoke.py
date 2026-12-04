@@ -556,12 +556,23 @@ def probe_dxf_contour_screen(executable):
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
-        raise RuntimeError("DXF contour screen GUI: missing " + label)
+        labels = (main.descendants(control_type="Text") if main is not None else [])
+        raise RuntimeError("DXF contour screen GUI: missing " + label
+                           + "; process=" + repr(proc.poll())
+                           + "; windows=" + repr([w.window_text() for w in windows()])
+                           + "; status=" + repr([t.window_text() for t in labels
+                                                 if "Экранные" in t.window_text() or "DXF:" in t.window_text()]))
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows()
+                 if w.process_id() == proc.pid and w.is_visible()]
+        # Owned Avalonia modal windows are not always top-level UIA entries.
+        owned = [w for root in roots for w in root.descendants(control_type="Window")
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + owned
 
     def find_window(title):
-        return next((w for w in Desktop(backend="uia").windows()
-                     if w.process_id() == proc.pid and w.is_visible()
-                     and title in w.window_text()), None)
+        return next((w for w in windows() if title in w.window_text()), None)
 
     def click(win, label):
         await_value(lambda: next((b for b in win.descendants(control_type="Button")
@@ -571,6 +582,7 @@ def probe_dxf_contour_screen(executable):
         await_value(lambda: any(fragment in t.window_text()
                                for t in win.descendants(control_type="Text")), fragment)
 
+    main = None
     try:
         main = await_value(lambda: find_window("AI CutPro"), "main window")
         status(main, "DXF:")
@@ -931,16 +943,18 @@ def probe_single_line_gap(executable, branch=False):
         click(propose(), "Это внешний контур: соединить")
         status(main, "Добавлен один соединительный LINE.")
         click(main, "Экранные контуры DXF")
-        screen = wait_for(lambda: next((w for w in windows()
-                                       if "Экранные контуры DXF" in w.window_text()), None), "repaired contour screen")
+        def contour_screen():
+            return next((w for w in windows() + main.descendants(control_type="Window")
+                         if w.is_visible() and "Экранные контуры DXF" in w.window_text()), None)
+        screen = wait_for(contour_screen, "repaired contour screen")
         status(screen, "Материальные контуры: 1; вырезы: 0.")
         click(screen, "Закрыть контуры")
-        wait_for(lambda: not any("Экранные контуры DXF" in w.window_text() for w in windows()), "screen closed")
+        wait_for(lambda: contour_screen() is None, "screen closed")
         click(main, "Отменить изменение")
         status(main, "Изменение отменено")
         click(main, "Экранные контуры DXF")
         status(main, "Экранные контуры DXF недоступны:")
-        if any("Экранные контуры DXF" in w.window_text() for w in windows()):
+        if contour_screen() is not None:
             raise RuntimeError("Contour screen reused the valid edited geometry after Undo")
         print("GUI DXF contour screen Undo PASS: prior edited snapshot not reused")
         click(main, "Повторить изменение")
