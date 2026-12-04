@@ -372,12 +372,14 @@ def probe_malformed_dxf(executable):
             buttons[0].iface_invoke.Invoke()
 
         def diagnostic_details_contain(*markers):
+            observed = []
             for _ in range(25):
-                if any(all(m in t.window_text() for m in markers)
-                       for t in report.descendants(control_type="Text")):
-                    return
+                observed = [t.window_text() for t in report.descendants(control_type="Text")]
+                if match := next((t for t in observed if all(m in t for m in markers)), None):
+                    return match
                 time.sleep(0.2)
-            raise RuntimeError("Diagnostic language/selection was not applied: " + repr(markers))
+            relevant = [t for t in observed if "DXF-" in t]
+            raise RuntimeError(f"Diagnostic details: expected {markers!r}; observed {relevant!r}")
 
         diagnostic_language("Справка и отчёт: RU")
         diagnostic_details_contain("Code: DXF-2004", "What happened:", "How to address it:",
@@ -469,16 +471,20 @@ def probe_malformed_dxf(executable):
         if ("Поиск: unsupported entity spline" not in searched_text or "DXF-2004:" not in searched_text
                 or any(code + ":" in searched_text for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
             raise RuntimeError("Saved diagnostics differ from the actual displayed search results")
+        technical = searched_text.split("Технические подробности: ", 1)[1].strip()
+        if "Unsupported entity SPLINE skipped" not in technical:
+            raise RuntimeError("Russian report lost the original SPLINE detail: " + technical)
         diagnostic_language("Справка и отчёт: RU")
-        diagnostic_details_contain("Code: DXF-2004", "Technical details (original): Unsupported entity SPLINE skipped")
+        diagnostic_details_contain("Code: DXF-2004", "Technical details (original): " + technical)
         export_report(english_path)
         english = english_path.read_text(encoding="utf-8")
         if (not all(m in english for m in ("Search: unsupported entity spline", "DXF-2004:",
                                            "Not clearance for cutting.", "Problem coordinates: unknown.",
                                            "Repair availability: Automatic repair is not available.",
                                            f"line {source_lines.index('SPLINE')}."))
-                or any(code + ":" in english for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
-            raise RuntimeError("Native English report differs from the selected diagnostic")
+                or any(code + ":" in english for code in ("DXF-1003", "DXF-1005", "DXF-2001"))
+                or english.split("Technical details (original): ", 1)[-1].strip() != technical):
+            raise RuntimeError("Native English report differs from Russian source details or the selected diagnostic")
         diagnostic_language("Справка и отчёт: EN")
         diagnostic_details_contain("Код: DXF-2004", "Доступность ремонта:")
         print("GUI DXF bilingual diagnostic help PASS: language switch, selection preserved, native filtered export")
