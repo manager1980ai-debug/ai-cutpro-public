@@ -1333,7 +1333,18 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
             status(dialog, "Проверенная площадь после: 19800 мм².")
             return dialog
 
-        click(propose(), "Оставить разрыв")
+        confirmation = propose()
+        status(confirmation, "A и B — исходные концы")
+        for _ in range(20):
+            colors = confirmation.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000) or []
+            counts = {rgb: count for count, rgb in colors}
+            if min(counts.get((73, 220, 194), 0), counts.get((255, 202, 97), 0)) >= 60:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Single LINE gap preview did not draw both measured source endpoints")
+        print("GUI LINE gap closeup PASS: two drawn source endpoints before confirmation")
+        click(confirmation, "Оставить разрыв")
         status(main, "Соединение отменено")
         click(main, "Отменить изменение")
         status(main, "Нет изменений DXF для отмены")

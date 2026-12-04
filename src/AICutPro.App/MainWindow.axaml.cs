@@ -1888,6 +1888,54 @@ public partial class MainWindow : Window
         }
     }
 
+    // Display only the two measured source vertices and short portions of their
+    // adjacent edges. The proposed connector is not presented as existing geometry.
+    private static Canvas BuildGapCloseup(DxfImportResult source, DxfLine gap, double gapMm)
+    {
+        const double width = 520, height = 140, magnifiedDistance = 116;
+        var panel = new Canvas
+        {
+            Width = width, Height = height, ClipToBounds = true,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+            Background = Brush.Parse("#101D2A"),
+            IsHitTestVisible = false
+        };
+        var midX = (gap.Start.X + gap.End.X) / 2;
+        var midY = (gap.Start.Y + gap.End.Y) / 2;
+        var scale = magnifiedDistance / gapMm;
+        Avalonia.Point Map(Point2 p) =>
+            new(width / 2 + (p.X - midX) * scale, height / 2 - (p.Y - midY) * scale);
+
+        void DrawEndpoint(Point2 endpoint, string color, string label)
+        {
+            // The repair validator proved sole adjacency at both distinct ends.
+            var edge = source.Shapes.OfType<DxfLine>()
+                .Single(x => x.Start == endpoint || x.End == endpoint);
+            var p = Map(endpoint);
+            var other = Map(edge.Start == endpoint ? edge.End : edge.Start);
+            var vx = other.X - p.X;
+            var vy = other.Y - p.Y;
+            var factor = Math.Min(1, 44 / Math.Sqrt(vx * vx + vy * vy));
+            panel.Children.Add(new Line
+            {
+                StartPoint = p, EndPoint = new Avalonia.Point(p.X + vx * factor, p.Y + vy * factor),
+                Stroke = Brush.Parse("#A6B6C7"), StrokeThickness = 2,
+                IsHitTestVisible = false
+            });
+            var dot = new Ellipse { Width = 12, Height = 12, Fill = Brush.Parse(color) };
+            Canvas.SetLeft(dot, p.X - 6);
+            Canvas.SetTop(dot, p.Y - 6);
+            panel.Children.Add(dot);
+            var caption = new TextBlock { Text = label, Foreground = Brush.Parse(color), FontWeight = FontWeight.Bold };
+            Canvas.SetLeft(caption, p.X + 8);
+            Canvas.SetTop(caption, p.Y - 20);
+            panel.Children.Add(caption);
+        }
+        DrawEndpoint(gap.Start, "#49DCC2", "A");
+        DrawEndpoint(gap.End, "#FFCA61", "B");
+        return panel;
+    }
+
     private async void ReviewSingleLineGapClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -1903,7 +1951,7 @@ public partial class MainWindow : Window
             var line = repair.AddedLine;
             var dialog = new Window
             {
-                Title = "AI CutPro | Один разрыв LINE", Width = 620, Height = 290,
+                Title = "AI CutPro | Один разрыв LINE", Width = 620, Height = 480,
                 CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var content = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
@@ -1915,6 +1963,12 @@ public partial class MainWindow : Window
                     $"Отрезков до: {source.Shapes.Count}; после: {repair.Document.Shapes.Count}. Проверенная площадь после: {repair.NetAreaMm2:0.######} мм².") +
                     "\nПодтвердите только если это внешний контур, который нужно замкнуть. " +
                     "Не соединяйте намеренный открытый разрез, сгиб или разметку. Исходный файл не изменится.",
+                TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(BuildGapCloseup(source, line, repair.GapMm));
+            content.Children.Add(new TextBlock
+            {
+                Text = "Увеличенный вид: A и B — исходные концы. Серым показаны участки соседних рёбер, соединитель не нарисован.",
                 TextWrapping = TextWrapping.Wrap
             });
             var cancel = new Button { Content = "Оставить разрыв" };
