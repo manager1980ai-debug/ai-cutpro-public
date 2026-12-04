@@ -1083,6 +1083,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                                           if "Центры круглых отверстий" in w.window_text()), None), "cutout centers dialog")
             status(centers, "от левого нижнего угла экранного листа")
             status(centers, "Первый центр: X 115; Y 810 мм.")
+            status(centers, "От края отверстия до окружающего контура детали: 70 мм.")
             status(centers, "только одно аналитически круглое отверстие")
             click(centers, "Закрыть центры")
             wait(lambda: not any("Центры круглых отверстий" in w.window_text() for w in windows()), "centers closed")

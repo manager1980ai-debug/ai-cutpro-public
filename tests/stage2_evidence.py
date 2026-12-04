@@ -37,6 +37,7 @@ CORE_MARKERS = (
     "DXF display free rectangles PASS",
     "DXF screen source orientation PASS",
     "DXF screen cutout centers PASS",
+    "DXF screen cutout outline gap PASS",
 )
 
 

@@ -285,7 +285,14 @@ public sealed class DxfContourScreenWindow : Window
         }
         var distance = new TextBlock { TextWrapping = TextWrapping.Wrap };
         body.Children.Add(distance);
-        string Coordinates(DxfDisplayRoundCutout h) => $"X {h.SheetCenter.X:0.###}; Y {h.SheetCenter.Y:0.###} мм.";
+        string Coordinates(DxfDisplayRoundCutout h)
+        {
+            var gap = h.GapToEnclosingOutlineMm;
+            var text = gap is null ? "не определено"
+                : gap.Value < 0.001 ? $"меньше {0.001:0.###} мм" : $"{gap.Value:0.###} мм";
+            return $"X {h.SheetCenter.X:0.###}; Y {h.SheetCenter.Y:0.###} мм. " +
+                $"От края отверстия до окружающего контура детали: {text}.";
+        }
         void UpdateReadout()
         {
             var firstIndex = first.SelectedIndex;

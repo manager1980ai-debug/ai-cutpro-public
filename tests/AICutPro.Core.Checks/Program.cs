@@ -1388,6 +1388,36 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            Math.Abs(afterTurn - Math.Sqrt(2600)) < 1e-12,
         "Exact analytic sheet centers transform through 90 degrees, preserving ring identity and center distance");
     Console.WriteLine("DXF screen cutout centers PASS: sheet axes, exact transformed centers, same-copy distances");
+    Assert(Math.Abs(unrotatedCenters[0].GapToEnclosingOutlineMm.GetValueOrDefault(-1) - 12) < 1e-12 &&
+           unrotatedCenters.Select(c => c.GapToEnclosingOutlineMm).SequenceEqual(
+               rotatedCenters.Select(c => c.GapToEnclosingOutlineMm)),
+        "Circle edge to enclosing line gap uses radius, ignores neighboring holes and is invariant under placement");
+    var arcOwner = DxfReader.Parse(SafeEntityDxf(
+        ["0","LINE","8","MODEL","10","0","20","-10","11","10","21","-10",
+         "0","ARC","8","MODEL","10","10","20","0","40","10","50","270","51","90",
+         "0","LINE","8","MODEL","10","10","20","10","11","0","21","10",
+         "0","LINE","8","MODEL","10","0","20","10","11","0","21","-10",
+         "0","CIRCLE","8","MODEL","10","16","20","3","40","1",
+         "0","CIRCLE","8","MODEL","10","2","20","3","40","1"]));
+    var arcOwnerDisplay = DxfVirtualContourPreview.BuildCopies(arcOwner, new Sheet(30, 30), 1);
+    var arcPart = DxfDisplayInspection.Find(arcOwnerDisplay, new PreviewPoint(9, 10), arcOwnerDisplay.Frames.Count);
+    var arcOwnerHoles = arcPart!.RoundCutouts.OrderBy(c => c.SheetCenter.X).ToArray();
+    Assert(arcOwnerHoles.Length == 2 &&
+           Math.Abs(arcOwnerHoles[0].GapToEnclosingOutlineMm.GetValueOrDefault(-1) - 1) < 1e-12 &&
+           Math.Abs(arcOwnerHoles[1].GapToEnclosingOutlineMm.GetValueOrDefault(-1) - (9 - Math.Sqrt(45))) < 1e-12,
+        "An in-sweep arc uses its analytic radial minimum; an excluded semicircle is not treated as a full circle");
+    var islandOwner = DxfReader.Parse(SafeEntityDxf(
+        ["0","CIRCLE","8","MODEL","10","0","20","0","40","30",
+         "0","CIRCLE","8","MODEL","10","0","20","0","40","20",
+         "0","CIRCLE","8","MODEL","10","0","20","0","40","10",
+         "0","CIRCLE","8","MODEL","10","3","20","0","40","1"]));
+    var islandDisplay = DxfVirtualContourPreview.BuildCopies(islandOwner, new Sheet(70, 70), 1);
+    var islandPart = DxfDisplayInspection.Find(islandDisplay, new PreviewPoint(60, 35), islandDisplay.Frames.Count);
+    Assert(islandPart is { Cutouts: 2, MaterialBoundaries: 2 } &&
+           islandPart.RoundCutouts.OrderBy(h => h.DiameterMm).Select(h => h.GapToEnclosingOutlineMm)
+               .SequenceEqual<double?>([6, 10]),
+        "Nested circular holes measure to their direct material owner, not to the sheet or an unrelated contour");
+    Console.WriteLine("DXF screen cutout outline gap PASS: analytic lines and arcs, direct owner and rigid placement");
     var sideColumn = new DxfDisplayInput[] { new("Tall.dxf", ScreenPanel("55", "100")),
         new("Short1.dxf", ScreenPanel("40", "45")), new("Short2.dxf", ScreenPanel("40", "45")) };
     var freeFit = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(110, 110));

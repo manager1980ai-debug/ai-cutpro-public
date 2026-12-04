@@ -6,6 +6,7 @@ public sealed record DxfVirtualContourFrame(int RingIndex, int? ParentIndex, int
 {
     public bool IsMaterialBoundary => Depth % 2 == 0;
     public PreviewPoint? ExactRoundCutoutCenter { get; init; }
+    internal DxfScreenOutlineDistance? RoundCutoutOutline { get; init; }
 }
 
 public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double MaxX, double MaxY,
@@ -35,7 +36,11 @@ public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFram
 public sealed record DxfDisplayDiameterGroup(double DiameterMm, int Count);
 
 /// <summary>Analytic circle in the virtual sheet frame, not a work or machine coordinate.</summary>
-public sealed record DxfDisplayRoundCutout(int RingNumber, double DiameterMm, PreviewPoint SheetCenter);
+public sealed record DxfDisplayRoundCutout(int RingNumber, double DiameterMm, PreviewPoint SheetCenter)
+{
+    internal DxfScreenOutlineDistance? SourceOutline { get; init; }
+    public double? GapToEnclosingOutlineMm => SourceOutline?.GapFromCircle(DiameterMm / 2);
+}
 
 public sealed record DxfDisplaySelection(DxfDisplayCopy Copy, string? SourceName,
     int MaterialBoundaries, int Cutouts)
@@ -81,7 +86,8 @@ public static class DxfDisplayInspection
         var roundCutouts = rings.Where(r => !r.IsMaterialBoundary &&
                 r.ExactRoundCutoutCenter.HasValue && r.ExactRoundCutoutDiameterMm.HasValue)
             .OrderBy(r => r.RingIndex).Select(r => new DxfDisplayRoundCutout(r.RingIndex + 1,
-                r.ExactRoundCutoutDiameterMm!.Value, r.ExactRoundCutoutCenter!.Value)).ToArray();
+                r.ExactRoundCutoutDiameterMm!.Value, r.ExactRoundCutoutCenter!.Value)
+                { SourceOutline = r.RoundCutoutOutline }).ToArray();
         return new(copy, source, rings.Count(r => r.IsMaterialBoundary), rings.Count(r => !r.IsMaterialBoundary))
         {
             RoundCutoutGroups = Array.AsReadOnly(roundGroups),
@@ -430,7 +436,10 @@ public static class DxfVirtualContourPreview
                 Array.AsReadOnly(sampled.Points.ToArray()), sampled.LengthMm,
                 ExactRoundCutoutDiameterMm: circle?.DiameterMm)
             {
-                ExactRoundCutoutCenter = circle?.Center
+                ExactRoundCutoutCenter = circle?.Center,
+                // The validated nesting parent is the immediately enclosing material contour.
+                RoundCutoutOutline = circle is { } exact && ring.ParentIndex is { } parent
+                    ? new(exact.Center, source.Paths[parent]) : null
             });
         }
         return frames;
