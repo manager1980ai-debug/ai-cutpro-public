@@ -35,6 +35,7 @@ CORE_MARKERS = (
     "DXF screen part inspection PASS",
     "DXF screen cutout diameters PASS",
     "DXF display free rectangles PASS",
+    "DXF screen source orientation PASS",
 )
 
 

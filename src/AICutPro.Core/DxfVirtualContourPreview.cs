@@ -10,7 +10,11 @@ public sealed record DxfVirtualContourFrame(int RingIndex, int? ParentIndex, int
 public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double MaxX, double MaxY,
     int SourceNumber = 1, bool QuarterTurn = false);
 
-public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int Quantity = 1);
+public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int Quantity = 1)
+{
+    /// <summary>Keep every copy in its original orientation even if the batch permits rotation.</summary>
+    public bool KeepSourceOrientation { get; init; }
+}
 
 public sealed record DxfDisplayCopyLayout(IReadOnlyList<DxfDisplayCopy> Copies, double MarginAndGapMm,
     IReadOnlyList<string>? SourceNames = null, bool HeightReordered = false, bool FreeRectanglesFallback = false);
@@ -147,6 +151,8 @@ public static class DxfVirtualContourPreview
             return Refuse($"В экранной раскладке допускается от 1 до {MaxDisplayCopies} копий всего.");
 
         var sources = new Prepared[inputs.Count];
+        var turnAllowed = inputs.Select(input => allowQuarterTurn && !input.KeepSourceOrientation).ToArray();
+        var hasRotatableSource = turnAllowed.Any(allowed => allowed);
         var names = inputs.Select((input, i) => ScreenName(input.Name, i + 1)).ToArray();
         DxfVirtualContourResult SourceError(int i, string problem) =>
             Refuse(batch ? $"Чертёж №{i + 1} ({names[i]}): {problem}" : problem);
@@ -169,19 +175,20 @@ public static class DxfVirtualContourPreview
             foreach (var job in order)
             {
                 var i = job.Source;
+                var mayTurnSource = mayTurn && turnAllowed[i];
                 var width = sources[i].Width;
                 var height = sources[i].Height;
                 bool FitsAt(double left, double bottom, double w, double h) =>
                     left + w <= rightLimit && bottom + h <= topLimit;
                 if (width <= 0 || height <= 0 ||
-                    (!FitsAt(gap, gap, width, height) && !(mayTurn && FitsAt(gap, gap, height, width))))
+                    (!FitsAt(gap, gap, width, height) && !(mayTurnSource && FitsAt(gap, gap, height, width))))
                     return (copies, i, "Габариты чертежа с полями не помещаются на листе.");
                 bool Choose(out bool turned)
                 {
                     turned = false;
                     if (FitsAt(x, y, width, height))
                         return true;
-                    turned = mayTurn && FitsAt(x, y, height, width);
+                    turned = mayTurnSource && FitsAt(x, y, height, width);
                     return turned;
                 }
                 if (!Choose(out var turn))
@@ -206,7 +213,7 @@ public static class DxfVirtualContourPreview
         // may try tall parts together, leaving identity and playback order
         // fixed. A failed trial is never exposed.
         var attempt = Place(originalOrder, false);
-        if (attempt.Error is not null && allowQuarterTurn)
+        if (attempt.Error is not null && hasRotatableSource)
             attempt = Place(originalOrder, true);
         bool heightReordered = false;
         if (attempt.Error is not null && batch)
@@ -216,7 +223,7 @@ public static class DxfVirtualContourPreview
             if (!byHeight.SequenceEqual(originalOrder))
             {
                 var backup = Place(byHeight, false);
-                if (backup.Error is not null && allowQuarterTurn)
+                if (backup.Error is not null && hasRotatableSource)
                     backup = Place(byHeight, true);
                 if (backup.Error is null)
                 {
@@ -234,11 +241,11 @@ public static class DxfVirtualContourPreview
             List<DxfDisplayCopy>? fallback = null;
             // Keep the existing arrangements when they work. Only then try
             // bounded free-rectangle splits; first all attempts without a turn.
-            foreach (var rotate in allowQuarterTurn ? new[] { false, true } : new[] { false })
+            foreach (var rotate in hasRotatableSource ? new[] { false, true } : new[] { false })
             {
                 foreach (var splitVertically in new[] { true, false })
                 {
-                    fallback = PlaceInFreeRectangles(sources, byArea, sheet, gap, rotate, splitVertically);
+                    fallback = PlaceInFreeRectangles(sources, byArea, sheet, gap, rotate, splitVertically, turnAllowed);
                     if (fallback is not null) break;
                 }
                 if (fallback is not null) break;
@@ -252,6 +259,8 @@ public static class DxfVirtualContourPreview
         if (attempt.Error is { } problem)
             return SourceError(attempt.ErrorIndex, problem);
         var placements = attempt.Copies.OrderBy(copy => copy.Number).ToList();
+        if (placements.Any(copy => copy.QuarterTurn && !turnAllowed[copy.SourceNumber - 1]))
+            return Refuse("Экранная раскладка нарушает ограничение ориентации исходника.");
 
         var frames = new List<DxfVirtualContourFrame>();
         var pointBudget = MaxPoints;
@@ -295,7 +304,8 @@ public static class DxfVirtualContourPreview
     }
 
     private static List<DxfDisplayCopy>? PlaceInFreeRectangles(Prepared[] sources,
-        (int Source, int Number)[] jobs, Sheet sheet, double gap, bool allowTurn, bool splitVertically)
+        (int Source, int Number)[] jobs, Sheet sheet, double gap, bool allowTurn, bool splitVertically,
+        IReadOnlyList<bool> turnAllowed)
     {
         // Add one trailing gap to each envelope. The virtual space reaches the
         // right/top sheet edges so the same gap also becomes the outer margin.
@@ -308,7 +318,7 @@ public static class DxfVirtualContourPreview
             var turn = false;
             (double Y, double X, double Slack, int Turn) best = default;
             for (int i = 0; i < free.Count; i++)
-            for (int rotate = 0; rotate <= (allowTurn ? 1 : 0); rotate++)
+            for (int rotate = 0; rotate <= (allowTurn && turnAllowed[job.Source] ? 1 : 0); rotate++)
             {
                 var cell = free[i];
                 var w = rotate == 0 ? source.Width : source.Height;

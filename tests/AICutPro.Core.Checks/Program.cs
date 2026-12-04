@@ -1288,6 +1288,15 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            rotatedBatch.Frames.Where(f => f.SourceNumber == 1 && f.Depth == 1).Single().ParentIndex ==
                rotatedBatch.Frames.Where(f => f.SourceNumber == 1 && f.Depth == 0).Single().RingIndex,
         "Rotated batch keeps unique source and ring ownership");
+    var fixedFirst = new[] { mixedInputs[0] with { KeepSourceOrientation = true }, mixedInputs[1] };
+    var fixedSecond = new[] { mixedInputs[0], mixedInputs[1] with { KeepSourceOrientation = true } };
+    var fixedFirstResult = DxfVirtualContourPreview.BuildBatch(fixedFirst, new Sheet(85, 90), allowQuarterTurn: true);
+    var fixedSecondResult = DxfVirtualContourPreview.BuildBatch(fixedSecond, new Sheet(85, 90), allowQuarterTurn: true);
+    Assert(!fixedFirstResult.IsReadyForDisplay && fixedFirstResult.CopyLayout is null &&
+           fixedFirstResult.Frames.Count == 0 &&
+           fixedSecondResult.CopyLayout!.Copies.SequenceEqual(rotatedBatch.CopyLayout!.Copies) &&
+           !DxfVirtualContourPreview.BuildBatch(fixedSecond, new Sheet(85, 90)).IsReadyForDisplay,
+        "A source orientation lock is local, never overridden by global opt-in, and never enables a rotation");
     var tooSmall = DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(69.99, 90), 1, allowQuarterTurn: true);
     var incomplete = DxfVirtualContourPreview.BuildBatch([mixedInputs[0], new("bad.dxf", badScreenSources[0])],
         new Sheet(85, 90), allowQuarterTurn: true);
@@ -1377,6 +1386,17 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            DxfScreenLayoutReport.Describe(freeFit, new(110, 110)).Contains("Способ: запасная раскладка по свободным прямоугольникам") &&
            !noFit.IsReadyForDisplay && noFit.Frames.Count == 0 && noFit.CopyLayout is null,
         "Free rectangles fit three named parts beside a tall panel without losing holes, declining undersized sheet");
+    var rotationColumn = new DxfDisplayInput[] { new("Tall.dxf", ScreenPanel("60", "100")) { KeepSourceOrientation = true },
+        new("Wide.dxf", ScreenPanel("77", "25")), new("Short.dxf", ScreenPanel("25", "18")) { KeepSourceOrientation = true } };
+    var rotatedColumn = DxfVirtualContourPreview.BuildBatch(rotationColumn, new Sheet(105, 110), allowQuarterTurn: true);
+    var lockedColumn = DxfVirtualContourPreview.BuildBatch(
+        [rotationColumn[0], rotationColumn[1] with { KeepSourceOrientation = true }, rotationColumn[2]],
+        new Sheet(105, 110), allowQuarterTurn: true);
+    Assert(rotatedColumn.CopyLayout is { FreeRectanglesFallback: true } rotationLayout &&
+           rotationLayout.Copies.Select(c => c.QuarterTurn).SequenceEqual([false, true, false]) &&
+           !lockedColumn.IsReadyForDisplay && lockedColumn.CopyLayout is null && lockedColumn.Frames.Count == 0,
+        "Free rectangles honor a restriction on each source, including full refusal when its only fit is rotated");
+    Console.WriteLine("DXF screen source orientation PASS: local locks in rows and free rectangles, atomic refusal");
     Console.WriteLine("DXF display free rectangles PASS: reserved gaps, stable IDs, holes and full refusal");
     var printable = DxfScreenLayoutReport.Describe(tight, new Sheet(115, 105));
     Assert(printable.Contains("Доля площади деталей на листе: 62.003335 %") &&
