@@ -1047,6 +1047,34 @@ Assert(screenPreview.IsReadyForDisplay && !screenPreview.CanStartMachine &&
 
 var explicitArcScreenDoc = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures",
     "ocs", "r2000-explicit-arc-plus-z.dxf"))).Document;
+var playback = new DxfContourScreenPlayback(screenPreview);
+Assert(playback.Total == 2 && playback.VisibleCount == 2 && !playback.IsPlaying,
+       "Opening preview shows the verified drawing, without starting playback");
+playback.Reset();
+playback.Step();
+playback.AdvancePlayingFrame();
+Assert(playback.VisibleCount == 1 && !playback.IsPlaying,
+       "Manual step exposes precisely one ring; a stopped timer callback cannot advance");
+playback.Play();
+playback.Pause();
+playback.AdvancePlayingFrame();
+Assert(playback.VisibleCount == 1 && !playback.IsPlaying, "Pausing preserves visible rings");
+playback.Play();
+playback.AdvancePlayingFrame();
+Assert(playback.VisibleCount == 2 && playback.IsComplete && !playback.IsPlaying,
+       "Playback stops at the last ring without a transition to a new shape");
+playback.Play();
+Assert(playback.VisibleCount == 0 && playback.IsPlaying, "Known completed screen can replay from zero");
+playback.ShowAll();
+Assert(playback.IsComplete && !playback.IsPlaying, "Show all stops playback immediately");
+var rejectedPlayback = new DxfContourScreenPlayback(DxfVirtualContourPreview.Build(screenDoc, new Sheet(1, 1)));
+rejectedPlayback.Play();
+rejectedPlayback.Step();
+Assert(rejectedPlayback.Total == 0 && rejectedPlayback.VisibleCount == 0 &&
+       !rejectedPlayback.IsPlaying && !rejectedPlayback.IsComplete,
+       "Out-of-sheet preview cannot advance even through a direct playback request");
+Console.WriteLine("DXF display playback PASS: step, pause, complete, replay and rejected preview");
+
 var explicitArcScreen = DxfVirtualContourPreview.Build(explicitArcScreenDoc, new Sheet(100, 100));
 Assert(explicitArcScreen.IsReadyForDisplay &&
        Math.Abs(explicitArcScreen.Frames.Single().LengthMm - (20 + 10 * Math.PI)) < 1e-8,

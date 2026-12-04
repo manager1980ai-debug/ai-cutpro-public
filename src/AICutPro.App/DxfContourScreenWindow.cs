@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AICutPro.Core;
 
 namespace AICutPro.App;
@@ -37,7 +38,14 @@ public sealed class DxfContourScreenWindow : Window
             Text = "Голубой: материал. Розовый: вырезы. Кольца показаны отдельно, без линий перехода.",
             TextWrapping = TextWrapping.Wrap
         });
-        var close = new Button { Content = "Закрыть контуры", HorizontalAlignment = HorizontalAlignment.Right };
+        header.Children.Add(new TextBlock
+        {
+            Text = "Порядок и скорость появления колец относятся только к экрану, не к резке.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var progress = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        header.Children.Add(progress);
+        var close = new Button { Content = "Закрыть контуры" };
         close.Click += (_, _) => Close();
         var body = new Grid { Margin = new Thickness(16), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         Grid.SetRow(header, 0);
@@ -45,8 +53,45 @@ public sealed class DxfContourScreenWindow : Window
         var drawing = new ContourDrawing(preview, sheet) { Margin = new Thickness(0, 10), ClipToBounds = true };
         Grid.SetRow(drawing, 1);
         body.Children.Add(drawing);
-        Grid.SetRow(close, 2);
-        body.Children.Add(close);
+        var playback = new DxfContourScreenPlayback(preview);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
+        var play = new Button { Content = "Воспроизвести контуры" };
+        var pause = new Button { Content = "Пауза экрана" };
+        var reset = new Button { Content = "Сначала" };
+        var step = new Button { Content = "Следующее кольцо" };
+        var all = new Button { Content = "Показать все" };
+
+        void Refresh()
+        {
+            drawing.ShowRings(playback.VisibleCount);
+            progress.Text = $"На экране: {playback.VisibleCount} из {playback.Total} колец. " +
+                (playback.IsPlaying ? "Воспроизведение экрана." : "Экран остановлен.");
+            play.IsEnabled = playback.Total > 0 && !playback.IsPlaying;
+            pause.IsEnabled = playback.IsPlaying;
+            step.IsEnabled = playback.VisibleCount < playback.Total;
+            if (playback.IsPlaying)
+            {
+                if (!timer.IsEnabled) timer.Start();
+            }
+            else timer.Stop();
+        }
+
+        timer.Tick += (_, _) => { playback.AdvancePlayingFrame(); Refresh(); };
+        play.Click += (_, _) => { playback.Play(); Refresh(); };
+        pause.Click += (_, _) => { playback.Pause(); Refresh(); };
+        reset.Click += (_, _) => { playback.Reset(); Refresh(); };
+        step.Click += (_, _) => { playback.Step(); Refresh(); };
+        all.Click += (_, _) => { playback.ShowAll(); Refresh(); };
+        Closed += (_, _) => { playback.Pause(); timer.Stop(); };
+        var commands = new WrapPanel();
+        foreach (var button in new[] { play, pause, reset, step, all, close })
+        {
+            button.Margin = new Thickness(0, 0, 8, 6);
+            commands.Children.Add(button);
+        }
+        Grid.SetRow(commands, 2);
+        body.Children.Add(commands);
+        Refresh();
         Content = body;
     }
 
@@ -57,6 +102,15 @@ public sealed class DxfContourScreenWindow : Window
         private static readonly Pen BorderPen = new(new SolidColorBrush(Color.FromRgb(92, 113, 139)), 1.5);
         private static readonly Pen MaterialPen = new(new SolidColorBrush(Color.FromRgb(75, 213, 244)), 3);
         private static readonly Pen HolePen = new(new SolidColorBrush(Color.FromRgb(247, 126, 187)), 3);
+
+        private int _visibleCount;
+
+        public void ShowRings(int count)
+        {
+            if (_visibleCount == count) return;
+            _visibleCount = count;
+            InvalidateVisual();
+        }
 
         public override void Render(DrawingContext context)
         {
@@ -72,7 +126,7 @@ public sealed class DxfContourScreenWindow : Window
             context.DrawRectangle(SheetBrush, BorderPen, new Rect(left, top, width, height));
 
             Point Project(PreviewPoint p) => new(left + p.X * scale, top + height - p.Y * scale);
-            foreach (var frame in preview.Frames)
+            foreach (var frame in preview.Frames.Take(_visibleCount))
             {
                 if (frame.Polyline.Count < 2)
                     continue;

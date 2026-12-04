@@ -714,6 +714,24 @@ def probe_dxf_contour_screen(executable):
             counts = {rgb: count for count, rgb in colors}
             return counts.get((75, 213, 244), 0) >= 20 and counts.get((247, 126, 187), 0) >= 20
         await_value(drawn_rings, "cyan material and pink cutout rendered on canvas")
+        status(screen, "На экране: 2 из 2 колец. Экран остановлен.")
+        click(screen, "Сначала")
+        status(screen, "На экране: 0 из 2 колец. Экран остановлен.")
+        click(screen, "Следующее кольцо")
+        status(screen, "На экране: 1 из 2 колец. Экран остановлен.")
+
+        def first_ring_only():
+            colors = screen.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000)
+            if colors is None:
+                return False
+            counts = {rgb: count for count, rgb in colors}
+            return counts.get((247, 126, 187), 0) >= 20 and counts.get((75, 213, 244), 0) == 0
+
+        await_value(first_ring_only, "step renders the first ring without a transition or outer boundary")
+        click(screen, "Воспроизвести контуры")
+        status(screen, "На экране: 2 из 2 колец. Экран остановлен.")
+        await_value(drawn_rings, "playback draws both independently verified rings")
+        print("GUI DXF display playback PASS: visible step, completion and no commands")
         click(screen, "Закрыть контуры")
         await_value(lambda: not find_window("Экранные контуры DXF"), "snapshot closed")
         width = await_value(lambda: next((box for box in main.descendants(control_type="Edit")
