@@ -1729,6 +1729,78 @@ foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
     Console.WriteLine($"FoldKB production DXF {name}: {parts} parts, {holes} holes, preview only");
 }
 
+// Independent R2000 exporter produced equal designs in feet, cm and metres.
+const double unitsJoin = 0.0001;
+foreach (var (suffix, unit, factor) in new[]
+{
+    ("ft", 2, 304.8), ("cm", 5, 10.0), ("m", 6, 1000.0)
+})
+{
+    var name = $"r2000-profile-{suffix}.dxf";
+    var rawBytes = File.ReadAllBytes(Path.Combine("tests", "fixtures", "units", name));
+    var read = DxfFileReader.Read(rawBytes);
+    var imported = read.Document;
+    Assert(read.AcadVersion == "AC1015" && imported.InsUnits == unit &&
+           imported.ReadAudit is { DiagnosticOnly: false } && imported.Shapes.Count == 2 &&
+           imported.Warnings.Count == 2 && GeometryPreflight.Inspect(imported, new Sheet(1000, 1000))
+               .Status == GeometryPreflightStatus.Rejected,
+           $"{name}: raw metadata is retained and cannot be treated as millimetres");
+    bool refusedUnconfirmedPreview = false;
+    try { _ = PreviewDxfExporter.ValidateDocument(imported, unitsJoin); }
+    catch (FormatException) { refusedUnconfirmedPreview = true; }
+    Assert(refusedUnconfirmedPreview, $"{name}: verified contours require explicit conversion");
+    var conversion = DxfUnitConverter.ToMillimetres(imported, unit);
+    var doc = conversion.Document;
+    Assert(conversion.MillimetresPerUnit == factor && conversion.SourceUnitCode == unit &&
+           doc.InsUnits == 4 && doc.Warnings.Count == 1 && doc.Warnings[0].Contains("preview-only") &&
+           doc.Shapes.OfType<DxfBulgedPolyline>().Single().Bulges.SequenceEqual(
+               imported.Shapes.OfType<DxfBulgedPolyline>().Single().Bulges),
+           $"{name}: explicit conversion retains dimensionless bulge and remaining warnings");
+    var contours = PreviewDxfExporter.ValidateDocument(doc, unitsJoin);
+    var topology = PreviewContourTopology.Analyze(contours, unitsJoin);
+    var outer = contours[Array.FindIndex(topology.Rings.ToArray(), ring => ring.Depth == 0)];
+    var bounds = PreviewContourBounds.Measure(outer);
+    var circle = doc.Shapes.OfType<DxfCircle>().Single();
+    var expectedMinY = 40 - 50 * (Math.Sqrt(2) - 1);
+    var expectedNet = 5000 + 2500 * (Math.PI / 2 - 1) - 100 * Math.PI;
+    Assert(topology.IsValid && !topology.CanStartMachine && topology.Rings.Count == 2 &&
+           topology.Rings.Count(ring => ring.Depth == 1) == 1 &&
+           bounds.IsValid && Math.Abs(bounds.MinX - 20) < 1e-8 &&
+           Math.Abs(bounds.MinY - expectedMinY) < 1e-8 && Math.Abs(bounds.MaxX - 120) < 1e-8 &&
+           Math.Abs(bounds.MaxY - 90) < 1e-8 &&
+           Math.Abs(circle.Center.X - 50) < 1e-8 && Math.Abs(circle.Center.Y - 65) < 1e-8 &&
+           Math.Abs(circle.Radius - 10) < 1e-8 && Math.Abs(topology.NetAreaMm2 - expectedNet) < 1e-8,
+           $"{name}: exact normalized bound, areas, inner circle and topology match the same part");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".units.json"), JsonSerializer.Serialize(
+            new { conversion.SourceUnitCode, conversion.MillimetresPerUnit, topology.NetAreaMm2,
+                  Bounds = new[] { bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY },
+                  Circle = new[] { circle.Center.X, circle.Center.Y, circle.Radius } }));
+    }
+    bool RefusesScale(DxfImportResult d, int confirmation)
+    {
+        try { _ = DxfUnitConverter.ToMillimetres(d, confirmation); return false; }
+        catch (FormatException) { return true; }
+    }
+    var asciiFixture = System.Text.Encoding.ASCII.GetString(rawBytes);
+    var unitDeclaration = new System.Text.RegularExpressions.Regex(
+        @"(?m)^ *9\r?\n\$INSUNITS\r?\n *70\r?\n *[0-9]+\r?\n");
+    Assert(unitDeclaration.Matches(asciiFixture).Count == 1, $"{name}: external exporter wrote a unique units group");
+    DxfImportResult ReparseUnits(string declaration) => DxfFileReader.Read(
+        System.Text.Encoding.ASCII.GetBytes(unitDeclaration.Replace(asciiFixture, declaration))).Document;
+    var absent = ReparseUnits("");
+    var unitless = ReparseUnits("9\n$INSUNITS\n70\n0\n");
+    var unknown = ReparseUnits("9\n$INSUNITS\n70\n99\n");
+    Assert(absent.InsUnits is null && unitless.InsUnits == 0 && unknown.InsUnits == 99 &&
+           RefusesScale(imported, 4) && RefusesScale(absent, unit) &&
+           RefusesScale(unitless, 0) && RefusesScale(unknown, 99),
+           $"{name}: absent, unitless, unknown and mismatching indications never guess a scale");
+}
+Console.WriteLine("DXF explicit units PASS: feet, centimetres, metres, and unconfirmed unit refusal");
+
 // Licensed external DXF files from the CADCraft Corpus (not production blueprints).
 foreach(var name in new[]{"cadcraft-sample-bracket.dxf","cadcraft-sample-floorplan.dxf"})
 {

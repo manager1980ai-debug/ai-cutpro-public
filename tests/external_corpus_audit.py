@@ -445,6 +445,45 @@ def verify_multilingual_modern_exports():
         print(f"{name}: independent modern UTF-8 PASS; Cyrillic/Chinese layer, area delta {delta:.8f} mm²")
 
 
+def verify_independent_unit_profiles():
+    from ezdxf import units
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import polygonize_full
+
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for suffix, unit in (("ft", units.FT), ("cm", units.CM), ("m", units.M)):
+        name = f"r2000-profile-{suffix}.dxf"
+        drawing = ezdxf.readfile(ROOT / "units" / name)
+        assert drawing.dxfversion == "AC1015" and drawing.units == unit
+        factor = units.conversion_factor(drawing.units, units.MM)
+        outline, circle = tuple(drawing.modelspace())
+        edges = []
+        for entity in outline.virtual_entities():
+            if entity.dxftype() == "LINE":
+                points = [entity.dxf.start, entity.dxf.end]
+            else:
+                assert entity.dxftype() == "ARC"
+                points = list(entity.flattening(1e-7 / factor))
+            edges.append(LineString([(round(point.x * factor, 9), round(point.y * factor, 9))
+                                     for point in points]))
+        faces, cuts, dangles, invalid = polygonize_full(edges)
+        assert all(g.is_empty for g in (cuts, dangles, invalid)) and len(faces.geoms) == 1
+        shell = Polygon(faces.geoms[0].exterior)
+        x, y = circle.dxf.center.x * factor, circle.dxf.center.y * factor
+        radius = circle.dxf.radius * factor
+        hole = Point(x, y).buffer(radius, quad_segs=4096)
+        assert shell.is_valid and shell.contains(hole)
+        observed = json.loads((audit_dir / (name + ".units.json")).read_text(encoding="utf-8-sig"))
+        assert observed["SourceUnitCode"] == unit
+        # ezdxf derives its foot factor from a rounded reciprocal table.
+        assert abs(observed["MillimetresPerUnit"] - factor) < 2e-9
+        assert all(abs(a - b) < 1e-6 for a, b in zip(observed["Bounds"], shell.bounds))
+        assert all(abs(a - b) < 1e-8 for a, b in zip(observed["Circle"], (x, y, radius)))
+        delta = abs(shell.difference(hole).area - observed["NetAreaMm2"])
+        assert delta < 3e-5, (name, delta)
+        print(f"{name}: independent DXF units PASS; ×{factor:g}, bounds and net area delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
@@ -453,3 +492,4 @@ if __name__ == "__main__":
     verify_independently_encoded_bulges()
     verify_foldkb_manufacturing_examples()
     verify_multilingual_modern_exports()
+    verify_independent_unit_profiles()
