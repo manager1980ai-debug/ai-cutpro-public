@@ -2143,8 +2143,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (_dxfPreview is null)
-                throw new FormatException("Нет открытой DXF-геометрии.");
+            var document = _dxfPreview;
+            if (document is null || ReferenceEquals(document, _dxfContourScreenRejectedDocument))
+                throw new FormatException("Нет открытой проверяемой DXF-геометрии.");
+            var snapshot = CaptureProjectOperation();
+            RequireCurrentProjectOperation(snapshot);
             if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
                 throw new FormatException("Неверный геометрический допуск.");
             static bool ParseOffset(string? raw, out double result) =>
@@ -2158,41 +2161,50 @@ public partial class MainWindow : Window
                 throw new FormatException("Неверные параметры смещения или поворота.");
             // All document warnings and geometric shapes are verified centrally.
             // Preview-only bulge notices do not prevent safe drawing export.
-            var verifiedPaths = PreviewDxfExporter.ValidateDocument(_dxfPreview,toleranceMm);
-            var original = ValidatePreviewDrawing(verifiedPaths,toleranceMm);
+            var verifiedPaths = PreviewDxfExporter.ValidateDocument(document,toleranceMm);
             var transformed = verifiedPaths.Select(path =>
                 PreviewContourTransform.Move(
                     PreviewContourTransform.Rotate(path,new PreviewPoint(0,0),degrees),
                     dx,dy)).ToArray();
             var contents = PreviewDxfExporter.Export(transformed,toleranceMm);
-            // Independent import/assembly/area checks before the save dialog.
-            var reopened = DxfReader.Parse(contents);
-            var reopenedAssembly = MixedContourAssembler.Assemble(reopened.Shapes,toleranceMm);
-            var reopenedTopology = reopenedAssembly.Complete
-                ? ValidatePreviewDrawing(reopenedAssembly.ClosedPaths,toleranceMm)
-                : new PreviewTopologyResult(false,[],0,["DXF does not reassemble."]);
-            if (reopened.Warnings.Count>0 ||
-                !reopenedTopology.IsValid ||
-                reopenedAssembly.ClosedPaths.Count != transformed.Length ||
-                Math.Abs(reopenedTopology.NetAreaMm2-original.NetAreaMm2) >
-                    Math.Max(0.000001,original.NetAreaMm2*1e-9))
+            // Match boundaries and nesting, not only total area and count.
+            var reopened = PreviewDxfRoundTripVerifier.Verify(transformed, contents, toleranceMm);
+            var reopenedTopology = ValidatePreviewDrawing(reopened, toleranceMm);
+            if (!reopenedTopology.IsValid)
                 throw new FormatException("Повторная геометрическая проверка DXF не прошла.");
+
+            void RequireFreshExport()
+            {
+                RequireCurrentProjectOperation(snapshot);
+                if (ReferenceEquals(document, _dxfContourScreenRejectedDocument) ||
+                    !TryParseGeometryTolerance(DxfToleranceBox.Text, out var currentTolerance) ||
+                    currentTolerance != toleranceMm ||
+                    !ParseOffset(ExportMoveXBox.Text, out var currentX) || currentX != dx ||
+                    !ParseOffset(ExportMoveYBox.Text, out var currentY) || currentY != dy ||
+                    !ParseOffset(ExportRotationBox.Text, out var currentAngle) || currentAngle != degrees)
+                    throw new FormatException("Исходный DXF или параметры экспорта изменились. Повторите сохранение.");
+            }
             var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Сохранить аналитические DXF-контуры",
                 SuggestedFileName = "AI-CutPro-edited.dxf",
+                DefaultExtension = "dxf",
                 FileTypeChoices = [new FilePickerFileType("DXF") { Patterns = ["*.dxf"] }]
             });
-            if (target is null) return;
-            await using var output = await target.OpenWriteAsync();
-            using var writer = new StreamWriter(output,new System.Text.UTF8Encoding(false));
-            await writer.WriteAsync(contents);
-            await writer.FlushAsync();
+            if (target is null)
+            {
+                StatusText.Text = "Сохранение DXF отменено.";
+                return;
+            }
+            RequireFreshExport();
+            var localPath = target.TryGetLocalPath()
+                ?? throw new IOException("Для безопасного экспорта нужен новый локальный файл .dxf.");
+            await PreviewDxfFile.SaveNewAsync(localPath, contents, RequireFreshExport);
             StatusText.Text = $"DXF сохранён: {transformed.Length} контур(ов), " +
                 $"площадь {reopenedTopology.NetAreaMm2:0.###} мм². " +
                 "Только геометрия, без CAM и допуска к резке.";
         }
-        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException)
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException or UnauthorizedAccessException)
         {
             StatusText.Text = "Сохранение DXF отклонено: " + ex.Message;
         }

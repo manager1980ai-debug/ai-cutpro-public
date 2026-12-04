@@ -1949,6 +1949,48 @@ foreach (var (fixtureName, width, height, ringCount, netArea) in new[]
     }
 }
 
+// Edit an upstream licensed R2010 drawing, save only to a new path and reopen.
+{
+    var exportedInput = File.ReadAllBytes(Path.Combine("tests", "fixtures", "cad-n", "02_rectangle_with_hole.dxf"));
+    var candidate = PreviewCircleHoleEditor.SetHole(DxfFileReader.Read(exportedInput).Document,
+        0, new PreviewPoint(50, 50), 20, 0.0001);
+    var paths = PreviewDxfExporter.ValidateDocument(candidate, 0.0001);
+    var contents = PreviewDxfExporter.Export(paths, 0.0001);
+    var testDir = Directory.CreateTempSubdirectory("aicutpro-geometry-");
+    try
+    {
+        var originalPath = Path.Combine(testDir.FullName, "original.dxf");
+        var savePath = Path.Combine(testDir.FullName, "edited.dxf");
+        var stalePath = Path.Combine(testDir.FullName, "stale.dxf");
+        var racePath = Path.Combine(testDir.FullName, "race.dxf");
+        File.WriteAllBytes(originalPath, exportedInput);
+        bool originalRefused = false, staleRefused = false, raceRefused = false;
+        try { await PreviewDxfFile.SaveNewAsync(originalPath, contents); }
+        catch (IOException) { originalRefused = true; }
+        try { await PreviewDxfFile.SaveNewAsync(stalePath, contents, () => throw new FormatException("stale")); }
+        catch (FormatException) { staleRefused = true; }
+        try { await PreviewDxfFile.SaveNewAsync(racePath, contents, () => File.WriteAllText(racePath, "other")); }
+        catch (IOException) { raceRefused = true; }
+        bool checkedAtPublish = false;
+        await PreviewDxfFile.SaveNewAsync(savePath, contents, () =>
+        {
+            checkedAtPublish = true;
+            Assert(!File.Exists(savePath), "Target not published before the freshness check");
+        });
+        var fileText = File.ReadAllText(savePath);
+        var reopened = PreviewDxfRoundTripVerifier.Verify(paths, fileText, 0.0001);
+        var restored = PreviewContourTopology.Analyze(reopened, 0.0001);
+        Assert(originalRefused && File.ReadAllBytes(originalPath).SequenceEqual(exportedInput) &&
+               staleRefused && !File.Exists(stalePath) && raceRefused && File.ReadAllText(racePath) == "other" &&
+               checkedAtPublish && !Directory.EnumerateFiles(testDir.FullName, "*.tmp").Any() &&
+               restored.IsValid && restored.Rings.Count == 2 && restored.Rings.Count(r => r.Depth == 1) == 1 &&
+               Math.Abs(restored.NetAreaMm2 - (10000 - 100 * Math.PI)) < 1e-8,
+               "Native-path DXF round trip preserves boundary, hole and area; old/racing files and stale snapshots are protected");
+        Console.WriteLine("DXF new-file export PASS: protected original, stale/race refusal, exact edited round trip");
+    }
+    finally { testDir.Delete(true); }
+}
+
 // Original R14 manufacturing files with signed bulges and explicit +Z circles.
 foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
 {

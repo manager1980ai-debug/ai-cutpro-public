@@ -158,7 +158,7 @@
           <TextBlock Text="Только замкнутые прямолинейные контуры. Все изменения проверяются; дуговые вершины пока нельзя редактировать." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <TextBlock Text="Редактирование круглого отверстия CIRCLE" Foreground="#E8F4FF" TextWrapping="Wrap" FontWeight="Bold"/>
           <TextBox x:Name="HoleCircleIndexBox" Text="1" Watermark="Номер CIRCLE, начиная с 1"/>
-          <TextBox x:Name="HoleCenterXBox" Text="100" Watermark="Центр X, мм"/>
+          <TextBox x:Name="HoleCenterXBox" AutomationProperties.AutomationId="HoleCenterXBox" Text="100" Watermark="Центр X, мм"/>
           <TextBox x:Name="HoleCenterYBox" Text="50" Watermark="Центр Y, мм"/>
           <TextBox x:Name="HoleDiameterBox" Text="20" Watermark="Диаметр, мм"/>
           <Button Content="Изменить круглое отверстие (предпросмотр)" Click="EditCircleHoleClicked"/>
@@ -167,7 +167,7 @@
           <Button Content="Добавить круглое отверстие (предпросмотр)" Click="AddCircleHoleClicked"/>
           <TextBlock Text="Только явный DXF CIRCLE внутри детали. Контуры, касания и вложенность проверяются; результат можно сохранить отдельно в DXF." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <Button Content="Сохранить проверенные контуры DXF" Click="ExportEditedDxfClicked"/>
-          <TextBlock Text="Только замкнутые LINE/ARC/CIRCLE-контуры без предупреждений. Исходный файл не перезаписывается автоматически; резка отключена." TextWrapping="Wrap" Foreground="#9CB3C9"/>
+          <TextBlock Text="Только замкнутые LINE/ARC/CIRCLE-контуры без предупреждений. Запись только в новый локальный DXF: исходник и существующие файлы не перезаписываются. Резка отключена." TextWrapping="Wrap" Foreground="#9CB3C9"/>
 
           <TextBlock Text="Текстовый 2D-эскиз (мм)" Foreground="#E8F4FF" FontWeight="Bold"/>
           <TextBox x:Name="TextSketchBox" Text="PLATE 200 100 5; HOLE 50 50 10"

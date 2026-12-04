@@ -619,6 +619,98 @@ def probe_dxf_contour_screen(executable):
             proc.kill()
 
 
+def probe_native_dxf_roundtrip(executable):
+    """Edit a CAD-N hole and use actual Windows Save and Open dialogs."""
+    source = (pathlib.Path(__file__).resolve().parent / "fixtures" / "cad-n"
+              / "02_rectangle_with_hole.dxf")
+    original = source.read_bytes()
+    target = (pathlib.Path.cwd() / "dist" / "native_edited_profile.dxf").resolve()
+    target.unlink(missing_ok=True)
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+
+    def await_value(check, label):
+        for _ in range(45):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("DXF native round trip GUI: missing " + label)
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows()
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(win, label):
+        await_value(lambda: next((b for b in win.descendants(control_type="Button")
+                                  if b.window_text() == label), None), label).iface_invoke.Invoke()
+
+    def status(win, fragment):
+        await_value(lambda: any(fragment in t.window_text().replace(",", ".")
+                                for t in win.descendants(control_type="Text")), fragment)
+
+    def picker(title, action):
+        dialog = await_value(lambda: next((w for w in windows() if w.window_text() == title), None),
+                             "native dialog: " + title)
+        field = await_value(lambda: next((e for e in dialog.descendants(control_type="Edit")
+                                         if e.is_visible() and e.is_enabled()
+                                         and (e.element_info.automation_id in ("1148", "1001")
+                                              or "file name" in e.window_text().lower())), None),
+                            "native filename")
+        field.set_focus()
+        field.type_keys("^a", set_foreground=True)
+        field.type_keys(str(target), with_spaces=True, pause=0.01, set_foreground=True)
+        if field.iface_value.CurrentValue != str(target):
+            raise RuntimeError("Native DXF dialog did not receive the exact filename")
+        field.type_keys(action, set_foreground=True)
+        await_value(lambda: not any(w.window_text() == title for w in windows()), "dialog closed")
+
+    try:
+        main = await_value(lambda: next((w for w in windows()
+                                        if w.window_text().startswith("AI CutPro")), None), "main window")
+        status(main, "DXF:")
+        center_x = await_value(lambda: next((box for box in main.descendants(control_type="Edit")
+                                             if box.element_info.automation_id == "HoleCenterXBox"), None),
+                               "CIRCLE center X field")
+        center_x.iface_value.SetValue("50")
+        await_value(lambda: center_x.iface_value.CurrentValue == "50", "new center X")
+        click(main, "Изменить круглое отверстие (предпросмотр)")
+        status(main, "Ø20 мм; чистая площадь 9685.841 мм².")
+        click(main, "Отменить изменение")
+        status(main, "Изменение отменено")
+        click(main, "Повторить изменение")
+        status(main, "Изменение повторено")
+
+        click(main, "Сохранить проверенные контуры DXF")
+        picker("Сохранить аналитические DXF-контуры", "{ESC}")
+        status(main, "Сохранение DXF отменено")
+        if target.exists():
+            raise RuntimeError("Cancelling native DXF Save created a file")
+        click(main, "Сохранить проверенные контуры DXF")
+        picker("Сохранить аналитические DXF-контуры", "{ENTER}")
+        status(main, "DXF сохранён: 2 контур(ов).")
+        if not target.is_file() or source.read_bytes() != original:
+            raise RuntimeError("Save did not create a separate DXF or touched the source")
+
+        click(main, "Открыть DXF (предпросмотр)")
+        picker("Открыть DXF для просмотра", "{ENTER}")
+        status(main, "Аналитическая вложенность: 2 контур(ов). площадь с учётом внутренних контуров 9685.841 мм².")
+        click(main, "Отменить изменение")
+        status(main, "Нет изменений DXF для отмены")
+        if source.read_bytes() != original:
+            raise RuntimeError("Native DXF round trip changed the original")
+        print("GUI native edited DXF round trip PASS: cancel, separate file, reopened rings and area")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_open_contour_layer(executable):
     """A real open LINE in a known DXF layer must identify that layer."""
     path = pathlib.Path.cwd() / "dist" / "gui_open_contour_layer.dxf"
@@ -1614,6 +1706,7 @@ def main() -> None:
                     probe_malformed_dxf(executable)
                     probe_mixed_dxf_layout(executable)
                     probe_dxf_contour_screen(executable)
+                    probe_native_dxf_roundtrip(executable)
                     probe_ambiguous_dxf_header(executable)
                     probe_ambiguous_dxf_header(executable, units=True)
                     probe_exact_line_repair(executable)
