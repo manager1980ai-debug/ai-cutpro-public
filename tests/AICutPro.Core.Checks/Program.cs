@@ -2024,7 +2024,9 @@ foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
     ("foldkb-switch-plate-left.dxf", 10, 1, 39, 1, 49, 12938.400723898403)
 })
 {
-    var read = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures", "foldkb", name)));
+    var sourcePath = Path.Combine("tests", "fixtures", "foldkb", name);
+    var sourceBytes = File.ReadAllBytes(sourcePath);
+    var read = DxfFileReader.Read(sourceBytes);
     var doc = read.Document;
     var nativeCircles = doc.Shapes.OfType<DxfCircle>().ToArray();
     Assert(read.AcadVersion == "AC1014" && doc.InsUnits == 4 &&
@@ -2045,13 +2047,44 @@ foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
     var gate = GeometryPreflight.Inspect(doc, new Sheet(10000, 10000));
     Assert(gate.Status == GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
            $"{name}: new fixture stays outside manufacturing admission");
+    var checkedRings = PreviewDxfExporter.ValidateDocument(doc, joinMm);
+    var geometryText = PreviewDxfExporter.Export(checkedRings, joinMm);
+    byte[] newFileBytes;
+    var outputDir = Directory.CreateTempSubdirectory("aicutpro-foldkb-");
+    try
+    {
+        var copyPath = Path.Combine(outputDir.FullName, name);
+        var targetPath = Path.Combine(outputDir.FullName, "verified-geometry.dxf");
+        File.WriteAllBytes(copyPath, sourceBytes);
+        await PreviewDxfFile.SaveNewAsync(targetPath, geometryText);
+        newFileBytes = File.ReadAllBytes(targetPath);
+        Assert(File.ReadAllBytes(copyPath).SequenceEqual(sourceBytes) &&
+               File.ReadAllBytes(sourcePath).SequenceEqual(sourceBytes),
+               $"{name}: original drawing remains byte-identical after separate export");
+    }
+    finally { outputDir.Delete(true); }
+    var exportedDrawing = DxfFileReader.Read(newFileBytes);
+    var checkedReopen = PreviewDxfRoundTripVerifier.Verify(checkedRings,
+        System.Text.Encoding.UTF8.GetString(newFileBytes), joinMm);
+    var reopenedTopology = PreviewContourTopology.Analyze(checkedReopen, joinMm);
+    Assert(exportedDrawing.AcadVersion == "AC1032" && exportedDrawing.Document.InsUnits == 4 &&
+           exportedDrawing.Document.ReadAudit is { DiagnosticOnly: false } &&
+           exportedDrawing.Document.Warnings.Count == 0 &&
+           exportedDrawing.Document.Shapes.All(s => s is DxfLine or DxfArc) &&
+           reopenedTopology.IsValid && !reopenedTopology.CanStartMachine &&
+           reopenedTopology.Rings.Count(r => r.Depth == 0) == parts &&
+           reopenedTopology.Rings.Count(r => r.Depth == 1) == holes &&
+           Math.Abs(reopenedTopology.NetAreaMm2 - expected) < 1e-8,
+           $"{name}: separate verified DXF rejoins to the same fully checked geometry, geometry only");
     var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
     if (!string.IsNullOrWhiteSpace(auditDir))
     {
         Directory.CreateDirectory(auditDir);
+        File.WriteAllBytes(Path.Combine(auditDir, name + ".roundtrip.dxf"), newFileBytes);
         File.WriteAllText(Path.Combine(auditDir, name + ".foldkb.json"), JsonSerializer.Serialize(
             new { top.NetAreaMm2, top.Rings, Circles = nativeCircles.Select(c => new[] { c.Center.X, c.Center.Y, c.Radius }) }));
     }
+    Console.WriteLine($"{name}: FoldKB geometry round trip PASS; source unchanged, {parts} parts and {holes} holes");
     Console.WriteLine($"FoldKB production DXF {name}: {parts} parts, {holes} holes, preview only");
 }
 

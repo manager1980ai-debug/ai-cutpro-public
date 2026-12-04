@@ -418,6 +418,56 @@ def verify_foldkb_manufacturing_examples():
         print(f"{name}: independent FoldKB PASS; {positive+negative} bulges, {circles} circles, "
               f"{parts} parts, {holes} holes; net delta {delta:.8f} mm²")
 
+        # Independently re-read the actual separate R2018 output, not the
+        # core's reported shape list. Polygonize all its explicit LINE/ARC
+        # edges together; no inferred closure, projection or ring bridges.
+        output = ezdxf.readfile(audit_dir / (name + ".roundtrip.dxf"))
+        assert output.dxfversion == "AC1032" and output.units == 4
+        export_edges = []
+        for entity in output.modelspace():
+            if entity.dxftype() == "LINE":
+                coords = [entity.dxf.start, entity.dxf.end]
+            else:
+                assert entity.dxftype() == "ARC" and tuple(entity.dxf.extrusion) == (0, 0, 1)
+                coords = list(entity.flattening(0.0000005))
+            assert all(abs(v.z) < 1e-10 for v in coords), name
+            export_edges.append(LineString([(round(v.x, 8), round(v.y, 8)) for v in coords]))
+        faces, cuts, dangles, invalid = polygonize_full(export_edges)
+        assert all(g.is_empty for g in (cuts, dangles, invalid)), name
+        reopened = [Polygon(g.exterior) for g in faces.geoms]
+        assert len(reopened) == len(polygons) and all(g.is_valid for g in reopened), name
+        assert all(a.boundary.disjoint(b.boundary) for i, a in enumerate(reopened) for b in reopened[i+1:]), name
+        reopened_depths = [sum(other.contains(poly) for other in reopened if other is not poly)
+                           for poly in reopened]
+        assert collections.Counter(reopened_depths) == {0: parts, 1: holes}, name
+
+        # Unique per-ring matching by independent geometry and depth, not
+        # inventory order or equal net area. Also compare parent ownership.
+        mapping = {}
+        max_difference = 0.0
+        for i, (src, depth) in enumerate(zip(polygons, depths)):
+            matches = []
+            for j, (dst, other_depth) in enumerate(zip(reopened, reopened_depths)):
+                if depth != other_depth or any(abs(a-b) > 2e-6 for a,b in zip(src.bounds, dst.bounds)):
+                    continue
+                difference = src.symmetric_difference(dst).area
+                if difference < 0.0001:
+                    matches.append((j, difference))
+            assert len(matches) == 1 and matches[0][0] not in mapping.values(), (name, i, matches)
+            j, difference = matches[0]
+            max_difference = max(max_difference, difference)
+            mapping[i] = j
+        for i, depth in enumerate(depths):
+            if depth:
+                parents = [k for k, g in enumerate(polygons) if depths[k] == depth-1 and g.contains(polygons[i])]
+                assert len(parents) == 1 and reopened[mapping[parents[0]]].contains(reopened[mapping[i]]), name
+        reopened_net = math.fsum(g.area * (-1)**d for g, d in zip(reopened, reopened_depths))
+        assert abs(reopened_net - net) < 0.0003, (name, reopened_net-net)
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == fingerprint, name
+        print(f"{name}: independent FoldKB round trip PASS; {len(reopened)} rings; "
+              f"max symmetric area delta {max_difference:.8f} mm²")
+
+
 
 def verify_multilingual_modern_exports():
     from shapely.geometry import Point, Polygon
