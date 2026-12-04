@@ -2715,6 +2715,7 @@ def probe_embedded_direct_edit(executable):
 
 def probe_local_project_archive(executable, restart_executable=None):
     """The main Save button creates snapshots, and Archive opens an older copy."""
+    from datetime import UTC, datetime
     import hashlib
     import os
     import uuid
@@ -2724,6 +2725,7 @@ def probe_local_project_archive(executable, restart_executable=None):
             raise RuntimeError("The archive restart must use a separate program directory")
         archive_path = pathlib.Path(os.environ["LOCALAPPDATA"]) / "AI CutPro" / "ProjectArchive"
         prior_names = {p.name for p in archive_path.glob("*.json")}
+    corrupt_path = None
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
     base = "archive-smoke-" + uuid.uuid4().hex[:8]
     first, second = base + "-first", base + "-second"
@@ -2778,6 +2780,14 @@ def probe_local_project_archive(executable, restart_executable=None):
             main.type_keys("%{F4}")
             if proc.wait(timeout=12) != 0:
                 raise RuntimeError("The first run did not close normally")
+            # A syntactically valid archive identifier with invalid JSON. Create only
+            # this test-owned record; never alter either real saved snapshot.
+            stem = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f") + "0Z-" + uuid.uuid4().hex
+            fixture = archive_path / (stem + ".json")
+            corrupt_bytes = b'{"project":'
+            with fixture.open("xb") as stream:
+                corrupt_path = fixture
+                stream.write(corrupt_bytes)
             proc = subprocess.Popen([str(restart_executable)], cwd=restart_executable.parent)
             main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                         "main window on second launch")
@@ -2787,6 +2797,8 @@ def probe_local_project_archive(executable, restart_executable=None):
             print("GUI local project archive restart: closed first process and opened the other program directory")
         click(main, "Архив")
         archive = wait(archive_now, "archive window")
+        if corrupt_path is not None:
+            status(archive, "Не удалось прочитать: 1.")
         def item(label):
             return next((row for row in archive.descendants(control_type="ListItem")
                          if label in row.window_text() or
@@ -2824,6 +2836,9 @@ def probe_local_project_archive(executable, restart_executable=None):
                    for p, digest in snapshots.items()):
                 raise RuntimeError("Opening the old saved project changed or lost an archive file")
             print("GUI local project archive restart PASS: two versions persisted across processes and directories")
+            if corrupt_path.read_bytes() != corrupt_bytes:
+                raise RuntimeError("The invalid snapshot was overwritten while opening a valid project")
+            print("GUI local project archive damaged snapshot PASS: reported, unchanged, valid versions available")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -2831,6 +2846,8 @@ def probe_local_project_archive(executable, restart_executable=None):
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+        if corrupt_path is not None:
+            corrupt_path.unlink(missing_ok=True)
 
 
 def main() -> None:
