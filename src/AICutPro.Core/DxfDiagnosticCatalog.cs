@@ -69,6 +69,11 @@ public static class DxfDiagnosticCatalog
             "Only readable entities are shown. Missing geometry is not automatically reconstructed.",
             "Проверьте исходный файл или получите полный DXF. Не используйте этот просмотр для производства.",
             "Check the source or obtain a complete DXF. Do not use this diagnostic preview for production.", false),
+        new("DXF-1006", "Неоднозначный заголовок DXF", "Ambiguous DXF header",
+            "Заголовок не завершён или содержит конфликтующие, повторные либо неверно записанные сведения о версии и кодировке.",
+            "The header is incomplete or contains conflicting, repeated, or malformed version and code-page declarations.",
+            "Заново экспортируйте DXF с одним завершённым разделом HEADER. Кодировка не будет угадываться.",
+            "Re-export the DXF with one complete HEADER section. The encoding will not be guessed.", false),
         new("DXF-1099", "Ошибка чтения DXF", "DXF read error",
             "Возникла ошибка, которая пока не имеет отдельного диагностического кода.",
             "An import error does not yet have a more specific diagnostic code.",
@@ -85,6 +90,8 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp Classify(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        if (error is DxfHeaderMetadataException)
+            return ByCode("DXF-1006");
         var message = error.Message;
         if (message.Contains("1..8000000 bytes", StringComparison.Ordinal) ||
             message.Contains("exceeds maximum supported size", StringComparison.Ordinal) ||

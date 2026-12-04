@@ -6,6 +6,8 @@ namespace AICutPro.Core;
 /// <summary>Information about decoding an ASCII DXF file; does not imply CAM compatibility.</summary>
 public sealed record DxfFileReadResult(DxfImportResult Document, string EncodingName, string? AcadVersion);
 
+internal sealed class DxfHeaderMetadataException(string message) : FormatException(message);
+
 /// <summary>
 /// Byte-oriented import for ASCII DXF of different AutoCAD generations.
 /// Unknown code pages, malformed bytes, binary DXF and uncertain formats fail closed.
@@ -42,6 +44,7 @@ public static class DxfFileReader
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string text;
         string used;
+        HeaderMetadata? asciiMetadata = null;
         if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
         {
             text = new UTF8Encoding(true, true).GetString(bytes, 3, bytes.Length - 3);
@@ -61,8 +64,8 @@ public static class DxfFileReader
         {
             // DXF group codes and HEADER variable names are ASCII, even in legacy code pages.
             var asciiView = Encoding.Latin1.GetString(bytes);
-            var codePage = HeaderValue(asciiView, "$DWGCODEPAGE");
-            var versionHint = HeaderValue(asciiView, "$ACADVER");
+            asciiMetadata = ReadHeaderMetadata(asciiView);
+            var (versionHint, codePage) = asciiMetadata.Value;
             // R2007+ stores text as UTF-8. DWGCODEPAGE may still say ANSI_1252
             // because it describes drawing metadata, not the physical file encoding.
             if (IsModernUtf8Version(versionHint))
@@ -78,12 +81,13 @@ public static class DxfFileReader
         }
         if (text.IndexOf('\0') >= 0)
             throw new FormatException("DXF text contains NUL characters.");
-        var version = HeaderValue(text, "$ACADVER");
+        var (version, declaredPage) = ReadHeaderMetadata(text);
+        if (asciiMetadata is { } scanned && scanned != new HeaderMetadata(version, declaredPage))
+            throw new DxfHeaderMetadataException("DXF HEADER metadata differs after decoding.");
         var parsed = DxfReader.Parse(text);
         var warnings = parsed.Warnings.ToList();
         if (version is not null && !KnownVersions.Contains(version.ToUpperInvariant()))
             warnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.");
-        var declaredPage = HeaderValue(text, "$DWGCODEPAGE");
         if (declaredPage is not null && (used.Contains("BOM", StringComparison.Ordinal) ||
             used.StartsWith("UTF-8 (", StringComparison.Ordinal)))
         {
@@ -129,42 +133,107 @@ public static class DxfFileReader
                 1257 or 1258 or 932 or 936 or 949 or 950 or 437 or 850 or 866;
     }
 
-    private static string? HeaderValue(string text, string variable)
+    private readonly record struct HeaderMetadata(string? Version, string? CodePage);
+
+    internal static void RequireUnambiguousHeader(string text) => _ = ReadHeaderMetadata(text);
+
+    private static HeaderMetadata ReadHeaderMetadata(string text)
     {
         using var reader = new StringReader(text);
-        var inHeader = false;
+        var section = "";
         var sectionPending = false;
-        var awaitingValue = false;
-        string? code;
+        var sawHeader = false;
+        var nestedSectionPending = false;
+        var malformedNamePosition = false;
+        string? version = null, page = null;
+        string? scalar = null;
+        var valueRead = false;
+        string? rawCode;
         var count = 0;
-        while ((code = reader.ReadLine()) != null && count++ < 250000)
+        while ((rawCode = reader.ReadLine()) is not null)
         {
-            var value = reader.ReadLine() ?? throw new FormatException("Truncated DXF group pair.");
-            code = code.Trim();
-            value = value.Trim();
-            if (code == "0" && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+            var rawValue = reader.ReadLine() ?? throw new FormatException("Truncated DXF group pair.");
+            if (++count > 250_000)
+                throw new ArgumentException("Too many DXF groups.");
+            if (!int.TryParse(rawCode.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
+                throw new FormatException($"Invalid DXF group code: {rawCode}");
+            if (code == 999) continue; // DXF comments never carry metadata.
+            var value = rawValue.Trim();
+
+            if (sectionPending && code == 2)
             {
-                sectionPending = true; awaitingValue = false; continue;
-            }
-            if (sectionPending && code == "2")
-            {
-                inHeader = value.Equals("HEADER", StringComparison.OrdinalIgnoreCase);
-                sectionPending = false; continue;
-            }
-            if (code == "0" && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
-            {
-                inHeader = false; awaitingValue = false; continue;
-            }
-            if (!inHeader) continue;
-            if (code == "9")
-            {
-                awaitingValue = value.Equals(variable, StringComparison.OrdinalIgnoreCase);
+                if (value.Equals("HEADER", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (sawHeader || nestedSectionPending || malformedNamePosition)
+                        throw new DxfHeaderMetadataException("DXF has a duplicate, nested, or malformed HEADER section.");
+                    sawHeader = true;
+                    section = "HEADER";
+                }
+                else
+                    section = value.ToUpperInvariant();
+                sectionPending = false;
+                nestedSectionPending = false;
                 continue;
             }
-            if (awaitingValue && (code == "1" || code == "3"))
-                return value;
-            awaitingValue = false;
+
+            if (sectionPending) malformedNamePosition = true;
+            var inHeader = section == "HEADER";
+            if (inHeader && scalar is not null)
+            {
+                if (!valueRead)
+                {
+                    var expectedCode = scalar == "$ACADVER" ? 1 : 3;
+                    if (code != expectedCode || value.Length is < 1 or > 64 ||
+                        value.Any(c => c < 33 || c > 126))
+                        throw new DxfHeaderMetadataException($"DXF HEADER {scalar} requires one ASCII value (group {expectedCode}).");
+                    if (scalar == "$ACADVER") version = value;
+                    else page = value;
+                    valueRead = true;
+                    continue;
+                }
+                if (code is not (0 or 9))
+                    throw new DxfHeaderMetadataException($"DXF HEADER {scalar} has multiple values.");
+                scalar = null;
+            }
+
+            if (code == 0 && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+            {
+                if (inHeader)
+                    throw new DxfHeaderMetadataException("DXF HEADER was not closed before another SECTION.");
+                nestedSectionPending = section.Length > 0 || sectionPending;
+                sectionPending = true;
+                malformedNamePosition = false;
+                section = "";
+                continue;
+            }
+            if (code == 0 && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+            {
+                section = "";
+                sectionPending = false;
+                continue;
+            }
+            if (code == 0 && value.Equals("EOF", StringComparison.OrdinalIgnoreCase))
+            {
+                if (inHeader)
+                    throw new DxfHeaderMetadataException("DXF HEADER was not closed before EOF.");
+                break; // The geometry parser still reports unexpected data after EOF.
+            }
+            if (inHeader && code == 0)
+                throw new DxfHeaderMetadataException("DXF HEADER contains an unexpected structural group.");
+            if (inHeader && code == 9)
+            {
+                var key = value.ToUpperInvariant();
+                if (key == "$ACADVER" || key == "$DWGCODEPAGE")
+                {
+                    if (key == "$ACADVER" ? version is not null : page is not null)
+                        throw new DxfHeaderMetadataException($"Duplicate DXF HEADER declaration {key}.");
+                    scalar = key;
+                    valueRead = false;
+                }
+            }
         }
-        return null;
+        if (section == "HEADER")
+            throw new DxfHeaderMetadataException("DXF HEADER is not closed.");
+        return new(version, page);
     }
 }

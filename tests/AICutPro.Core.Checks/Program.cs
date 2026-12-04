@@ -424,6 +424,10 @@ string[] repairLines =
     "0","LINE","8","CUT","10","0","20","0","11","100","21","0"
 ];
 var repairSource = DxfReader.Parse(SafeEntityDxf(repairLines));
+var malformedEmbedded = SafeEntityDxf(
+    "0","LWPOLYLINE","8","PART","90","4","70","1","10","10","20","10",
+    "10","50","20","10","10","50","20","40","10","10","20","40").Replace(
+        "$INSUNITS\n70\n4", "$INSUNITS\n70\n4\n9\n$ACADVER\n1\nAC1015\n9\n$ACADVER\n1\nAC1032");
 var repairProposal = PreviewDuplicateLineRepair.Propose(new DxfPreviewHistory(repairSource).Current, 0.01);
 Assert(repairProposal.Removed == 2 && repairSource.Shapes.Count == 6 &&
        repairProposal.Document.Shapes.SequenceEqual(repairSource.Shapes.Take(4)),
@@ -512,6 +516,13 @@ Assert(GapRefuses(openOutline, 0.1) && GapRefuses(openOutline, 2) &&
        GapRefuses(WithExtra(openOutline, new DxfLine("OUTER",new(190,120),new(187,121))), 0.3) &&
        GapRefuses(disjointGap, 0.3) && GapRefuses(bowTieGap, 0.3),
        "Rejects excessive gaps, partial inputs, closed shapes, duplicates, branches, multiple components and self-intersection");
+bool ambiguousEmbeddedRejected = false;
+try { _ = CutProjectDxfWorkspaceCodec.Create(malformedEmbedded, new Sheet(100, 100),
+    new SheetLineAssignmentRegister(), new SheetUShapeAssignmentRegister(),
+    new SheetChainAssignmentRegister(), new SheetMixedChainAssignmentRegister()); }
+catch (FormatException error) { ambiguousEmbeddedRejected = DxfDiagnosticCatalog.Classify(error).Code == "DXF-1006"; }
+Assert(ambiguousEmbeddedRejected, "Embedded DXF cannot contain ambiguous encoding metadata");
+
 var gapHistory = new DxfPreviewHistory(openOutline);
 gapHistory.Push(gapRepair.Document);
 Assert(gapHistory.Undo().Shapes.SequenceEqual(openOutline.Shapes) &&
@@ -1290,6 +1301,46 @@ var unknownModernPage = DxfFileReader.Read(System.Text.Encoding.UTF8.GetBytes(
 Assert(unknownModernPage.Document.Warnings.Any(x => x.Contains("manual verification")) &&
        GeometryPreflight.Inspect(unknownModernPage.Document, new Sheet(1000, 1000)).Status == GeometryPreflightStatus.Rejected,
        "Unexpected modern metadata is reported, not silently admitted");
+
+const string revisionToken = "9\n$ACADVER\n1\nAC1015";
+const string encodingToken = "9\n$DWGCODEPAGE\n3\nANSI_1251";
+const string headerBoundary = "0\nENDSEC\n0\nSECTION\n2\nENTITIES";
+var ambiguousHeaderFixtures = new[]
+{
+    revisionFixture.Replace(revisionToken, revisionToken + "\n9\n$acadver\n1\nAC1032"),
+    revisionFixture.Replace(revisionToken, revisionToken + "\n" + revisionToken),
+    revisionFixture.Replace(encodingToken, encodingToken + "\n9\n$DWGCODEPAGE\n3\nANSI_1252"),
+    revisionFixture.Replace(encodingToken, encodingToken + "\n3\nANSI_1252"),
+    revisionFixture.Replace("9\n$DWGCODEPAGE\n3", "9\n$DWGCODEPAGE\n1"),
+    revisionFixture.Replace("1\nAC1015", "1\n"),
+    revisionFixture.Replace(headerBoundary, "0\nSECTION\n2\nENTITIES"),
+    revisionFixture[..revisionFixture.IndexOf("0\nENDSEC", StringComparison.Ordinal)] + "0\nEOF",
+    revisionFixture.Replace(headerBoundary,
+        "0\nENDSEC\n0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nSECTION\n2\nENTITIES"),
+    revisionFixture.Replace("0\nSECTION\n2\nHEADER", "0\nSECTION\n70\n4\n2\nHEADER"),
+    "0\nSECTION\n2\nTABLES\n" + revisionFixture
+};
+foreach (var malformed in ambiguousHeaderFixtures)
+{
+    foreach (var bytes in new[] {
+        System.Text.Encoding.GetEncoding(1251).GetBytes(malformed),
+        new byte[] { 0xef, 0xbb, 0xbf }.Concat(System.Text.Encoding.UTF8.GetBytes(malformed)).ToArray()
+    })
+    {
+        DxfDiagnosticHelp? diagnostic = null;
+        try { _ = DxfFileReader.Read(bytes); }
+        catch (FormatException error) { diagnostic = DxfDiagnosticCatalog.Classify(error); }
+        Assert(diagnostic?.Code == "DXF-1006",
+               "Ambiguous or incomplete decoding metadata is rejected rather than choosing an arbitrary decoder");
+    }
+}
+var commentsAndEntityMetadata = revisionFixture
+    .Replace("1\nAC1015", "999\ncomment\n1\nAC1015")
+    .Replace("11\n100\n21\n50", "11\n100\n21\n50\n9\n$ACADVER\n1\nAC1032");
+var metadataVerified = DxfFileReader.Read(System.Text.Encoding.GetEncoding(1251).GetBytes(commentsAndEntityMetadata));
+Assert(metadataVerified.AcadVersion == "AC1015" &&
+       metadataVerified.Document.Shapes.Single() is DxfLine { Layer: "Деталь" },
+       "Comments and variables outside the HEADER do not change verified decoding metadata");
 
 // DXF must not silently flatten genuinely 3D or wide entities into cutting contours.
 var zLineDxf=revisionFixture.Replace("21\n50","21\n50\n31\n5");

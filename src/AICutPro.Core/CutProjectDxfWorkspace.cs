@@ -247,7 +247,11 @@ public static class CutProjectDxfWorkspaceCodec
         if (string.IsNullOrWhiteSpace(source) || source.Length > 4_000_000)
             throw new FormatException("Embedded DXF exceeds the project source limit.");
         DxfImportResult parsed;
-        try { parsed = DxfReader.Parse(source); }
+        try
+        {
+            DxfFileReader.RequireUnambiguousHeader(source);
+            parsed = DxfReader.Parse(source);
+        }
         catch (ArgumentException ex)
         {
             throw new FormatException("Embedded DXF cannot be parsed.", ex);

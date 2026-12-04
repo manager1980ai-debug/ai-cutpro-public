@@ -531,6 +531,56 @@ def probe_open_contour_layer(executable):
 
 
 
+def probe_ambiguous_dxf_header(executable):
+    """The actual import must not display decoded contours from conflicting metadata."""
+    source = (pathlib.Path.cwd() / "dist" / "ambiguous-header.dxf").resolve()
+    body = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1015",
+            "9", "$ACADVER", "1", "AC1032", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
+            "0", "SECTION", "2", "ENTITIES",
+            "0", "LINE", "8", "NORMAL", "10", "0", "20", "0", "11", "100", "21", "50",
+            "0", "ENDSEC", "0", "EOF"]
+    source.write_text("\n".join(body) + "\n", encoding="ascii")
+    original = source.read_bytes()
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+
+    def await_value(check, label):
+        for _ in range(35):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Ambiguous DXF header GUI: missing " + label)
+
+    def find_window(title):
+        return next((w for w in Desktop(backend="uia").windows()
+                     if w.process_id() == proc.pid and w.is_visible()
+                     and title in w.window_text()), None)
+
+    def labels(win):
+        return [t.window_text() for t in win.descendants(control_type="Text")]
+
+    try:
+        main = await_value(lambda: find_window("AI CutPro"), "main window")
+        await_value(lambda: any("Не удалось прочитать DXF" in t and "DXF-1006" in t
+                                for t in labels(main)), "DXF-1006 import refusal")
+        next(b for b in main.descendants(control_type="Button")
+             if b.window_text() == "Диагностика DXF (все замечания)").iface_invoke.Invoke()
+        report = await_value(lambda: find_window("Диагностика DXF"), "diagnostic report")
+        await_value(lambda: any("DXF-1006" in t and "HEADER" in t and "$ACADVER" in t
+                                for t in labels(report)), "exact conflict details")
+        if source.read_bytes() != original:
+            raise RuntimeError("Ambiguous header probe modified source DXF")
+        print("GUI ambiguous DXF HEADER PASS: DXF-1006 and exact ACADVER conflict")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_exact_line_repair(executable):
     target = (pathlib.Path.cwd() / "dist" / "exact_line_repair.dxf").resolve()
     pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
@@ -1354,6 +1404,7 @@ def main() -> None:
                     capture.save(screenshot)
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
+                    probe_ambiguous_dxf_header(executable)
                     probe_exact_line_repair(executable)
                     probe_single_line_gap(executable)
                     probe_open_contour_layer(executable)
