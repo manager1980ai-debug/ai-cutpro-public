@@ -28,31 +28,19 @@ public static class PreviewDuplicateLineRepair
             source.Shapes.Any(x => x is not DxfLine))
             throw new FormatException("Нужен полностью прочитанный DXF в миллиметрах только из LINE, без предупреждений (4–1000 объектов).");
 
-        var kept = new List<DxfShape>();
+        var lines = source.Shapes.Cast<DxfLine>().ToArray();
+        if (lines.Any(line => !ValidLine(line)))
+            throw new FormatException("Нулевой или некорректный отрезок не исправляется удалением дублей.");
+        var changes = FindExactDuplicates(source);
+        var removedNumbers = changes.Select(c => c.RemovedNumber).ToHashSet();
+        var kept = lines.Where((_, i) => !removedNumbers.Contains(i + 1)).ToArray();
         var endpointDegree = new Dictionary<(string, Point2), int>();
-        var seen = new Dictionary<(string, Point2, Point2), (int Number, DxfLine Line)>();
-        var changes = new List<DuplicateLineChange>();
-        for (int i = 0; i < source.Shapes.Count; i++)
-        {
-            var line = (DxfLine)source.Shapes[i];
-            var (a, b) = (line.Start, line.End);
-            if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) ||
-                !double.IsFinite(b.X) || !double.IsFinite(b.Y) || a == b)
-                throw new FormatException("Нулевой или некорректный отрезок не исправляется удалением дублей.");
-            if (seen.TryGetValue((line.Layer, a, b), out var first) ||
-                seen.TryGetValue((line.Layer, b, a), out first))
-            {
-                changes.Add(new(i + 1, line, first.Number, first.Line));
-                continue;
-            }
-            seen.Add((line.Layer, a, b), (i + 1, line));
-            kept.Add(line);
-            foreach (var endpoint in new[] { a, b })
+        foreach (var line in kept)
+            foreach (var endpoint in new[] { line.Start, line.End })
             {
                 var key = (line.Layer, endpoint);
                 endpointDegree[key] = endpointDegree.GetValueOrDefault(key) + 1;
             }
-        }
         if (changes.Count == 0)
             throw new FormatException("Точных дубликатов LINE на одном слое не найдено.");
         if (endpointDegree.Values.Any(v => v != 2))
@@ -60,8 +48,8 @@ public static class PreviewDuplicateLineRepair
 
         var candidate = source with
         {
-            Shapes = kept.ToArray(),
-            ReadAudit = new DxfReadAudit(kept.Count, 0, false)
+            Shapes = kept,
+            ReadAudit = new DxfReadAudit(kept.Length, 0, false)
         };
         var rings = PreviewDxfExporter.ValidateDocument(candidate, toleranceMm);
         // Verify both entity-preserving serialization (including layers) and
@@ -69,6 +57,37 @@ public static class PreviewDuplicateLineRepair
         _ = CutProjectDxfWorkspaceCodec.SerializeEditedDocument(candidate);
         var exported = PreviewDxfExporter.Export(rings, toleranceMm);
         PreviewDxfRoundTripVerifier.Verify(rings, exported, toleranceMm);
-        return new DuplicateLineRepair(candidate, source.Shapes.Count, changes.AsReadOnly());
+        return new DuplicateLineRepair(candidate, source.Shapes.Count, changes);
     }
+
+    /// <summary>Read-only location evidence. Does not verify whether repair is possible.</summary>
+    public static IReadOnlyList<DuplicateLineChange> FindExactDuplicates(DxfImportResult source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.ReadAudit is not { DiagnosticOnly: false } audit ||
+            audit.PreviewEntities != source.Shapes.Count || source.InsUnits != 4 ||
+            source.Shapes.Count > 1000)
+            return [];
+
+        var seen = new Dictionary<(string, Point2, Point2), (int Number, DxfLine Line)>();
+        var changes = new List<DuplicateLineChange>();
+        for (int i = 0; i < source.Shapes.Count; i++)
+        {
+            if (source.Shapes[i] is not DxfLine line || !ValidLine(line))
+                continue;
+            var (a, b) = (line.Start, line.End);
+            if (seen.TryGetValue((line.Layer, a, b), out var first) ||
+                seen.TryGetValue((line.Layer, b, a), out first))
+            {
+                changes.Add(new(i + 1, line, first.Number, first.Line));
+                continue;
+            }
+            seen.Add((line.Layer, a, b), (i + 1, line));
+        }
+        return changes.AsReadOnly();
+    }
+
+    private static bool ValidLine(DxfLine line) =>
+        double.IsFinite(line.Start.X) && double.IsFinite(line.Start.Y) &&
+        double.IsFinite(line.End.X) && double.IsFinite(line.End.Y) && line.Start != line.End;
 }

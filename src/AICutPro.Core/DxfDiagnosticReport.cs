@@ -5,7 +5,13 @@ namespace AICutPro.Core;
 public enum DxfDiagnosticSeverity { Error, Warning, Information }
 
 public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
-    DxfDiagnosticSeverity Severity, string? Layer = null);
+    DxfDiagnosticSeverity Severity, string? Layer = null, DuplicateLineChange? LinePair = null)
+{
+    public string LocationRu => LinePair is { } pair
+        ? FormattableString.Invariant(
+            $"Координаты проблемы: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) мм; LINE №{pair.KeptNumber} и №{pair.RemovedNumber}.")
+        : "Координаты проблемы: не определены";
+}
 
 /// <summary>Local text report only: no CAD output, edits, commands or network requests.</summary>
 public static class DxfDiagnosticReport
@@ -32,7 +38,7 @@ public static class DxfDiagnosticReport
             report.AppendLine().Append(item.Help.Code).Append(": ").AppendLine(item.Help.TitleRu);
             report.Append("Категория: ").AppendLine(DescribeSeverity(item.Severity));
             report.Append("Слой: ").AppendLine(item.Layer ?? "не установлен");
-            report.AppendLine("Координаты проблемы: не определены");
+            report.AppendLine(item.LocationRu);
             report.Append("Что произошло: ").AppendLine(item.Help.ExplanationRu);
             report.Append("Как исправить: ").AppendLine(item.Help.AdviceRu);
             report.Append("Технические подробности: ").AppendLine(item.TechnicalMessage);

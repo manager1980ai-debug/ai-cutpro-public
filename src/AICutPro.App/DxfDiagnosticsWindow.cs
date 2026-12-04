@@ -17,7 +17,8 @@ public sealed class DxfDiagnosticsWindow : Window
 {
     private readonly TextBlock _details;
 
-    public DxfDiagnosticsWindow(IReadOnlyList<DxfDiagnosticFinding> findings)
+    public DxfDiagnosticsWindow(IReadOnlyList<DxfDiagnosticFinding> findings,
+        Func<DuplicateLineChange, bool>? showOnDrawing = null)
     {
         Title = "AI CutPro | Диагностика DXF";
         Width = 940;
@@ -43,6 +44,7 @@ public sealed class DxfDiagnosticsWindow : Window
         var exportBusy = false;
         var saveStatus = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var export = new Button { Content = "Сохранить показанный отчёт (.txt)" };
+        var showLine = new Button { Content = "Показать точный дубль на чертеже", IsEnabled = false };
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
         void SetFilter(DxfDiagnosticSeverity? severity)
@@ -51,16 +53,20 @@ public sealed class DxfDiagnosticsWindow : Window
             var visible = findings.Where(f => severity is null || f.Severity == severity).ToArray();
             list.ItemsSource = visible.Select(f => new ListBoxItem
             {
-                Content = $"{f.Help.Code}: {f.Help.TitleRu}" +
-                    (f.Layer is null ? "" : $" (слой {f.Layer})"),
+                Content = f.LinePair is { } pair
+                    ? $"{f.Help.Code}: LINE №{pair.KeptNumber} и №{pair.RemovedNumber} ({f.Layer})"
+                    : $"{f.Help.Code}: {f.Help.TitleRu}" +
+                        (f.Layer is null ? "" : $" (слой {f.Layer})"),
                 Tag = f
             }).ToArray();
             export.IsEnabled = !exportBusy && visible.Length > 0;
+            showLine.IsEnabled = showOnDrawing is not null && visible.FirstOrDefault()?.LinePair is not null;
             counts.Text = $"Показано: {visible.Length} из {findings.Count}.";
             if (visible.Length > 0)
             {
                 list.SelectedIndex = 0;
                 ShowDetails(visible[0]);
+                showLine.IsEnabled = showOnDrawing is not null && visible[0].LinePair is not null;
             }
             else
                 _details.Text = findings.Count == 0
@@ -96,7 +102,17 @@ public sealed class DxfDiagnosticsWindow : Window
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         actions.Children.Add(export);
+        actions.Children.Add(showLine);
         actions.Children.Add(close);
+        showLine.Click += (_, _) =>
+        {
+            if (list.SelectedItem is not ListBoxItem { Tag: DxfDiagnosticFinding { LinePair: { } pair } })
+                return;
+            if (showOnDrawing?.Invoke(pair) == true)
+                Close();
+            else
+                saveStatus.Text = "Чертёж изменился. Откройте свежий отчёт.";
+        };
         var footer = new StackPanel { Spacing = 5 };
         footer.Children.Add(saveStatus);
         footer.Children.Add(actions);
@@ -155,7 +171,12 @@ public sealed class DxfDiagnosticsWindow : Window
         list.SelectionChanged += (_, _) =>
         {
             if (list.SelectedItem is ListBoxItem { Tag: DxfDiagnosticFinding finding })
+            {
                 ShowDetails(finding);
+                showLine.IsEnabled = showOnDrawing is not null && finding.LinePair is not null;
+            }
+            else
+                showLine.IsEnabled = false;
         };
         SetFilter(null);
     }
@@ -168,7 +189,7 @@ public sealed class DxfDiagnosticsWindow : Window
             $"Код: {help.Code}\nКатегория: {severity}\n" +
             $"Проблема: {help.TitleRu}\n" +
             (finding.Layer is null ? "Слой: не установлен\n" : $"Слой: {finding.Layer}\n") +
-            "Координаты проблемы: не определены\n\n" +
+            finding.LocationRu + "\n\n" +
             $"Что произошло: {help.ExplanationRu}\n\n" +
             $"Как исправить: {help.AdviceRu}\n\n" +
             $"Автоматическое исправление: {(help.RepairAvailable ? "доступно" : "пока недоступно")}\n\n" +

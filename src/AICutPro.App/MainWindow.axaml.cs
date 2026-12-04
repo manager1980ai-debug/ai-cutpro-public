@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private IReadOnlyList<DxfDiagnosticFinding> _dxfDiagnostics = [];
     private int? _selectedPlacement;
     private int? _selectedDxfLine;
+    private (DxfImportResult Document, DxfLine Line)? _diagnosticLineHighlight;
     private double _zoom = 1;
     private double _panX, _panY;
     private double _viewScale, _viewOx, _viewOy;
@@ -180,6 +181,8 @@ public partial class MainWindow : Window
 
     private void RenderSheet()
     {
+        if (_diagnosticLineHighlight is { } focus && !ReferenceEquals(focus.Document, _dxfPreview))
+            _diagnosticLineHighlight = null;
         if (SheetCanvas.Bounds.Width < 40 || SheetCanvas.Bounds.Height < 40) return;
         SheetCanvas.Children.Clear();
         if (_dxfPreview is not null) { RenderDxf(); return; }
@@ -420,6 +423,17 @@ public partial class MainWindow : Window
                     break;
             }
         }
+        if (_diagnosticLineHighlight is { } highlighted &&
+            ReferenceEquals(highlighted.Document, _dxfPreview))
+        {
+            var line = highlighted.Line;
+            SheetCanvas.Children.Add(new Line
+            {
+                StartPoint = new Avalonia.Point(X(line.Start.X), Y(line.Start.Y)),
+                EndPoint = new Avalonia.Point(X(line.End.X), Y(line.End.Y)),
+                Stroke = Brush.Parse("#F662C4"), StrokeThickness = 5, IsHitTestVisible = false
+            });
+        }
     }
 
     private void ShowSheetOperationsClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -472,7 +486,24 @@ public partial class MainWindow : Window
 
     private void ShowDxfDiagnosticsClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        var diagnostics = new DxfDiagnosticsWindow(_dxfDiagnostics);
+        var report = _dxfDiagnostics;
+        var document = _dxfPreview;
+        var diagnostics = new DxfDiagnosticsWindow(report, pair =>
+        {
+            if (document is null || !ReferenceEquals(document, _dxfPreview) ||
+                !ReferenceEquals(report, _dxfDiagnostics) ||
+                pair.KeptNumber < 1 || pair.KeptNumber > document.Shapes.Count ||
+                pair.RemovedNumber < 1 || pair.RemovedNumber > document.Shapes.Count ||
+                !Equals(document.Shapes[pair.KeptNumber - 1], pair.KeptLine) ||
+                !Equals(document.Shapes[pair.RemovedNumber - 1], pair.RemovedLine))
+                return false;
+            _diagnosticLineHighlight = (document, pair.KeptLine);
+            ResetView();
+            RenderSheet();
+            StatusText.Text = $"На чертеже выделены совпадающие LINE №{pair.KeptNumber} и №{pair.RemovedNumber}. Геометрия не изменена.";
+            Activate();
+            return true;
+        });
         diagnostics.Show();
         StatusText.Text = $"Открыта диагностика DXF: {_dxfDiagnostics.Count} замечаний. CAM и резка запрещены.";
     }
@@ -788,6 +819,11 @@ public partial class MainWindow : Window
                 findings.Insert(0, new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
                     DxfDiagnosticSeverity.Error));
+            foreach (var pair in PreviewDuplicateLineRepair.FindExactDuplicates(imported))
+                findings.Add(new DxfDiagnosticFinding(
+                    DxfDiagnosticCatalog.ByCode("GEO-3002"),
+                    "Найдены две LINE на одном слое с точно совпадающими концами. Наличие дубля не подтверждает возможность ремонта.",
+                    DxfDiagnosticSeverity.Warning, pair.KeptLine.Layer, pair));
             findings.Add(new DxfDiagnosticFinding(
                 DxfDiagnosticCatalog.ByCode("DXF-2001"),
                 encodingNote.Trim() + $" Объектов в предпросмотре: {imported.Shapes.Count}.",

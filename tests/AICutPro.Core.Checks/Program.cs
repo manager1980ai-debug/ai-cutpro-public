@@ -466,6 +466,19 @@ Assert(RefusesRepair(partialWithFilteredWarnings) && RefusesRepair(repairSource 
        RefusesRepair(DxfReader.Parse(SafeEntityDxf(intersecting))),
        "Repair rejects partial sources, unconfirmed units, different layers, near matches and intersections");
 
+var exactDiagnosticPairs = PreviewDuplicateLineRepair.FindExactDuplicates(repairSource);
+Assert(exactDiagnosticPairs.SequenceEqual(repairProposal.Changes) &&
+       PreviewDuplicateLineRepair.FindExactDuplicates(partialWithFilteredWarnings).Count == 0 &&
+       PreviewDuplicateLineRepair.FindExactDuplicates(DxfReader.Parse(SafeEntityDxf(crossLayerOnly))).Count == 0 &&
+       PreviewDuplicateLineRepair.FindExactDuplicates(DxfReader.Parse(SafeEntityDxf(almostDuplicate))).Count == 0 &&
+       PreviewDuplicateLineRepair.FindExactDuplicates(DxfReader.Parse(SafeEntityDxf(intersecting))).Count == 2,
+       "Known locations prove exact duplicates only, independently of whether a repair can be verified");
+var locatedFinding = new DxfDiagnosticFinding(DxfDiagnosticCatalog.ByCode("GEO-3002"),
+    "Точная пара", DxfDiagnosticSeverity.Warning, "CUT", exactDiagnosticPairs[0]);
+Assert(locatedFinding.LocationRu.Contains("(0; 0) → (100; 0) мм; LINE №1 и №5") &&
+       DxfDiagnosticReport.Format([locatedFinding]).Contains(locatedFinding.LocationRu),
+       "Structured anchor provides identical exact location in UI and exported report");
+
 var reportEntries = new DxfDiagnosticFinding[]
 {
     new(DxfDiagnosticCatalog.ByCode("DXF-1005"), "Объект пропущен.", DxfDiagnosticSeverity.Error, "CUT"),

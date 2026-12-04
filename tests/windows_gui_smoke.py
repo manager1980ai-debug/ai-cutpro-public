@@ -516,6 +516,10 @@ def probe_open_contour_layer(executable):
             raise RuntimeError("Confirmed layer not displayed after selecting finding")
         if not any("Координаты проблемы: не определены" in t for t in texts):
             raise RuntimeError("Unconfirmed coordinates not explicitly marked unknown")
+        locate = next(b for b in report.descendants(control_type="Button")
+                      if b.window_text() == "Показать точный дубль на чертеже")
+        if locate.is_enabled():
+            raise RuntimeError("Unknown coordinates must not enable drawing highlight")
         report.close()
         print("GUI layer diagnosis PASS: GEO-3001, CUT_TEST and unknown coordinates")
     finally:
@@ -570,6 +574,27 @@ def probe_exact_line_repair(executable):
         main = wait_for(lambda: next((w for w in windows()
                                       if "AI CutPro" in w.window_text()), None), "main window")
         status(main, "DXF: проверка геометрии НЕ пройдена")
+
+        click(main, "Диагностика DXF (все замечания)")
+        report = wait_for(lambda: next((w for w in windows()
+                                       if "Диагностика DXF" in w.window_text()), None), "DXF report")
+        known = wait_for(lambda: next((item for item in report.descendants(control_type="ListItem")
+                                      if "GEO-3002: LINE №1 и №5 (CUT)" in item.window_text()), None),
+                         "exact duplicate diagnostic and object numbers")
+        known.iface_selection_item.Select()
+        status(report, "Координаты проблемы: (10; 10) → (190; 10) мм; LINE №1 и №5.")
+        click(report, "Показать точный дубль на чертеже")
+        wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()),
+                 "diagnostic report closed before drawing preview")
+        status(main, "На чертеже выделены совпадающие LINE №1 и №5.")
+        def drawn_highlight():
+            colors = main.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000)
+            return colors is not None and any(count >= 20 and rgb == (246, 98, 196)
+                                              for count, rgb in colors)
+        wait_for(drawn_highlight, "rendered magenta highlight on the actual canvas")
+        click(main, "Отменить изменение")
+        status(main, "Нет изменений DXF для отмены")
+        print("GUI exact LINE diagnostic anchor PASS: known coordinates, rendered highlight, no edit")
 
         def proposal():
             click(main, "Проверить точные дубли LINE")
