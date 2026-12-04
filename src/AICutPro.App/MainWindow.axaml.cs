@@ -618,7 +618,13 @@ public partial class MainWindow : Window
         finally { guard.Stop(); }
     }
 
-    private async void ShowDxfBatchScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private async void ShowDxfBatchScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await ShowDxfBatchScreenAsync(configureQuantities: false);
+
+    private async void ShowDxfBatchQuantitiesScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await ShowDxfBatchScreenAsync(configureQuantities: true);
+
+    private async System.Threading.Tasks.Task ShowDxfBatchScreenAsync(bool configureQuantities)
     {
         if (_dxfContourScreenBusy)
             return;
@@ -671,17 +677,21 @@ public partial class MainWindow : Window
                 inputs.Add(new(file.Name, document));
             }
             sourceNumber = 0;
-            if (allowQuarterTurn)
+            if (allowQuarterTurn || configureQuantities)
             {
-                var permissions = await ChooseDxfScreenOrientationsAsync(inputs);
+                var options = await ChooseDxfScreenSourcesAsync(inputs, allowQuarterTurn, configureQuantities);
                 if (!StillCurrent()) return;
-                if (permissions is null)
+                if (options is null)
                 {
                     StatusText.Text = "Экранная раскладка DXF отменена. Активный чертёж и проект не изменены.";
                     return;
                 }
                 for (var i = 0; i < inputs.Count; i++)
-                    inputs[i] = inputs[i] with { KeepSourceOrientation = !permissions[i] };
+                    inputs[i] = inputs[i] with
+                    {
+                        KeepSourceOrientation = !options[i].MayTurn,
+                        Quantity = options[i].Quantity
+                    };
             }
             var result = await System.Threading.Tasks.Task.Run(() =>
                 DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance, allowQuarterTurn));
@@ -706,12 +716,14 @@ public partial class MainWindow : Window
         finally { _dxfContourScreenBusy = false; }
     }
 
-    private async System.Threading.Tasks.Task<bool[]?> ChooseDxfScreenOrientationsAsync(
-        IReadOnlyList<DxfDisplayInput> inputs)
+    private sealed record DxfScreenSourceChoice(int Quantity, bool MayTurn);
+
+    private async System.Threading.Tasks.Task<DxfScreenSourceChoice[]?> ChooseDxfScreenSourcesAsync(
+        IReadOnlyList<DxfDisplayInput> inputs, bool allowQuarterTurn, bool configureQuantities)
     {
         var dialog = new Window
         {
-            Title = "AI CutPro | Ориентация файлов DXF",
+            Title = configureQuantities ? "AI CutPro | Количество деталей DXF" : "AI CutPro | Ориентация файлов DXF",
             Width = 580,
             SizeToContent = SizeToContent.Height,
             MaxHeight = 560,
@@ -721,30 +733,85 @@ public partial class MainWindow : Window
         var body = new StackPanel { Margin = new Thickness(18), Spacing = 12 };
         body.Children.Add(new TextBlock
         {
-            Text = "Отметьте файлы, которые можно поворачивать на 90°. Остальные сохранят исходную " +
-                   "ориентацию. Это влияет только на экранную раскладку.",
+            Text = (configureQuantities
+                    ? $"Укажите количество копий для каждого файла. Всего не больше {DxfVirtualContourPreview.MaxDisplayCopies}. "
+                    : "") +
+                   (allowQuarterTurn ? "Отметьте файлы, которые можно поворачивать на 90°. Остальные сохранят исходную ориентацию. " : "") +
+                   "Это влияет только на экранную раскладку.",
             TextWrapping = TextWrapping.Wrap
         });
         var options = new StackPanel { Spacing = 5 };
         var choices = new List<CheckBox>(inputs.Count);
+        var quantities = new List<TextBox>(inputs.Count);
         for (var i = 0; i < inputs.Count; i++)
         {
             var name = new string(inputs[i].Name.Where(c => !char.IsControl(c) && !char.IsSurrogate(c) &&
                 char.GetUnicodeCategory(c) != UnicodeCategory.Format).Take(120).ToArray()).Trim();
             if (name.Length == 0) name = "DXF";
             var label = $"№{i + 1}: {name}";
-            var choice = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
-            Avalonia.Automation.AutomationProperties.SetName(choice, label);
-            Avalonia.Automation.AutomationProperties.SetAutomationId(choice, $"DxfOrientationSource{i + 1}");
-            choices.Add(choice);
-            options.Children.Add(choice);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), MinHeight = 32 };
+            if (allowQuarterTurn)
+            {
+                var choice = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
+                Avalonia.Automation.AutomationProperties.SetName(choice, label);
+                Avalonia.Automation.AutomationProperties.SetAutomationId(choice, $"DxfOrientationSource{i + 1}");
+                choices.Add(choice);
+                row.Children.Add(choice);
+            }
+            else
+                row.Children.Add(new TextBlock
+                {
+                    Text = label, TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+                });
+            if (configureQuantities)
+            {
+                var quantity = new TextBox { Text = "1", Width = 75, Margin = new Thickness(8, 0, 0, 0) };
+                Avalonia.Automation.AutomationProperties.SetName(quantity, $"Количество копий, {label}");
+                Avalonia.Automation.AutomationProperties.SetAutomationId(quantity, $"DxfQuantitySource{i + 1}");
+                quantities.Add(quantity);
+                Grid.SetColumn(quantity, 1);
+                row.Children.Add(quantity);
+            }
+            options.Children.Add(row);
         }
         body.Children.Add(new ScrollViewer { MaxHeight = 340, Content = options });
         var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
         var cancel = new Button { Content = "Отменить раскладку" };
         cancel.Click += (_, _) => dialog.Close(null);
+        var warning = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        if (configureQuantities) body.Children.Add(warning);
+        void Warn(string message)
+        {
+            warning.Text = message;
+            warning.IsVisible = true;
+        }
         var apply = new Button { Content = "Построить раскладку" };
-        apply.Click += (_, _) => dialog.Close(choices.Select(choice => choice.IsChecked == true).ToArray());
+        apply.Click += (_, _) =>
+        {
+            var max = DxfVirtualContourPreview.MaxDisplayCopies;
+            var result = new DxfScreenSourceChoice[inputs.Count];
+            var total = 0;
+            for (var i = 0; i < inputs.Count; i++)
+            {
+                var quantity = 1;
+                if (configureQuantities && (!int.TryParse(quantities[i].Text?.Trim(), NumberStyles.None,
+                        CultureInfo.InvariantCulture, out quantity) || quantity < 1 || quantity > max))
+                {
+                    Warn($"Файл №{i + 1}: введите целое количество от 1 до {max}.");
+                    quantities[i].Focus();
+                    return;
+                }
+                total += quantity;
+                result[i] = new(quantity, allowQuarterTurn && choices[i].IsChecked == true);
+            }
+            if (total > max)
+            {
+                Warn($"Всего не больше {max} копий. Сейчас: {total}.");
+                return;
+            }
+            dialog.Close(result);
+        };
         actions.Children.Add(cancel);
         actions.Children.Add(apply);
         body.Children.Add(actions);
@@ -755,7 +822,7 @@ public partial class MainWindow : Window
             e.Handled = true;
             dialog.Close(null);
         };
-        return await dialog.ShowDialog<bool[]?>(this);
+        return await dialog.ShowDialog<DxfScreenSourceChoice[]?>(this);
     }
 
     private async void ImportDxfClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>

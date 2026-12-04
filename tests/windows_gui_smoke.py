@@ -848,7 +848,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
             proc.kill()
 
 
-def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False):
+def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False, quantities=False):
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -874,7 +874,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             ] + ending), encoding="ascii")
             height_files.append(source)
     free_files = []
-    if free_rectangles:
+    if free_rectangles or quantities:
         for index, (width, height) in enumerate(((55, 100), (40, 45), (40, 45))):
             source = directory / f"free-rectangle-{index + 1}.dxf"
             source.write_text("\n".join(header + [
@@ -928,6 +928,71 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
     try:
         main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
         status(main, "DXF:")
+        if quantities:
+            def by_id(window, kind, automation_id):
+                return wait(lambda: next((c for c in window.descendants(control_type=kind)
+                            if c.element_info.automation_id == automation_id), None), automation_id)
+
+            by_id(main, "Edit", "SheetWidthBox").iface_value.SetValue("145")
+            by_id(main, "Edit", "SheetHeightBox").iface_value.SetValue("110")
+            click(main, "Применить размеры")
+            status(main, "Раскрой листа 145 × 110 мм")
+
+            def quantity_dialog():
+                by_id(main, "Button", "DxfBatchQuantitiesButton").iface_invoke.Invoke()
+                choose_dxf(windows, wait, "Выбрать DXF для экранной раскладки", free_files[1:])
+                dialog = wait(lambda: next((w for w in windows()
+                              if "Количество деталей DXF" in w.window_text()), None), "DXF quantity dialog")
+                counts = [by_id(dialog, "Edit", f"DxfQuantitySource{i}") for i in (1, 2)]
+                if any(c.iface_value.CurrentValue != "1" for c in counts):
+                    raise RuntimeError("Per-source quantities must start at one, without persisting an earlier attempt")
+                if dialog.descendants(control_type="CheckBox"):
+                    raise RuntimeError("Quantity-only mode exposed a rotation permission")
+                return dialog, counts
+
+            dialog, counts = quantity_dialog()
+            counts[0].iface_value.SetValue("0")
+            click(dialog, "Построить раскладку")
+            status(dialog, "Файл №1: введите целое число от 1 до 25.")
+            counts[0].iface_value.SetValue("25")
+            click(dialog, "Построить раскладку")
+            status(dialog, "Всего не больше 25 копий. Сейчас: 26.")
+            if screen_now() is not None:
+                raise RuntimeError("Invalid counts showed a partial placement")
+            print("GUI DXF display mixed quantities: invalid and aggregate limit refused")
+
+            counts[0].iface_value.SetValue("2")
+            click(dialog, "Построить раскладку")
+            placed = wait(screen_now, "three-place layout")
+            status(placed, "Источников: 2; размещений: 3.")
+            status(placed, "Материальные контуры: 3; вырезы: 3.")
+            status(placed, "Габарит всей раскладки: 130 × 45 мм.")
+            status(placed, "Без поворота")
+            click(placed, "Показать все")
+            from pywinauto import mouse
+            def point(x, y):
+                canvas = wait(lambda: next((c for c in placed.descendants()
+                              if c.element_info.automation_id == "DxfScreenDrawing"), None), "sheet geometry")
+                bounds = canvas.rectangle()
+                scale = min((bounds.width() - 36) / 145, (bounds.height() - 36) / 110)
+                return (round((bounds.left + bounds.right) / 2 + (x - 72.5) * scale),
+                        round((bounds.top + bounds.bottom) / 2 + (55 - y) * scale))
+
+            mouse.click(coords=point(75, 35))
+            status(placed, "Размещение №2. Источник №1")
+            mouse.click(coords=point(119, 35))
+            status(placed, "Размещение №3. Источник №2")
+            click(placed, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "three-place layout closed")
+            print("GUI DXF display mixed quantities: two copies of one source, one of the other")
+
+            dialog, counts = quantity_dialog()
+            click(dialog, "Отменить раскладку")
+            status(main, "Экранная раскладка DXF отменена.")
+            if screen_now() is not None or any(p.read_bytes() != content for p, content in originals.items()):
+                raise RuntimeError("Cancelling counts opened a preview or changed an input")
+            print("GUI DXF display mixed quantities PASS: input limits, 2+1 copies, original identities and cancellation")
+            return
         if orientations:
             def by_id(window, kind, automation_id):
                 return wait(lambda: next((c for c in window.descendants(control_type=kind)
@@ -2756,6 +2821,9 @@ def main() -> None:
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
         probe_dxf_contour_screen(executable, quarter_turn=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-source-quantities":
+        probe_dxf_batch_screen(executable, quantities=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-source-orientation":
         probe_dxf_batch_screen(executable, orientations=True)

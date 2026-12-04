@@ -1260,6 +1260,26 @@ Assert(new[] { badBatchInput, shortBatchSheet }.All(r => !r.IsReadyForDisplay &&
        badBatchInput.Issues.Single().Contains("broken.dxf"),
        "The second invalid or nonfitting drawing rejects the entire batch and is identified");
 Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, row height, all-or-nothing refusal");
+var mixedQuantities = DxfVirtualContourPreview.BuildBatch(
+    [mixedInputs[0] with { Quantity = 2 }, mixedInputs[1]], new Sheet(200, 100));
+var oversizedQuantity = DxfVirtualContourPreview.BuildBatch(
+    [mixedInputs[0] with { Quantity = 13 }, mixedInputs[1] with { Quantity = 13 }], new Sheet(3000, 1000));
+var zeroQuantity = DxfVirtualContourPreview.BuildBatch(
+    [mixedInputs[0] with { Quantity = 0 }, mixedInputs[1]], new Sheet(200, 100));
+var duplicateNames = DxfVirtualContourPreview.BuildBatch(
+    [mixedInputs[0] with { Quantity = 24 }, mixedInputs[1] with { Name = mixedInputs[0].Name }],
+    new Sheet(3000, 1000));
+Assert(mixedQuantities.IsReadyForDisplay &&
+       mixedQuantities.CopyLayout!.Copies.Select(c => (c.Number, c.SourceNumber)).SequenceEqual([(1, 1), (2, 1), (3, 2)]) &&
+       mixedQuantities.Frames.GroupBy(f => f.CopyNumber).OrderBy(g => g.Key)
+           .Select(g => (g.Count(), g.Count(f => !f.IsMaterialBoundary))).SequenceEqual([(2, 1), (2, 1), (1, 0)]) &&
+       Math.Abs(mixedQuantities.NetAreaMm2 - (2 * screenPreview.NetAreaMm2 + explicitArcScreen.NetAreaMm2)) < 1e-8 &&
+       duplicateNames.IsReadyForDisplay &&
+       duplicateNames.CopyLayout!.Copies.Select(c => c.SourceNumber).SequenceEqual(
+           Enumerable.Repeat(1, 24).Append(2)) &&
+       new[] { oversizedQuantity, zeroQuantity }.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.CopyLayout is null),
+    "Mixed quantities retain source, distinct copies, exact area and hole ownership; invalid counts fail closed");
+Console.WriteLine("DXF screen mixed quantities PASS: stable copies, per-source holes and aggregate limit");
 
 // The opt-in quarter turn is a screen fallback, not a CNC or material rule.
 {
