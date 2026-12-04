@@ -421,9 +421,18 @@ def probe_malformed_dxf(executable):
                     ("DXF-1005", "DXF-1003", "DXF-2004", "Не является разрешением на резку"))
                 or "DXF-2001" in filtered):
             raise RuntimeError("Filtered diagnostics export does not preserve distinct read causes")
+        next(b for b in report.descendants(control_type="Button")
+             if b.window_text().startswith("Все (")).iface_invoke.Invoke()
+        for _ in range(25):
+            if any(row.window_text().startswith("DXF-2001:")
+                   for row in report.descendants(control_type="ListItem")):
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("All diagnostics filter did not show information before saving")
         export_report(full_path)
         full = full_path.read_text(encoding="utf-8")
-        if "DXF-1005" not in full or "DXF-2001" not in full:
+        if not all(code in full for code in ("DXF-1005", "DXF-1003", "DXF-2004", "DXF-2001")):
             raise RuntimeError("Full diagnostics export does not contain both categories")
         print("GUI native DXF diagnostic report PASS: cancel and filtered/full UTF-8 saves")
         next(b for b in report.descendants(control_type="Button")
@@ -760,12 +769,14 @@ def probe_exact_line_repair(executable):
             proc.kill()
 
 
-def probe_single_line_gap(executable):
-    target = (pathlib.Path.cwd() / "dist" / "line_gap.dxf").resolve()
+def probe_single_line_gap(executable, branch=False):
+    target = (pathlib.Path.cwd() / "dist" / ("line_branch.dxf" if branch else "line_gap.dxf")).resolve()
     pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
              "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-    for x, y, xx, yy in [(10.2, 10, 190, 10), (190, 10, 190, 120),
-                           (190, 120, 10, 120), (10, 120, 10, 10)]:
+    edges = [(10.2, 10, 190, 10), (190, 10, 190, 120), (190, 120, 10, 120), (10, 120, 10, 10)]
+    if branch:
+        edges.append((190, 10, 205, 20))
+    for x, y, xx, yy in edges:
         pairs += ["0", "LINE", "8", "OUTER", "10", str(x), "20", str(y),
                   "11", str(xx), "21", str(yy)]
     pairs += ["0", "ENDSEC", "0", "EOF"]
@@ -807,6 +818,28 @@ def probe_single_line_gap(executable):
                          "explicit maximum gap input")
         field.iface_value.SetValue("0.3")
         wait_for(lambda: field.iface_value.CurrentValue == "0.3", "maximum gap value")
+
+        if branch:
+            click(main, "Диагностика DXF (все замечания)")
+            report = wait_for(lambda: next((w for w in windows()
+                                          if "Диагностика DXF" in w.window_text()), None), "DXF report")
+            item = wait_for(lambda: next((row for row in report.descendants(control_type="ListItem")
+                                         if row.window_text().startswith("GEO-3005:")), None), "branch diagnostic")
+            item.iface_selection_item.Select()
+            status(report, "Слой: OUTER")
+            status(report, "Это не доказывает")
+            click(report, "Закрыть")
+            wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()), "report closed")
+            click(main, "Проверить один разрыв LINE")
+            status(main, "Есть развилка")
+            if any("Один разрыв LINE" in w.window_text() for w in windows()):
+                raise RuntimeError("Ambiguous DXF branch unexpectedly offered repair")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            if target.read_bytes() != original:
+                raise RuntimeError("Refused branch repair modified the original")
+            print("GUI ambiguous LINE branch PASS: GEO-3005, no repair or Undo, original unchanged")
+            return
 
         def propose():
             click(main, "Проверить один разрыв LINE")
@@ -1486,6 +1519,7 @@ def main() -> None:
                     probe_ambiguous_dxf_header(executable, units=True)
                     probe_exact_line_repair(executable)
                     probe_single_line_gap(executable)
+                    probe_single_line_gap(executable, branch=True)
                     probe_open_contour_layer(executable)
                     probe_selected_dxf_line(executable)
                     probe_project_file(executable)

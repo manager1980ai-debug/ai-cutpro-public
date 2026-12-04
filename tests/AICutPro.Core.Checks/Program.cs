@@ -149,7 +149,10 @@ Assert(DxfDiagnosticCatalog.KnownIssueLayer(
 // unknown warnings blocked, and never advertise an unavailable repair.
 var geometryCases = new (string Issue, string Code)[]
 {
-    ("Layer CUT: Open chain or branching segment graph.", "GEO-3001"),
+    ("Layer CUT: Open chain in segment graph.", "GEO-3001"),
+    ("Layer Duplicate: Branching segment graph.", "GEO-3005"),
+    ("Layer Open chain: Ambiguous endpoint clustering.", "GEO-3005"),
+    ("Layer Duplicate: Ambiguous continuation.", "GEO-3005"),
     ("Layer CUT: Repeated segment.", "GEO-3002"),
     ("Layer CUT: Contour geometric intersection: crossing edges.", "GEO-3003"),
     ("Круглые отверстия пересекаются или касаются.", "GEO-3004"),
@@ -167,8 +170,8 @@ foreach (var (issue, code) in geometryCases)
            explanation.Contains(issue, StringComparison.Ordinal),
            "Geometry warning keeps a stable identifier, advice, and original detail");
 }
-Assert(DxfDiagnosticCatalog.All.Count(e => e.Code.StartsWith("GEO-", StringComparison.Ordinal)) == 5,
-       "Geometry diagnostic catalogue contains exactly five new entries");
+Assert(DxfDiagnosticCatalog.All.Count(e => e.Code.StartsWith("GEO-", StringComparison.Ordinal)) == 6,
+       "Geometry diagnostic catalogue includes the distinct ambiguous-connection entry");
 
 // End-to-end geometry warnings must distinguish an open path from a branch.
 var branchShapes = new DxfShape[]
@@ -179,7 +182,7 @@ var branchShapes = new DxfShape[]
 };
 var branchPreview = MixedContourAssembler.Assemble(branchShapes);
 Assert(!branchPreview.Complete && branchPreview.ClosedPaths.Count == 0 &&
-       DxfDiagnosticCatalog.ClassifyGeometry(branchPreview.Warnings.Single()).Code == "GEO-3002",
+       DxfDiagnosticCatalog.ClassifyGeometry(branchPreview.Warnings.Single()).Code == "GEO-3005",
        "A branch must not give open-cut assignment guidance, even with those words in the layer name");
 var openPreview = MixedContourAssembler.Assemble(branchShapes.Take(2).ToArray());
 Assert(!openPreview.Complete && openPreview.ClosedPaths.Count == 0 &&
@@ -309,6 +312,25 @@ var mixedReadHistory = new DxfPreviewHistory(mixedReadReasons);
 Assert(DxfDiagnosticCatalog.CreateDocumentFinding(mixedReadHistory.Current,
        "DXF: Unsupported entity SPLINE skipped", DxfDiagnosticSeverity.Error).Help.Code == "DXF-2004",
        "History snapshots preserve the parser's typed read diagnostics");
+
+// A real imported branch must diagnose the known layer, not invent XY or
+// suggest duplicate deletion; attempting closure changes no preview history.
+var branchDrawing = DxfReader.Parse(SafeEntityDxf(
+    ["0","LINE","8","Duplicate: Open chain","10","5","20","5","11","10","21","5",
+     "0","LINE","8","Duplicate: Open chain","10","10","20","5","11","15","21","5",
+     "0","LINE","8","Duplicate: Open chain","10","10","20","5","11","10","21","10"]));
+var branchFinding = DxfDiagnosticCatalog.CreateDocumentFinding(branchDrawing,
+    MixedContourAssembler.Assemble(branchDrawing.Shapes).Warnings.Single(), DxfDiagnosticSeverity.Error);
+var branchHistory = new DxfPreviewHistory(branchDrawing);
+Assert(branchFinding.Help.Code == "GEO-3005" && branchFinding.Layer == "Duplicate: Open chain" &&
+       branchFinding.LinePair is null && PreviewDuplicateLineRepair.FindExactDuplicates(branchDrawing).Count == 0,
+       "Known branch layer is reported without a guessed location or false duplicate");
+bool branchRepairRefused = false;
+try { _ = PreviewLineGapRepair.Propose(branchHistory.Current, 0.3, 0.01); }
+catch (FormatException error) { branchRepairRefused = error.Message.Contains("развилка"); }
+Assert(branchRepairRefused && !branchHistory.CanUndo && !branchHistory.CanRedo &&
+       branchHistory.Current.Shapes.SequenceEqual(branchDrawing.Shapes),
+       "Rejecting ambiguous gap repair must leave the DXF and edit history unchanged");
 
 var ambiguousLine = DxfReader.Parse(SafeEntityDxf(
     "0","LINE","10","0","10","100","20","0","11","10","21","0"));

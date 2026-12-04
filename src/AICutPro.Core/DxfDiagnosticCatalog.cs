@@ -59,9 +59,9 @@ public static class DxfDiagnosticCatalog
             "An open path may be an intentional cut, perforation, bend relief or a broken part outline. Its purpose must be assigned.",
             "Выберите импортированную DXF LINE и назначьте операцию в окне технологических линий. Разрез, перфорация, сгиб и разметка могут быть намеренными; не замыкайте автоматически. Прочие открытые объекты пока требуют отдельной проверки.",
             "Select an imported DXF LINE and explicitly assign its preview operation. Open cut, perforation, bend and marking may be intentional; never auto-close. Other open entities still require separate review.", false),
-        new("GEO-3002", "Дубли или неоднозначные соединения", "Duplicate or ambiguous segments",
-            "Обнаружены повторяющиеся сегменты, ветвление или неоднозначная стыковка.",
-            "Repeated segments, branching or ambiguous joining were detected.",
+        new("GEO-3002", "Повторяющиеся сегменты", "Repeated segments",
+            "При разборе контура обнаружены повторяющиеся сегменты. Возможность удалить точный дубль проверяется отдельно.",
+            "Repeated segments were detected in the contour. Exact duplicate removal is verified separately.",
             "Проверьте совпадающие рёбра и вершины в предпросмотре. В отдельном DXF с замкнутыми LINE-контурами проверьте кнопку «Проверить точные дубли LINE». Остальные совпадения не исправляются автоматически.",
             "Review coincident edges and vertices. For a standalone DXF with closed LINE contours, use the exact LINE duplicate check. Other coincidences are not automatically repaired.", false),
         new("GEO-3003", "Пересечение контуров", "Intersecting contours",
@@ -74,6 +74,11 @@ public static class DxfDiagnosticCatalog
             "A hole is not strictly within one part or touches another hole.",
             "Проверьте положение и размеры отверстий. Встроенные операции редактирования отдельных окружностей доступны только для проверенной геометрии.",
             "Review hole position and dimensions. In-app circle editing works only with verified geometry.", false),
+        new("GEO-3005", "Неоднозначная стыковка контура", "Ambiguous contour connection",
+            "В контуре есть развилка или несколько вариантов стыковки. Это не доказывает, что какой-либо отрезок лишний.",
+            "The contour branches or has multiple possible connections. This does not prove that any segment is redundant.",
+            "Проверьте указанный слой и определите нужные соединения. Не удаляйте отрезки как дубли и не замыкайте контур автоматически: для ремонта нужна однозначная геометрия.",
+            "Check the reported layer and establish the intended connections. Do not remove segments as duplicates or auto-close the contour; repair needs unambiguous geometry.", false),
         new("GEO-3099", "Геометрия не прошла проверку", "Geometry preflight rejected",
             "Проверка не смогла подтвердить корректность геометрии для дальнейшей обработки.",
             "The preflight could not establish that geometry is valid for further processing.",
@@ -149,8 +154,10 @@ public static class DxfDiagnosticCatalog
             return ByCode("DXF-2003");
         // The contour assembler appends these fixed reasons after the layer
         // name. Classify them before scanning words that may occur in that name.
-        if (issue.EndsWith("Branching segment graph.", StringComparison.Ordinal))
-            return ByCode("GEO-3002");
+        if (issue.EndsWith("Branching segment graph.", StringComparison.OrdinalIgnoreCase) ||
+            issue.EndsWith("Ambiguous endpoint clustering.", StringComparison.OrdinalIgnoreCase) ||
+            issue.EndsWith("Ambiguous continuation.", StringComparison.OrdinalIgnoreCase))
+            return ByCode("GEO-3005");
         if (issue.EndsWith("Open chain in segment graph.", StringComparison.Ordinal))
             return ByCode("GEO-3001");
         if (issue.Contains("Open chain", StringComparison.OrdinalIgnoreCase) ||
@@ -159,10 +166,8 @@ public static class DxfDiagnosticCatalog
             issue.Contains("незамкнут", StringComparison.OrdinalIgnoreCase) ||
             issue.Contains("Открытая полилиния", StringComparison.OrdinalIgnoreCase))
             return ByCode("GEO-3001");
-        if (issue.Contains("Repeated segment", StringComparison.OrdinalIgnoreCase) ||
-            issue.Contains("Ambiguous endpoint", StringComparison.OrdinalIgnoreCase) ||
-            issue.Contains("Ambiguous continuation", StringComparison.OrdinalIgnoreCase) ||
-            issue.Contains("branching segment", StringComparison.OrdinalIgnoreCase) ||
+        if (issue.EndsWith("Repeated segment.", StringComparison.OrdinalIgnoreCase) ||
+            issue.EndsWith("Duplicate LINE segment.", StringComparison.OrdinalIgnoreCase) ||
             issue.Contains("Duplicate", StringComparison.OrdinalIgnoreCase))
             return ByCode("GEO-3002");
         if (issue.Contains("отверсти", StringComparison.OrdinalIgnoreCase) ||
