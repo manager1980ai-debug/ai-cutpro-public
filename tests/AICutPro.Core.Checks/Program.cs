@@ -567,6 +567,16 @@ Assert(prefixHistory.Current.ReadAudit?.PairStop?.CodeLine == stopLine &&
        RefusesDxf(() => CutProjectDxfWorkspaceCodec.SerializeEditedDocument(withoutPrefixWarnings)) &&
        pairFixture.SequenceEqual(File.ReadAllBytes(Path.Combine("tests", "fixtures", "diagnostics", "broken-entity-pair.dxf"))),
        "Typed prefix is read-only despite filtered warnings; source bytes stay unchanged");
+var prefixLocation = new DxfDiagnosticFinding(DxfDiagnosticCatalog.ByCode("DXF-1005"),
+    "Технический текст не определяет привязку: строка №999.", DxfDiagnosticSeverity.Error,
+    SourcePairStop: noValue.ReadAudit?.PairStop);
+Assert(prefixLocation.LocationRu.Contains($"строка кода группы №{stopLine}.") &&
+       !prefixLocation.LocationRu.Contains("999") &&
+       prefixLocation.LocationRu.Contains("Координаты проблемы: не определены") &&
+       DxfDiagnosticReport.Format([prefixLocation]).Contains(prefixLocation.LocationRu) &&
+       !((prefixLocation with { SourcePairStop = null }).LocationRu.Contains("строка")),
+       "A typed source line anchors the partial DXF report without inferring geometry from message text");
+Console.WriteLine("DXF prefix location PASS: typed source line, no inferred drawing coordinates");
 Console.WriteLine("DXF confirmed prefix PASS: strict rejection, hard stop, POLYLINE boundary, metadata and read-only gates");
 
 // Exact duplicate repair is offered only if no guessing or snapping is needed.

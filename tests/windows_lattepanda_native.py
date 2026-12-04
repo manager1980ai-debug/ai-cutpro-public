@@ -1,5 +1,6 @@
 """Windows-only acceptance of opening, editing and saving the upstream R2013 DXF."""
 import hashlib
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -42,7 +43,7 @@ def probe(executable, source, directory):
                            if b.window_text() == label), None), label).iface_invoke.Invoke()
 
     def status(fragment):
-        wait(lambda: any(fragment in t.window_text().replace(",", ".")
+        wait(lambda: any(fragment in re.sub(r"(?<=\d),(?=\d)", ".", t.window_text())
                          for t in main.descendants(control_type="Text")), fragment)
 
     def set_offset(name, value):
@@ -56,7 +57,7 @@ def probe(executable, source, directory):
         click("Открыть DXF (предпросмотр)")
         choose_dxf(windows, wait, "Открыть DXF для просмотра", path)
         status("версия: " + version)
-        status("Аналитическая вложенность: 11 контур(ов). площадь с учётом внутренних контуров 238021.548 мм².")
+        status("Аналитическая вложенность: 11 контур(ов), площадь с учётом внутренних контуров 238021.548 мм².")
         status(position)
 
     def save_dxf(path, cancel=False):

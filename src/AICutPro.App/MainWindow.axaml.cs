@@ -882,7 +882,7 @@ public partial class MainWindow : Window
             if (partialAudit is not null)
                 findings.Insert(0, new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
-                    DxfDiagnosticSeverity.Error));
+                    DxfDiagnosticSeverity.Error, SourcePairStop: partialAudit.PairStop));
             foreach (var pair in PreviewDuplicateLineRepair.FindExactDuplicates(imported))
                 findings.Add(new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("GEO-3002"),

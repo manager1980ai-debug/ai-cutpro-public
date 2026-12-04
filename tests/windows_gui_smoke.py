@@ -555,7 +555,8 @@ def probe_broken_dxf_pair(executable):
                                          if r.window_text().startswith("DXF-1005:")), None),
                            "Diagnostic report has no DXF-1005")
             row.iface_selection_item.Select()
-            wait_for(lambda: has_text(report, "Строка 45:", "нечисловой код группы"),
+            wait_for(lambda: has_text(report, "Строка 45:", "нечисловой код группы")
+                             and has_text(report, "строка кода группы №45", "Координаты проблемы: не определены"),
                      "Diagnostic report does not explain the exact hard stop")
             wait_for(lambda: button(report, "Закрыть"), "Diagnostic report close not found").iface_invoke.Invoke()
             wait_for(lambda: not find_window(report_title), "Diagnostic report did not close")
@@ -1197,7 +1198,7 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
                 raise RuntimeError("Repair lost, moved, or substituted a source segment")
             click(main, "Открыть DXF (предпросмотр)")
             choose_dxf(owned_windows, wait_for, "Открыть DXF для просмотра", output)
-            status(main, "Аналитическая вложенность: 1 контур(ов). площадь с учётом внутренних контуров 19800 мм².")
+            status(main, "Аналитическая вложенность: 1 контур(ов), площадь с учётом внутренних контуров 19800 мм².")
             click(main, "Отменить изменение")
             status(main, "Нет изменений DXF для отмены")
             if target.read_bytes() != original:
