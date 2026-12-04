@@ -3,7 +3,6 @@ import hashlib
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 
 from pywinauto import Desktop
@@ -65,8 +64,14 @@ def probe(executable, source, directory):
         choose_dxf(windows, wait, "Сохранить аналитические DXF-контуры", path,
                    "{ESC}" if cancel else "{ENTER}")
         status("Сохранение DXF отменено." if cancel else "DXF сохранён: 11 контур(ов).")
-        if path.exists() == cancel or source.read_bytes() != original:
-            raise RuntimeError("Native Save produced an unexpected file or touched the upstream source")
+        if not cancel:
+            status("Файл: " + path.name + ".")
+        if path.is_file() == cancel or source.read_bytes() != original:
+            statuses = [t.window_text() for t in main.descendants(control_type="Text")
+                        if "DXF сохранён" in t.window_text()]
+            raise RuntimeError(f"Unexpected native Save: expected name={path.name}, cancel={cancel}, "
+                               f"present={path.is_file()}, status={statuses!r}, "
+                               f"neighbor files={[p.name for p in path.parent.glob('*.dxf')]!r}")
 
     try:
         main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
@@ -109,5 +114,7 @@ def probe(executable, source, directory):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="native-roundtrip-", dir=source.parent) as directory:
-        probe(executable, source, Path(directory))
+    directory = (Path.cwd() / "dist").resolve(strict=True)
+    for name in ("undo-original.dxf", "redo-moved.dxf"):
+        (directory / name).unlink(missing_ok=True)
+    probe(executable, source, directory)

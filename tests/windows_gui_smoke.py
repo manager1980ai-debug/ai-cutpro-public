@@ -1179,6 +1179,7 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
             click(main, "Сохранить проверенные контуры DXF")
             choose_dxf(owned_windows, wait_for, "Сохранить аналитические DXF-контуры", output)
             status(main, "DXF сохранён: 1 контур(ов).")
+            status(main, "Файл: " + output.name + ".")
             readback = ezdxf.readfile(output)
             model = tuple(readback.modelspace())
             if readback.dxfversion != "AC1032" or readback.units != 4 or len(model) != 5:

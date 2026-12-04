@@ -1,48 +1,61 @@
 """Process-bound Windows native DXF dialog input for acceptance tests."""
-
 from _ctypes import COMError
 
 from pywinauto.uia_defines import NoPatternInterfaceError
 
 
 def choose_dxf(windows, wait, title, target, key="{ENTER}"):
-    """Read back the exact filename, then submit exactly once."""
+    """Drive the filename edit and actual native dialog action, not the app."""
     def dialog_now():
         return next((w for w in windows() if w.window_text() == title), None)
 
     def filename(dialog):
-        matching = [e for e in dialog.descendants(control_type="Edit")
-                    if e.is_enabled() and e.is_visible()
-                    and (e.element_info.automation_id in ("1148", "1001")
-                         or "file name" in e.window_text().lower())]
-        return matching[0] if matching else None
+        if dialog is None:
+            return None
+        return next((e for e in dialog.descendants(control_type="Edit")
+                     if e.is_enabled() and e.is_visible()
+                     and (e.element_info.automation_id in ("1148", "1001")
+                          or "file name" in e.window_text().lower())), None)
 
+    cancel = key == "{ESC}"
     text = str(target)
     dialog = wait(dialog_now, title)
-    field = wait(lambda: filename(dialog), "native filename")
-    try:
-        # Set the real filename field as one operation so shell auto-complete
-        # cannot rebuild the edit provider once per typed character.
-        field.iface_value.SetValue(text)
-    except (NoPatternInterfaceError, COMError):
+    if not cancel:
+        # Use the same keyboard edit as a person. SetValue can report the
+        # requested text while the native Save dialog still has the suggested
+        # filename queued, so it is not sufficient for this acceptance test.
+        field = wait(lambda: filename(dialog_now()), "native filename")
         field.set_focus()
         field.type_keys("^a", set_foreground=True)
         field.type_keys(text, with_spaces=True, pause=0.01, set_foreground=True)
 
-    def verified_field():
-        latest_dialog = dialog_now()
-        if latest_dialog is None:
-            return None
-        current = filename(latest_dialog)
+        def correct_text():
+            current = filename(dialog_now())
+            if current is None:
+                return False
+            try:
+                return current.iface_value.CurrentValue == text
+            except (NoPatternInterfaceError, COMError):
+                return False  # The shell occasionally rebuilds the edit.
+
+        wait(correct_text, f"exact native filename for {title}")
+
+    def action_button():
+        current = dialog_now()
         if current is None:
             return None
-        try:
-            return current if current.iface_value.CurrentValue == text else None
-        except (NoPatternInterfaceError, COMError):
-            # Win32 shell may temporarily replace the edit provider after
-            # filling a path. Wait for a fresh, process-owned field.
-            return None
+        allowed_labels = ({"cancel", "отмена"} if cancel else
+                          ({"save", "сохранить"} if title.startswith("Сохранить") else {"open", "открыть"}))
+        buttons = [b for b in current.descendants(control_type="Button")
+                   if b.is_enabled() and b.is_visible()]
+        return next((b for b in buttons if b.window_text().replace("&", "").casefold() in allowed_labels),
+                    next((b for b in buttons if b.element_info.automation_id == ("2" if cancel else "1")), None))
 
-    latest = wait(verified_field, f"exact native filename for {title}")
-    latest.type_keys(key, set_foreground=True)
-    wait(lambda: dialog_now() is None, title + " closed")
+    action = wait(action_button, "native Cancel" if cancel else "native Open/Save button")
+    action.click_input()
+    try:
+        wait(lambda: dialog_now() is None, title + " closed")
+    except RuntimeError as err:
+        labels = [w.window_text() for w in windows()]
+        raise RuntimeError(f"Native dialog stayed open after {action.element_info.automation_id}; "
+                           f"requested {target.name}; remaining windows: {labels!r}") from err
