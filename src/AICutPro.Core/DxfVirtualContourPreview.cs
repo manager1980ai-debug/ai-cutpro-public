@@ -12,7 +12,7 @@ public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double
 public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int Quantity = 1);
 
 public sealed record DxfDisplayCopyLayout(IReadOnlyList<DxfDisplayCopy> Copies, double MarginAndGapMm,
-    IReadOnlyList<string>? SourceNames = null);
+    IReadOnlyList<string>? SourceNames = null, bool HeightReordered = false);
 
 public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFrame> Frames,
     double NetAreaMm2, IReadOnlyList<string> Issues, DxfDisplayCopyLayout? CopyLayout = null)
@@ -101,12 +101,16 @@ public static class DxfVirtualContourPreview
         const double gap = DisplayClearanceMm;
         var rightLimit = sheet.WidthMm - gap;
         var topLimit = sheet.HeightMm - gap;
-        (List<DxfDisplayCopy> Copies, int ErrorIndex, string? Error) Place(bool mayTurn)
+        var originalOrder = inputs.SelectMany((input, i) => Enumerable.Repeat(i, input.Quantity))
+            .Select((source, i) => (Source: source, Number: i + 1)).ToArray();
+        (List<DxfDisplayCopy> Copies, int ErrorIndex, string? Error) Place(
+            (int Source, int Number)[] order, bool mayTurn)
         {
             var copies = new List<DxfDisplayCopy>();
             double x = gap, y = gap, rowHeight = 0;
-            for (var i = 0; i < inputs.Count; i++)
+            foreach (var job in order)
             {
+                var i = job.Source;
                 var width = sources[i].Width;
                 var height = sources[i].Height;
                 bool FitsAt(double left, double bottom, double w, double h) =>
@@ -114,43 +118,58 @@ public static class DxfVirtualContourPreview
                 if (width <= 0 || height <= 0 ||
                     (!FitsAt(gap, gap, width, height) && !(mayTurn && FitsAt(gap, gap, height, width))))
                     return (copies, i, "Габариты чертежа с полями не помещаются на листе.");
-                for (var n = 0; n < inputs[i].Quantity; n++)
+                bool Choose(out bool turned)
                 {
-                    bool Choose(out bool turned)
-                    {
-                        turned = false;
-                        if (FitsAt(x, y, width, height))
-                            return true;
-                        turned = mayTurn && FitsAt(x, y, height, width);
-                        return turned;
-                    }
-                    if (!Choose(out var turn))
-                    {
-                        x = gap;
-                        y += rowHeight + gap;
-                        rowHeight = 0;
-                        if (!Choose(out turn))
-                            return (copies, i, batch ? "Все чертежи не помещаются в текущей экранной раскладке."
-                                : $"Запрошенные копии ({inputs[i].Quantity}) не помещаются на листе с полями и зазорами {gap:0} мм.");
-                    }
-                    var w = turn ? height : width;
-                    var h = turn ? width : height;
-                    copies.Add(new(copies.Count + 1, x, y, x + w, y + h, i + 1, turn));
-                    x = copies[^1].MaxX + gap;
-                    rowHeight = Math.Max(rowHeight, h);
+                    turned = false;
+                    if (FitsAt(x, y, width, height))
+                        return true;
+                    turned = mayTurn && FitsAt(x, y, height, width);
+                    return turned;
                 }
+                if (!Choose(out var turn))
+                {
+                    x = gap;
+                    y += rowHeight + gap;
+                    rowHeight = 0;
+                    if (!Choose(out turn))
+                        return (copies, i, batch ? "Все чертежи не помещаются в текущей экранной раскладке."
+                            : $"Запрошенные копии ({inputs[i].Quantity}) не помещаются на листе с полями и зазорами {gap:0} мм.");
+                }
+                var w = turn ? height : width;
+                var h = turn ? width : height;
+                copies.Add(new(job.Number, x, y, x + w, y + h, i + 1, turn));
+                x = copies[^1].MaxX + gap;
+                rowHeight = Math.Max(rowHeight, h);
             }
             return (copies, -1, null);
         }
 
-        // If the original layout fits, preserve it exactly. Rotation is an
-        // opt-in fallback only; a failed retry never returns any of its rows.
-        var attempt = Place(false);
+        // Preserve the original arrangement when it works. Otherwise a batch
+        // may try tall parts together, leaving identity and playback order
+        // fixed. A failed trial is never exposed.
+        var attempt = Place(originalOrder, false);
         if (attempt.Error is not null && allowQuarterTurn)
-            attempt = Place(true);
+            attempt = Place(originalOrder, true);
+        bool heightReordered = false;
+        if (attempt.Error is not null && batch)
+        {
+            var byHeight = originalOrder.OrderByDescending(job => sources[job.Source].Height)
+                .ThenByDescending(job => sources[job.Source].Width).ThenBy(job => job.Number).ToArray();
+            if (!byHeight.SequenceEqual(originalOrder))
+            {
+                var backup = Place(byHeight, false);
+                if (backup.Error is not null && allowQuarterTurn)
+                    backup = Place(byHeight, true);
+                if (backup.Error is null)
+                {
+                    attempt = backup;
+                    heightReordered = true;
+                }
+            }
+        }
         if (attempt.Error is { } problem)
             return SourceError(attempt.ErrorIndex, problem);
-        var placements = attempt.Copies;
+        var placements = attempt.Copies.OrderBy(copy => copy.Number).ToList();
 
         var frames = new List<DxfVirtualContourFrame>();
         var pointBudget = MaxPoints;
@@ -180,7 +199,7 @@ public static class DxfVirtualContourPreview
             }
         }
         return new(frames.AsReadOnly(), totalArea, [], new(placements.AsReadOnly(), gap,
-            batch ? Array.AsReadOnly(names) : null));
+            batch ? Array.AsReadOnly(names) : null, heightReordered));
     }
 
     private static Prepared Prepare(DxfImportResult document, double toleranceMm)

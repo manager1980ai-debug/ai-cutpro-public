@@ -1236,6 +1236,38 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
     Console.WriteLine("DXF display quarter turn PASS: opt-in 90°, holes retained, no commands or partial layout");
 }
 
+{
+    static DxfImportResult ScreenPanel(string width, string height) =>
+        DxfReader.Parse(SafeEntityDxf(
+            ["0","LWPOLYLINE","8","MODEL","90","4","70","1","10","0","20","0",
+             "10",width,"20","0","10",width,"20",height,"10","0","20",height,
+             "0","CIRCLE","8","MODEL","10","12","20","10","40","3"]));
+    var candidates = new DxfDisplayInput[] { new("A.dxf", ScreenPanel("50", "20")),
+        new("B.dxf", ScreenPanel("40", "70")), new("C.dxf", ScreenPanel("40", "70")),
+        new("D.dxf", ScreenPanel("50", "20")) };
+    var tight = DxfVirtualContourPreview.BuildBatch(candidates, new Sheet(115, 105));
+    Assert(tight.IsReadyForDisplay && !tight.CanStartMachine &&
+           tight.CopyLayout is { HeightReordered: true, SourceNames: { } sourceOrder } compact &&
+           sourceOrder.SequenceEqual(candidates.Select(c => c.Name)) &&
+           compact.Copies.SequenceEqual(new DxfDisplayCopy[]
+           {
+               new(1, 5, 80, 55, 100, 1), new(2, 5, 5, 45, 75, 2),
+               new(3, 50, 5, 90, 75, 3), new(4, 60, 80, 110, 100, 4)
+           }) && Math.Abs(tight.NetAreaMm2 - (7600 - 36 * Math.PI)) < 1e-8,
+           "Height-ordered fallback fits two tall and two short parts at verified identical margins and gaps");
+    Assert(tight.Frames.Select(f => f.CopyNumber).SequenceEqual([1, 1, 2, 2, 3, 3, 4, 4]) &&
+           tight.Frames.GroupBy(f => f.CopyNumber).All(g =>
+               g.All(f => f.SourceNumber == g.Key) && g.Single(f => f.Depth == 1).ParentIndex ==
+                   g.Single(f => f.Depth == 0).RingIndex),
+           "Packing never changes source numbering, copy ownership or the screen playback order");
+    var wider = DxfVirtualContourPreview.BuildBatch(candidates, new Sheet(115, 160));
+    var impossible = DxfVirtualContourPreview.BuildBatch(candidates, new Sheet(115, 104.99));
+    Assert(wider.IsReadyForDisplay && wider.CopyLayout is { HeightReordered: false } &&
+           !impossible.IsReadyForDisplay && impossible.CopyLayout is null && impossible.Frames.Count == 0,
+           "Old layout remains when it fits; a failed fallback does not expose a partial arrangement");
+    Console.WriteLine("DXF display height rows PASS: compact batch, stable identity, no partial layout or commands");
+}
+
 var virtualArc = VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01);
 Assert(virtualArc.IsValidForPreview && virtualArc.Points.Count > 2, "Arc preview samples created");
 Assert(Math.Abs(virtualArc.LengthMm - Math.PI * 5) < 1e-8, "Arc uses true circular length");
