@@ -2175,6 +2175,56 @@ foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
     Console.WriteLine($"FoldKB production DXF {name}: {parts} parts, {holes} holes, preview only");
 }
 
+// Real upstream R2013 DXF; fetched and pinned separately from project fixtures.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: > 0 } standPath)
+{
+    var original = File.ReadAllBytes(standPath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))
+               .Equals("fd5be4252689db2af6fb8b34a0626426630f46ece09aece11ed3f6e71120cf12",
+                   StringComparison.OrdinalIgnoreCase), "LattePanda original bytes");
+    var read = DxfFileReader.Read(original);
+    var doc = read.Document;
+    Assert(read.AcadVersion == "AC1027" && doc.InsUnits == 4 && doc.Warnings.Count == 0 &&
+           doc.ReadAudit is { DiagnosticOnly: false, PreviewEntities: 21, SkippedEntities: 0 } &&
+           doc.Shapes.Count(s => s is DxfLine) == 8 &&
+           doc.Shapes.Count(s => s is DxfArc) == 4 &&
+           doc.Shapes.Count(s => s is DxfCircle) == 9,
+           "LattePanda original R2013: mm and complete LINE/ARC/CIRCLE read");
+    const double joinMm = 0.0001;
+    var paths = PreviewDxfExporter.ValidateDocument(doc, joinMm);
+    var topo = PreviewContourTopology.Analyze(paths, joinMm);
+    var bounds = paths.Select(PreviewContourBounds.Measure).ToArray();
+    var drawingBounds = new[] { bounds.Min(b => b.MinX), bounds.Min(b => b.MinY),
+                                bounds.Max(b => b.MaxX), bounds.Max(b => b.MaxY) };
+    var totalLength = paths.Sum(path => PreviewContourMetrics.Measure(path, joinMm).PerimeterMm);
+    var exactArea = 558.8 * 431.8 - (88 * 70 - (4 - Math.PI) * 9) +
+                    Math.PI * (30 * 30 + 8 * 1.5 * 1.5);
+    var exactLength = 2 * (558.8 + 431.8) + 2 * (82 + 64) +
+                      2 * Math.PI * (3 + 30 + 8 * 1.5);
+    var countAtDepth = topo.Rings.GroupBy(r => r.Depth).OrderBy(g => g.Key)
+        .Select(g => (g.Key, g.Count())).ToArray();
+    Assert(topo.IsValid && !topo.CanStartMachine && countAtDepth.SequenceEqual(new[] { (0, 1), (1, 1), (2, 9) }) &&
+           drawingBounds.Zip(new[] { 0d, 0, 558.8, 431.8 }).All(p => Math.Abs(p.First - p.Second) < 1e-8) &&
+           Math.Abs(topo.NetAreaMm2 - exactArea) < 1e-8 && Math.Abs(totalLength - exactLength) < 1e-8,
+           "LattePanda: nested geometry, analytic lengths, areas and bounds");
+    var standExport = PreviewDxfExporter.Export(paths, joinMm);
+    var reopened = PreviewDxfRoundTripVerifier.Verify(paths, standExport, joinMm);
+    var secondTopology = PreviewContourTopology.Analyze(reopened, joinMm);
+    Assert(secondTopology.IsValid && !secondTopology.CanStartMachine &&
+           Math.Abs(secondTopology.NetAreaMm2 - topo.NetAreaMm2) < 1e-8 &&
+           File.ReadAllBytes(standPath).SequenceEqual(original),
+           "LattePanda: verified separate R2018 drawing, unchanged original");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } auditDir)
+    {
+        Directory.CreateDirectory(auditDir);
+        // Ephemeral runner files for independent checks, excluded from artifacts.
+        File.WriteAllText(Path.Combine(auditDir, "lattepanda-stand.roundtrip.dxf"), standExport);
+        File.WriteAllText(Path.Combine(auditDir, "lattepanda-stand.json"), JsonSerializer.Serialize(
+            new { topo.NetAreaMm2, topo.Rings, DrawingBounds = drawingBounds, TotalLength = totalLength }));
+    }
+    Console.WriteLine("LattePanda original R2013 PASS: 21 entities, 11 nested rings, separate R2018 reimport");
+}
+
 // Independent R2000 exporter produced equal designs in feet, cm and metres.
 const double unitsJoin = 0.0001;
 foreach (var (suffix, unit, factor) in new[]
