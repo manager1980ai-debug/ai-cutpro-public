@@ -1727,6 +1727,48 @@ foreach (var nonIdentityOcs in new string[][]
            $"Refused tilted, ambiguous or nonflat explicit circle OCS: {string.Join(" ", nonIdentityOcs)}");
 }
 
+// A separately written R2000 ARC crosses 0° with an explicit identity OCS.
+{
+    const string name = "r2000-explicit-arc-plus-z.dxf";
+    var path = Path.Combine("tests", "fixtures", "ocs", name);
+    var imported = DxfFileReader.Read(File.ReadAllBytes(path)).Document;
+    var explicitArc = imported.Shapes.OfType<DxfArc>().Single();
+    Assert(imported.InsUnits == 4 && imported.Shapes.Count == 2 && imported.Warnings.Count == 0 &&
+           explicitArc is { Center: { X: 30, Y: 40 }, Radius: 10, StartDeg: 270, EndDeg: 90 },
+           "Explicit +Z ARC preserves raw centre, radius and wrapping CCW angles");
+    var contours = PreviewDxfExporter.ValidateDocument(imported, 0.0001);
+    var topology = PreviewContourTopology.Analyze(contours, 0.0001);
+    var bounds = PreviewContourBounds.Measure(contours.Single());
+    Assert(topology.IsValid && !topology.CanStartMachine && topology.Rings.Count == 1 &&
+           topology.Rings.Single().Depth == 0 && Math.Abs(topology.NetAreaMm2 - 50 * Math.PI) < 1e-8 &&
+           bounds.IsValid && Math.Abs(bounds.MinX - 30) < 1e-8 &&
+           Math.Abs(bounds.MinY - 30) < 1e-8 && Math.Abs(bounds.MaxX - 40) < 1e-8 &&
+           Math.Abs(bounds.MaxY - 50) < 1e-8,
+           "Identity OCS ARC and chord enclose the right semicircle, without machine authorization");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".ocs.json"), JsonSerializer.Serialize(
+            new { Arc = new[] { explicitArc.Center.X, explicitArc.Center.Y, explicitArc.Radius, explicitArc.StartDeg, explicitArc.EndDeg },
+                  Bounds = new[] { bounds.MinX, bounds.MinY, bounds.MaxX, bounds.MaxY },
+                  topology.NetAreaMm2 }));
+    }
+    foreach (var groups in new string[][]
+    {
+        ["210","0","220","0","230","-1"], ["210","0","220","0","230","2"],
+        ["210","0.000000000001","220","0","230","1"], ["210","0","230","1"],
+        ["210","0","220","0","230","1","210","0"], ["210","0","220","0","230","NaN"],
+        ["210","0","220","0","230","1","39","2"], ["210","0","220","0","230","1","38","2"]
+    })
+    {
+        var refused = DxfReader.Parse(SafeEntityDxf(
+            ["0","ARC","8","OCS","10","30","20","40","30","0","40","10","50","270","51","90", ..groups]));
+        Assert(refused.Shapes.Count == 0 && refused.Warnings.Count == 1,
+               $"Refuse an invalid or nonidentity explicit ARC normal: {string.Join(" ", groups)}");
+    }
+}
+
 // Original R14 manufacturing files with signed bulges and explicit +Z circles.
 foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
 {

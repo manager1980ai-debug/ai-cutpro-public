@@ -484,6 +484,36 @@ def verify_independent_unit_profiles():
         print(f"{name}: independent DXF units PASS; ×{factor:g}, bounds and net area delta {delta:.8f} mm²")
 
 
+def verify_identity_arc_ocs():
+    from shapely.geometry import LineString
+    from shapely.ops import polygonize_full
+
+    name = "r2000-explicit-arc-plus-z.dxf"
+    drawing = ezdxf.readfile(ROOT / "ocs" / name)
+    assert drawing.dxfversion == "AC1015" and drawing.units == 4
+    arc, chord = tuple(drawing.modelspace())
+    assert arc.dxftype() == "ARC" and chord.dxftype() == "LINE"
+    # hasattrib distinguishes serialized groups from ezdxf's omitted default.
+    assert arc.dxf.hasattr("extrusion") and tuple(arc.dxf.extrusion) == (0, 0, 1)
+    center = arc.ocs().to_wcs(arc.dxf.center)
+    assert center.z == 0
+    points = list(arc.flattening(1e-7))
+    assert all(v.z == 0 for v in points)
+    edges = [LineString([(round(v.x, 9), round(v.y, 9)) for v in points]),
+             LineString([(v.x, v.y) for v in (chord.dxf.start, chord.dxf.end)])]
+    faces, cuts, dangles, invalid = polygonize_full(edges)
+    assert len(faces.geoms) == 1 and all(g.is_empty for g in (cuts, dangles, invalid))
+    face = faces.geoms[0]
+    assert face.is_valid and face.bounds[0] == 30 and face.bounds[2] == 40
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    observed = json.loads((audit_dir / (name + ".ocs.json")).read_text(encoding="utf-8-sig"))
+    assert observed["Arc"] == [center.x, center.y, arc.dxf.radius, arc.dxf.start_angle, arc.dxf.end_angle]
+    assert all(abs(a - b) < 1e-6 for a, b in zip(observed["Bounds"], face.bounds))
+    delta = abs(face.area - observed["NetAreaMm2"])
+    assert delta < 1e-5, (name, delta)
+    print(f"{name}: independent explicit ARC OCS PASS; closed semicircle, area delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
@@ -493,3 +523,4 @@ if __name__ == "__main__":
     verify_foldkb_manufacturing_examples()
     verify_multilingual_modern_exports()
     verify_independent_unit_profiles()
+    verify_identity_arc_ocs()

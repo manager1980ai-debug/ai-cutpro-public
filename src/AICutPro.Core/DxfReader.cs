@@ -261,17 +261,17 @@ public static class DxfReader
             var layer = fields.FirstOrDefault(x => x.Code == 8).Value ?? "0";
             try
             {
-                // A circle whose OCS normal is exactly +Z has the same XY
+                // A circle or arc whose OCS normal is exactly +Z has the same XY
                 // coordinates as one with the default, omitted normal. Keep
                 // complete/unique group checks and refuse any transformation.
                 var hasExtrusion = fields.Any(x => x.Code is 210 or 220 or 230);
-                var identityCircleOcs = hasExtrusion && type == "CIRCLE" &&
+                var identityPlanarOcs = hasExtrusion && (type is "CIRCLE" or "ARC") &&
                     Required(fields, 210) == 0 && Required(fields, 220) == 0 &&
                     Required(fields, 230) == 1;
                 // Elevated/3D entities cannot be silently projected to a cutting plane.
                 bool unsupported = fields.Any(x => x.Code is 38 or 39 or 30 or 31 &&
                                                            Math.Abs(Number(x)) > 1e-12) ||
-                                   (hasExtrusion && !identityCircleOcs) ||
+                                   (hasExtrusion && !identityPlanarOcs) ||
                                    // Do not discard nonzero polyline width.
                                    (type == "LWPOLYLINE" && fields.Any(x =>
                                        x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > 1e-12));
