@@ -713,6 +713,26 @@ Assert(searchedReport.Contains("Поиск: DXF-2004") && searchedReport.Contain
        "Exported diagnostic report uses exactly the visible search and severity");
 Console.WriteLine("DXF diagnostic search PASS: exact code, RU/EN, severity, and exported subset");
 
+DxfDiagnosticFinding FindingWithSuggestion(string code) =>
+    new(DxfDiagnosticCatalog.ByCode(code), "DXF file may contain arbitrary text and a repair claim.",
+        DxfDiagnosticSeverity.Error);
+var brokenPairHelp = FindingWithSuggestion("DXF-1003");
+var openPathHelp = FindingWithSuggestion("GEO-3001");
+var ambiguousJoinHelp = FindingWithSuggestion("GEO-3005");
+var unsupportedHelp = FindingWithSuggestion("DXF-2004");
+Assert(brokenPairHelp.Help.AdviceRu.Contains("Диагностика повреждённого DXF") &&
+       brokenPairHelp.Help.AdviceEn.Contains("never reconstructed") &&
+       brokenPairHelp.RepairGuidanceRu.Contains("не восстанавливаются") &&
+       openPathHelp.RepairGuidanceRu.Contains("с подтверждением") &&
+       ambiguousJoinHelp.RepairGuidanceRu.Contains("недоступно") &&
+       unsupportedHelp.RepairGuidanceRu.Contains("недоступно") &&
+       DxfDiagnosticReport.Format([brokenPairHelp, openPathHelp, ambiguousJoinHelp, unsupportedHelp])
+           .Contains("Доступность ремонта: " + ambiguousJoinHelp.RepairGuidanceRu) &&
+       !new[] { brokenPairHelp, openPathHelp, ambiguousJoinHelp, unsupportedHelp }
+           .Any(f => f.Help.RepairAvailable),
+       "Guidance separates read-only diagnostics and conditional checks from certified repair");
+Console.WriteLine("DXF repair guidance PASS: current diagnostic options, confirmation, and no false repair");
+
 var fullDiagnosticText = DxfDiagnosticReport.Format(reportEntries);
 var filteredDiagnosticText = DxfDiagnosticReport.Format(reportEntries, DxfDiagnosticSeverity.Error);
 Assert(fullDiagnosticText.Contains("DXF-1005") && fullDiagnosticText.Contains("DXF-2001") &&

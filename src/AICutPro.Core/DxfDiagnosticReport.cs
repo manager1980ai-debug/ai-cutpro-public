@@ -11,6 +11,19 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
         ? FormattableString.Invariant(
             $"Координаты проблемы: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) мм; LINE №{pair.KeptNumber} и №{pair.RemovedNumber}.")
         : "Координаты проблемы: не определены";
+
+    // A suggested check is not a decision that this drawing can be edited.
+    // Applicability remains in the repair tool, after full geometry validation.
+    public string RepairGuidanceRu => Help.Code switch
+    {
+        "DXF-1003" => "Только диагностический просмотр при обрыве пары; утраченные данные не восстанавливаются.",
+        "DXF-1005" => "Редактирование и DXF-экспорт неполного чертежа недоступны.",
+        "GEO-3001" => "Проверка одного разрыва возможна только для однозначного внешнего контура и с подтверждением.",
+        "GEO-3002" when LinePair is not null =>
+            "Точный дубль найден. Возможность удаления нужно отдельно проверить по топологии и подтвердить.",
+        "GEO-3005" => "Автоматическое исправление недоступно: сначала определите нужное соединение.",
+        _ => "Автоматическое исправление пока недоступно."
+    };
 }
 
 /// <summary>Local text report only: no CAD output, edits, commands or network requests.</summary>
@@ -78,6 +91,7 @@ public static class DxfDiagnosticReport
             report.AppendLine(item.LocationRu);
             report.Append("Что произошло: ").AppendLine(item.Help.ExplanationRu);
             report.Append("Как исправить: ").AppendLine(item.Help.AdviceRu);
+            report.Append("Доступность ремонта: ").AppendLine(item.RepairGuidanceRu);
             report.Append("Технические подробности: ").AppendLine(item.TechnicalMessage);
         }
         return report.ToString();

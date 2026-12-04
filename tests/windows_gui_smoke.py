@@ -342,6 +342,9 @@ def probe_malformed_dxf(executable):
             raise RuntimeError("Populated report lacks code DXF-1005")
         if not any("Как исправить:" in t for t in texts):
             raise RuntimeError("Populated report lacks repair guidance")
+        if not any("Доступность ремонта:" in t and "DXF-экспорт неполного чертежа недоступны" in t
+                   for t in texts):
+            raise RuntimeError("Populated report does not explain the read-only restriction")
         for code, technical in (("DXF-1003", "Invalid DXF number for group 10"),
                                 ("DXF-2004", "Unsupported entity SPLINE skipped")):
             item = next((row for row in report.descendants(control_type="ListItem")
@@ -1113,6 +1116,7 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
             item.iface_selection_item.Select()
             status(report, "Слой: OUTER")
             status(report, "Это не доказывает")
+            status(report, "Доступность ремонта: Автоматическое исправление недоступно")
             click(report, "Закрыть")
             wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()), "report closed")
             click(main, "Проверить один разрыв LINE")

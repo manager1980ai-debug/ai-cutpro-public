@@ -200,7 +200,7 @@ public sealed class DxfDiagnosticsWindow : Window
             finding.LocationRu + "\n\n" +
             $"Что произошло: {help.ExplanationRu}\n\n" +
             $"Как исправить: {help.AdviceRu}\n\n" +
-            $"Автоматическое исправление: {(help.RepairAvailable ? "доступно" : "пока недоступно")}\n\n" +
+            $"Доступность ремонта: {finding.RepairGuidanceRu}\n\n" +
             $"Технические подробности:\n{finding.TechnicalMessage}\n\n" +
             "Сохраняйте исходный DXF. Непроверенная геометрия не допускается к резке.";
     }

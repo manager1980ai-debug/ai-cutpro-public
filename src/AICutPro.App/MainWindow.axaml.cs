@@ -2216,7 +2216,7 @@ public partial class MainWindow : Window
                 ?? throw new IOException("Для безопасного экспорта нужен новый локальный файл .dxf.");
             await PreviewDxfFile.SaveNewAsync(localPath, contents, RequireFreshExport);
             StatusText.Text = $"DXF сохранён: {transformed.Length} контур(ов), " +
-                $"площадь {reopenedTopology.NetAreaMm2:0.###} мм². Файл: {Path.GetFileName(localPath)}. " +
+                $"площадь {reopenedTopology.NetAreaMm2:0.###} мм². Файл: {System.IO.Path.GetFileName(localPath)}. " +
                 "Только геометрия, без CAM и допуска к резке.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException or UnauthorizedAccessException)
