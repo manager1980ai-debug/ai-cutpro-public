@@ -428,6 +428,12 @@ var repairProposal = PreviewDuplicateLineRepair.Propose(new DxfPreviewHistory(re
 Assert(repairProposal.Removed == 2 && repairSource.Shapes.Count == 6 &&
        repairProposal.Document.Shapes.SequenceEqual(repairSource.Shapes.Take(4)),
        "Repair preserves the first LINE, its orientation, layer and exact coordinates");
+Assert(repairProposal.BeforeCount == 6 &&
+       repairProposal.Changes.Select(c => (c.RemovedNumber, c.KeptNumber)).SequenceEqual([(5, 1), (6, 1)]) &&
+       repairProposal.Changes[0].RemovedLine.Start == repairProposal.Changes[0].KeptLine.End &&
+       repairProposal.Changes[0].RemovedLine.End == repairProposal.Changes[0].KeptLine.Start &&
+       repairProposal.Changes[1].RemovedLine == repairProposal.Changes[1].KeptLine,
+       "Repair identifies exact before-snapshot LINE numbers and preserves each direction");
 var repairedRings = PreviewDxfExporter.ValidateDocument(repairProposal.Document, 0.01);
 Assert(Math.Abs(PreviewContourTopology.Analyze(repairedRings, 0.01).NetAreaMm2 - 7000) < 1e-8,
        "Repaired contour has the exact expected area");

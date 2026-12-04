@@ -1,6 +1,14 @@
 namespace AICutPro.Core;
 
-public sealed record DuplicateLineRepair(DxfImportResult Document, int Removed);
+/// <summary>One-based indices in the original preview, before any deletion.</summary>
+public sealed record DuplicateLineChange(int RemovedNumber, DxfLine RemovedLine,
+    int KeptNumber, DxfLine KeptLine);
+
+public sealed record DuplicateLineRepair(DxfImportResult Document, int BeforeCount,
+    IReadOnlyList<DuplicateLineChange> Changes)
+{
+    public int Removed => Changes.Count;
+}
 
 /// <summary>
 /// Removes geometrically identical LINE records in a verified 2D preview,
@@ -22,15 +30,22 @@ public static class PreviewDuplicateLineRepair
 
         var kept = new List<DxfShape>();
         var endpointDegree = new Dictionary<(string, Point2), int>();
-        var seen = new HashSet<(string, Point2, Point2)>();
-        foreach (var line in source.Shapes.Cast<DxfLine>())
+        var seen = new Dictionary<(string, Point2, Point2), (int Number, DxfLine Line)>();
+        var changes = new List<DuplicateLineChange>();
+        for (int i = 0; i < source.Shapes.Count; i++)
         {
+            var line = (DxfLine)source.Shapes[i];
             var (a, b) = (line.Start, line.End);
             if (!double.IsFinite(a.X) || !double.IsFinite(a.Y) ||
                 !double.IsFinite(b.X) || !double.IsFinite(b.Y) || a == b)
                 throw new FormatException("Нулевой или некорректный отрезок не исправляется удалением дублей.");
-            if (seen.Contains((line.Layer, b, a)) || !seen.Add((line.Layer, a, b)))
+            if (seen.TryGetValue((line.Layer, a, b), out var first) ||
+                seen.TryGetValue((line.Layer, b, a), out first))
+            {
+                changes.Add(new(i + 1, line, first.Number, first.Line));
                 continue;
+            }
+            seen.Add((line.Layer, a, b), (i + 1, line));
             kept.Add(line);
             foreach (var endpoint in new[] { a, b })
             {
@@ -38,8 +53,7 @@ public static class PreviewDuplicateLineRepair
                 endpointDegree[key] = endpointDegree.GetValueOrDefault(key) + 1;
             }
         }
-        var removed = source.Shapes.Count - kept.Count;
-        if (removed == 0)
+        if (changes.Count == 0)
             throw new FormatException("Точных дубликатов LINE на одном слое не найдено.");
         if (endpointDegree.Values.Any(v => v != 2))
             throw new FormatException("После удаления дублей остаются разрывы или развилки. Координаты не меняются.");
@@ -55,6 +69,6 @@ public static class PreviewDuplicateLineRepair
         _ = CutProjectDxfWorkspaceCodec.SerializeEditedDocument(candidate);
         var exported = PreviewDxfExporter.Export(rings, toleranceMm);
         PreviewDxfRoundTripVerifier.Verify(rings, exported, toleranceMm);
-        return new DuplicateLineRepair(candidate, removed);
+        return new DuplicateLineRepair(candidate, source.Shapes.Count, changes.AsReadOnly());
     }
 }

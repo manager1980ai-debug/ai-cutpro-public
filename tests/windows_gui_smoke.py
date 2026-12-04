@@ -577,6 +577,11 @@ def probe_exact_line_repair(executable):
                                             if w.is_visible() and "Точные дубли LINE" in w.window_text()), None),
                               "repair confirmation dialog")
             status(dialog, "Можно удалить точных дублей LINE: 1")
+            status(dialog, "Отрезков до: 5; после: 4")
+            wait_for(lambda: any("Слой CUT: удалить №5 (190; 10) → (10; 10);" in row.window_text()
+                                 and "оставить №1 (10; 10) → (190; 10)" in row.window_text()
+                                 for row in dialog.descendants(control_type="ListItem")),
+                     "exact removed and preserved LINE coordinates")
             return dialog
 
         click(proposal(), "Оставить без изменений")
@@ -594,6 +599,7 @@ def probe_exact_line_repair(executable):
         if target.read_bytes() != original:
             raise RuntimeError("Exact LINE repair modified the original")
         print("GUI exact LINE repair PASS: cancel/apply/Undo/Redo and original unchanged")
+        print("GUI LINE repair impact PASS: exact coordinates, identities and before/after counts")
     finally:
         proc.terminate()
         try:

@@ -1793,8 +1793,8 @@ public partial class MainWindow : Window
             var repair = PreviewDuplicateLineRepair.Propose(source, toleranceMm);
             var dialog = new Window
             {
-                Title = "AI CutPro | Точные дубли LINE", Width = 565, Height = 245,
-                CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+                Title = "AI CutPro | Точные дубли LINE", Width = 780, Height = 440,
+                MinWidth = 540, MinHeight = 380, WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var content = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
             content.Children.Add(new TextBlock
@@ -1804,6 +1804,23 @@ public partial class MainWindow : Window
                        "Замкнутость, вложенность и повторное открытие DXF проверены. " +
                        "Изменится только предпросмотр, исходный файл сохранится. Доступны Undo/Redo.",
                 TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(new TextBlock
+            {
+                Text = $"Отрезков до: {repair.BeforeCount}; после: {repair.Document.Shapes.Count}. " +
+                       "Номера относятся к исходному предпросмотру, координаты в мм.",
+                TextWrapping = TextWrapping.Wrap
+            });
+            static string Coordinates(DxfLine line) => FormattableString.Invariant(
+                $"({line.Start.X:G17}; {line.Start.Y:G17}) → ({line.End.X:G17}; {line.End.Y:G17})");
+            content.Children.Add(new ListBox
+            {
+                Height = 130,
+                ItemsSource = repair.Changes.Select(change => new ListBoxItem
+                {
+                    Content = $"Слой {change.KeptLine.Layer}: удалить №{change.RemovedNumber} {Coordinates(change.RemovedLine)}; " +
+                              $"оставить №{change.KeptNumber} {Coordinates(change.KeptLine)}."
+                }).ToArray()
             });
             var cancel = new Button { Content = "Оставить без изменений" };
             cancel.Click += (_, _) => dialog.Close(false);
