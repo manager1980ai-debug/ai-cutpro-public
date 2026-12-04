@@ -354,18 +354,29 @@ public static class DxfReader
             var layer = fields.FirstOrDefault(x => x.Code == 8).Value ?? "0";
             try
             {
-                // A circle or arc whose OCS normal is exactly +Z has the same XY
-                // coordinates as one with the default, omitted normal. Keep
-                // complete/unique group checks and refuse any transformation.
+                // Autodesk's arbitrary axis algorithm gives OCS axes (-X,+Y,-Z)
+                // for normal (0,0,-1). An unparameterized flat CIRCLE needs only
+                // its centre reflected in X. ARC still needs direction/source
+                // endpoint semantics and remains unsupported for -Z.
                 var hasExtrusion = fields.Any(x => x.Code is 210 or 220 or 230);
-                var identityPlanarOcs = hasExtrusion && (type is "CIRCLE" or "ARC") &&
-                    Required(fields, 210) == 0 && Required(fields, 220) == 0 &&
-                    Required(fields, 230) == 1;
-                // Do not infer a 2D boundary from spatial geometry, or from
-                // a polyline whose nonzero width would be lost in the preview.
+                bool identityPlanarOcs = false, reflectedCircleOcs = false;
+                if (hasExtrusion && (type is "CIRCLE" or "ARC") &&
+                    Required(fields, 210) == 0 && Required(fields, 220) == 0)
+                {
+                    var normalZ = Required(fields, 230);
+                    identityPlanarOcs = normalZ == 1;
+                    reflectedCircleOcs = type == "CIRCLE" && normalZ == -1;
+                }
+                // Refuse even a tiny nonzero elevation/thickness for the new
+                // reflected case, rather than silently projecting it.
+                if (reflectedCircleOcs)
+                    foreach (var group in new[] { 30, 31, 38, 39 })
+                        if (fields.Any(x => x.Code == group))
+                            _ = Required(fields, group); // validate uniqueness before accepting
+                var spatialTolerance = reflectedCircleOcs ? 0 : 1e-12;
                 if (fields.Any(x => x.Code is 38 or 39 or 30 or 31 &&
-                                     Math.Abs(Number(x)) > 1e-12) ||
-                    (hasExtrusion && !identityPlanarOcs))
+                                     Math.Abs(Number(x)) > spatialTolerance) ||
+                    (hasExtrusion && !identityPlanarOcs && !reflectedCircleOcs))
                 {
                     WarnAboutReadIssue(DxfReadIssueKind.UnsupportedSpatialGeometry,
                         $"Entity {type} with elevation/extrusion is unsupported", entityRecordLine);
@@ -388,7 +399,8 @@ public static class DxfReader
                     case "CIRCLE":
                         var r = Required(fields, 40);
                         if (r <= 0) throw new FormatException("Circle radius must be positive");
-                        shapes.Add(new DxfCircle(layer, new Point2(Required(fields, 10), Required(fields, 20)), r));
+                        var centerX = Required(fields, 10);
+                        shapes.Add(new DxfCircle(layer, new Point2(reflectedCircleOcs ? -centerX : centerX, Required(fields, 20)), r));
                         break;
                     case "ARC":
                         var arcRadius = Required(fields, 40);

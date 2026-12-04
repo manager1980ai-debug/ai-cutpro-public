@@ -2137,9 +2137,37 @@ var identityCircle = ExplicitCircleOcs("210","0","220","-0","230","1");
 Assert(identityCircle.Warnings.Count == 0 &&
        identityCircle.Shapes.Single() is DxfCircle { Center: { X: 40, Y: 50 }, Radius: 4 },
        "Exactly +Z CIRCLE OCS is an identity, including signed zero");
+var reflectedCircle = ExplicitCircleOcs("210","-0","220","0","230","-1");
+Assert(reflectedCircle.Warnings.Count == 0 &&
+       reflectedCircle.Shapes.Single() is DxfCircle { Center: { X: -40, Y: 50 }, Radius: 4 },
+       "Exactly -Z flat CIRCLE reflects only the OCS X centre coordinate");
+var reflectedHole = DxfReader.Parse(SafeEntityDxf(
+    ["0","LWPOLYLINE","8","MODEL","90","4","70","1","10","20","20","10",
+     "10","90","20","10","10","90","20","90","10","20","20","90",
+     "0","CIRCLE","8","MODEL","10","-40","20","50","30","0","40","4","210","0","220","0","230","-1"]));
+var reflectedHoleContours = PreviewDxfExporter.ValidateDocument(reflectedHole, 0.0001);
+var reflectedHoleTopology = PreviewContourTopology.Analyze(reflectedHoleContours, 0.0001);
+Assert(reflectedHoleTopology.IsValid && !reflectedHoleTopology.CanStartMachine &&
+       reflectedHole.Shapes.OfType<DxfCircle>().Single().Center == new Point2(40, 50) &&
+       reflectedHoleTopology.Rings.Count == 2 && reflectedHoleTopology.Rings.Count(r => r.Depth == 1) == 1 &&
+       Math.Abs(reflectedHoleTopology.NetAreaMm2 - (5600 - 16 * Math.PI)) < 1e-8,
+       "Flattened -Z CIRCLE is a true owned interior hole, with exact analytic area");
+var reflectedHoleReopened = DxfReader.Parse(PreviewDxfExporter.Export(reflectedHoleContours, 0.0001));
+var reflectedHoleExported = PreviewContourTopology.Analyze(
+    PreviewDxfExporter.ValidateDocument(reflectedHoleReopened, 0.0001), 0.0001);
+Assert(reflectedHoleExported.IsValid && reflectedHoleExported.Rings.Count(r => r.Depth == 1) == 1 &&
+       Math.Abs(reflectedHoleExported.NetAreaMm2 - reflectedHoleTopology.NetAreaMm2) < 1e-8,
+       "Export/reopen preserves the owned world-XY hole and its area");
+
 foreach (var nonIdentityOcs in new string[][]
 {
-    ["210","0","220","0","230","-1"],
+    ["210","0","220","0","230","-2"],
+    ["210","0","220","0","230","-1","38","1e-13"],
+    ["210","0","220","0","230","-1","39","-1e-13"],
+    ["210","0","220","0","230","-1","30","1e-13"],
+    ["210","0","220","0","230","-1","210","0"],
+    ["210","0","220","0","230","-1","39","0","39","0"],
+    ["210","0.000000000001","220","0","230","-1"],
     ["210","0.000000000001","220","0","230","1"],
     ["210","0","220","0","230","0"],
     ["210","0","230","1"],
@@ -2154,6 +2182,8 @@ foreach (var nonIdentityOcs in new string[][]
            !GeometryPreflight.Inspect(refused, new Sheet(100, 100)).CanGenerateMachineCommands,
            $"Refused tilted, ambiguous or nonflat explicit circle OCS: {string.Join(" ", nonIdentityOcs)}");
 }
+
+Console.WriteLine("DXF reflected flat CIRCLE OCS PASS: exact world centre, hole ownership, area and round trip");
 
 // A separately written R2000 ARC crosses 0° with an explicit identity OCS.
 {
