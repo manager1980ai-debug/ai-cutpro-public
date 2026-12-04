@@ -759,6 +759,66 @@ def verify_framedeck_original():
           f"net delta {abs(core['NetAreaMm2'] - area_a):.8f} mm², max ring delta {max_delta:.8f} mm²")
 
 
+def verify_platez_diagnostic_original():
+    """Reference XY geometry only; never normalize or accept this 3D source."""
+    from ezdxf.lldxf.validator import dxf_info
+    from ezdxf.math import arc_angle_span_deg
+    from fetch_platez_dxf import SHA256
+    from shapely import Polygon
+
+    filename = os.environ.get("AI_CUTPRO_PLATEZ_DXF")
+    if not filename:
+        return
+    source = pathlib.Path(filename)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == SHA256
+    with source.open(encoding="utf-8") as file:
+        assert dxf_info(file).version == "AC1014"
+    dxf = ezdxf.readfile(source)
+    model = dxf.modelspace()
+    assert dxf.units == 4
+    assert collections.Counter(e.dxftype() for e in model) == {"LWPOLYLINE": 1, "CIRCLE": 6}
+    polyline, = model.query("LWPOLYLINE")
+    assert polyline.closed and len(polyline) == 9
+    assert sum(point[4] != 0 for point in polyline) == 6
+
+    tolerance = 1e-8
+    outline, lengths = [], []
+    for edge in polyline.virtual_entities():
+        if edge.dxftype() == "LINE":
+            nodes = [edge.dxf.start, edge.dxf.end]
+            lengths.append(nodes[0].distance(nodes[-1]))
+        else:
+            assert edge.dxftype() == "ARC"
+            nodes = list(edge.flattening(tolerance))
+            lengths.append(edge.dxf.radius * math.radians(
+                arc_angle_span_deg(edge.dxf.start_angle, edge.dxf.end_angle)))
+        if outline and outline[-1].distance(nodes[-1]) < 1e-6:
+            nodes.reverse()
+        if outline:
+            assert outline[-1].distance(nodes[0]) < 1e-6
+        outline.extend(nodes)
+    assert outline[-1].distance(outline[0]) < 1e-6
+    outer = Polygon([(p.x, p.y) for p in outline])
+    assert outer.is_valid
+
+    holes = []
+    for circle in model.query("CIRCLE"):
+        assert 0 < abs(circle.dxf.extrusion.x) < 1e-12
+        assert circle.dxf.center.z != 0
+        hole = Polygon([(p.x, p.y) for p in circle.flattening(tolerance)])
+        assert hole.is_valid and outer.contains(hole) and outer.boundary.disjoint(hole)
+        assert all(other.disjoint(hole) for other in holes)
+        holes.append(hole)
+        lengths.append(2 * math.pi * circle.dxf.radius)
+    area = outer.area - sum(hole.area for hole in holes)
+    length = sum(lengths)
+    assert abs(area - 1187.5243428826) < 2e-6
+    assert abs(length - 257.3891559124) < 1e-8
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == SHA256
+    print(f"plate-z independent XY reference PASS: 6 isolated interior circles, "
+          f"net {area:.8f} mm² and boundary length {length:.8f} mm; not accepted as planar input")
+
+
 def verify_lattepanda_native_saves(source, undone, redone, dx, dy):
     """Independently test both snapshots written by native Windows Save As."""
     from shapely.affinity import translate
@@ -791,3 +851,4 @@ if __name__ == "__main__":
     verify_cad_n_reference_examples()
     verify_lattepanda_original()
     verify_framedeck_original()
+    verify_platez_diagnostic_original()

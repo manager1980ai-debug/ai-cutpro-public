@@ -39,11 +39,11 @@
 .NET 8, Python, `ezdxf>=1.3,<2` и `shapely>=2,<3`. В чистом кандидате:
 
 ```sh
-python tests/stage2_evidence.py --lattepanda /path/lattepanda.dxf --framedeck /path/framedeck.dxf --out /path/new-stage2-evidence
+python tests/stage2_evidence.py --lattepanda /path/lattepanda.dxf --framedeck /path/framedeck.dxf --platez /path/platez.dxf --out /path/new-stage2-evidence
 ```
 
-Сценарий записывает SHA, версии инструментов, суммы обоих оригиналов,
-логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Ubuntu CI сохраняет только
+Сценарий записывает SHA, версии инструментов, суммы всех входных оригиналов,
+логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Флаг `--platez` включает дополнительную проверку безопасного отказа в тех же журналах; в Ubuntu CI она обязательна. Ubuntu CI сохраняет только
 JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headless-Evidence. [№672](https://github.com/manager1980ai-debug/ai-cutpro-public/actions/runs/47296652526) подтвердил этот прогон; SHA кандидата и суммы шести логов сверены с манифестом артефакта. Отсутствие
 обязательного сигнала, несовпадение оригинала, изменение ревизии или сбой шага
 считаются ошибкой. `passed-headless` не заменяет нативные тесты Windows и
@@ -51,6 +51,7 @@ JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headles
 
 ## Недостающий корпус B3 и сквозные проверки
 
+- Отрицательная проверка на [реальном plate-z front carrier](https://github.com/minilogique/plate-z/blob/75221da43333062acf844cedb5279af57833e4c4/DXF/2x%20front%20carrier.dxf), [GPL-3.0](https://github.com/minilogique/plate-z/blob/75221da43333062acf844cedb5279af57833e4c4/LICENSE), только отдельная загрузка закреплённого оригинала. Исходный R14 AC1014 в мм (ezdxf внутренне открывает как AC1015). Эталон ezdxf/GEOS в XY даёт один 9-вершинный LWPOLYLINE с 6 дуговыми участками и 6 отдельными внутренними окружностями, 1187,52434288 мм² и 257,38915591 мм границ. Исходные окружности имеют ненулевые наклон и Z, поэтому AI CutPro читает один внешний контур только для диагностики, пропускает 6 CIRCLE и отклоняет подтверждённый DXF-экспорт и CAM. Площадь только внешнего контура не является площадью детали. Это контракт отказа, не поддержка произвольного OCS, не современный файл с отдельными LINE/ARC и не ручная приёмка.
 - Первое пополнение: оригинал [LattePanda `stand.dxf`](https://github.com/LattePandaTeam/LattePanda-3D-Models/blob/c93874329a17156a4c1616c4c20d4cc66350439c/stand.dxf),
   AC1027 (R2013), исходный `$INSUNITS=4`, LINE/ARC в одном замкнутом
   внутреннем профиле. У него прямоугольная внешняя граница, один скруглённый

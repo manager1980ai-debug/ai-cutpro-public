@@ -2560,6 +2560,37 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: >
     Console.WriteLine("Framedeck display copies PASS: mixed LINE/ARC outer rings and two CIRCLE holes per copy");
     Console.WriteLine("Framedeck original R14 PASS: 6 LINE, 2 ARC, 2 CIRCLE; 1 outer ring and 2 holes");
 }
+// Real negative corpus: don't treat the outer ring as a complete part if six
+// near-coplanar circles were omitted by the exact OCS import contract.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_PLATEZ_DXF") is { Length: > 0 } platezPath)
+{
+    const string expectedHash = "043ab23742c452577ea62254e3f8d1457716ad4171b7d7e154752022a147a8fe";
+    var source = File.ReadAllBytes(platezPath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(source))
+        .Equals(expectedHash, StringComparison.OrdinalIgnoreCase), "plate-z original bytes");
+    var read = DxfFileReader.Read(source);
+    var doc = read.Document;
+    Assert(read.AcadVersion == "AC1014" && doc.InsUnits == 4 &&
+           doc.ReadAudit is { PreviewEntities: 1, SkippedEntities: 6, DiagnosticOnly: true } &&
+           doc.Shapes.Single() is DxfBulgedPolyline &&
+           doc.Warnings.Count(w => w == "Entity CIRCLE with elevation/extrusion is unsupported") == 6,
+           "plate-z R14: outer ring is diagnostic-only; exactly six circle omissions");
+    const double joinMm = 0.0001;
+    var assembly = MixedContourAssembler.Assemble(doc.Shapes, joinMm);
+    var topology = PreviewContourTopology.Analyze(assembly.ClosedPaths, joinMm);
+    Assert(assembly.Complete && topology.IsValid && topology.Rings.Single().Depth == 0 &&
+           Math.Abs(topology.NetAreaMm2 - 1371.4463518613613) < 1e-8 &&
+           !GeometryPreflight.Inspect(doc, new Sheet(500, 500)).CanGenerateMachineCommands,
+           "plate-z: diagnostic area describes exterior only; no commands");
+    bool rejected = false;
+    try { _ = PreviewDxfExporter.ValidateDocument(doc, joinMm); }
+    catch (FormatException error) when (error.Message.Contains("Неполный DXF", StringComparison.Ordinal))
+    { rejected = true; }
+    Assert(rejected && source.AsSpan().SequenceEqual(File.ReadAllBytes(platezPath)),
+           "plate-z: strict verified export refuses the partial drawing and leaves original intact");
+    Console.WriteLine("plate-z diagnostic DXF PASS: 1 exterior, 6 spatial omissions, verified export refused");
+}
+
 
 // Independent R2000 exporter produced equal designs in feet, cm and metres.
 const double unitsJoin = 0.0001;

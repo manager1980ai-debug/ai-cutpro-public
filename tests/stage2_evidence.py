@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 
+from fetch_platez_dxf import SHA256 as PLATEZ_SHA256
+
 ROOT = Path(__file__).resolve().parents[1]
 PINNED = {
     "AI_CUTPRO_LATTEPANDA_DXF": "fd5be4252689db2af6fb8b34a0626426630f46ece09aece11ed3f6e71120cf12",
@@ -22,7 +24,7 @@ CORE_MARKERS = (
     "DXF duplicate repair export PASS", "DXF circular edit diagnostics PASS",
     "DXF embedded assignment conflict PASS", "DXF mixed display intervals PASS", "LattePanda original R2013 PASS",
     "Framedeck original R14 PASS", "DXF display copies PASS", "Framedeck display copies PASS",
-    "DXF display batch PASS", "External DXF display batch PASS",
+    "DXF display batch PASS", "External DXF display batch PASS", "DXF reflected flat CIRCLE OCS PASS",
 )
 
 
@@ -44,6 +46,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lattepanda", required=True, type=Path)
     parser.add_argument("--framedeck", required=True, type=Path)
+    parser.add_argument("--platez", type=Path, help="Pinned plate-z R14 diagnostic input (no redistribution)")
     parser.add_argument("--out", required=True, type=Path, help="New directory outside the checkout")
     parser.add_argument("--dotnet", default="dotnet")
     args = parser.parse_args()
@@ -55,11 +58,16 @@ def main():
         parser.error(".NET SDK executable not found")
     dotnet = str(Path(dotnet).resolve())
     sources = dict(zip(PINNED, (args.lattepanda.resolve(), args.framedeck.resolve())))
+    pinned = PINNED.copy()
+    if args.platez:
+        sources["AI_CUTPRO_PLATEZ_DXF"] = args.platez.resolve()
+        pinned["AI_CUTPRO_PLATEZ_DXF"] = PLATEZ_SHA256
     out.mkdir(parents=True, exist_ok=False)
     report = {"schema": 1, "scope": "headless only; no native Windows, manual or equipment acceptance",
               "result": "failed", "steps": {}}
     fixtures = str(out / "generated")
     env = dict(os.environ, AI_CUTPRO_CI_DXF_DIR=fixtures, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env.pop("AI_CUTPRO_PLATEZ_DXF", None)
     env.update({key: str(path) for key, path in sources.items()})
 
     def run(label, cmd, markers=()):
@@ -80,11 +88,11 @@ def main():
                                  "dotnet": capture(dotnet, "--version"), "ezdxf": version("ezdxf"),
                                  "shapely": version("shapely")}
         report["original_sha256"] = before = {key: sha256(path) for key, path in sources.items()}
-        if before != PINNED:
+        if before != pinned:
             raise ValueError("External originals do not match the pinned SHA-256")
         run("release", [dotnet, "build", "src/AICutPro.App/AICutPro.App.csproj", "-c", "Release"])
         run("core", [dotnet, "run", "--project", "tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj",
-                     "-c", "Release"], CORE_MARKERS)
+                     "-c", "Release"], CORE_MARKERS + (("plate-z diagnostic DXF PASS",) if args.platez else ()))
         external = [sys.executable, "tests/external_dxf_check.py", fixtures]
         run("external-default", external, ("independent ezdxf PASS",))
         run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
@@ -92,7 +100,8 @@ def main():
         run("external-geos", [sys.executable, "tests/external_geos_check.py", fixtures],
             ("GEOS/Shapely independent preview PASS",))
         run("external-corpus", [sys.executable, "tests/external_corpus_audit.py"],
-            ("LattePanda independent topology PASS", "Framedeck independent topology PASS"))
+            ("LattePanda independent topology PASS", "Framedeck independent topology PASS") +
+            (("plate-z independent XY reference PASS",) if args.platez else ()))
         if revision() != report["sha"]:
             raise ValueError("Candidate revision changed during verification")
         report["originals_unchanged"] = before == {key: sha256(path) for key, path in sources.items()}
