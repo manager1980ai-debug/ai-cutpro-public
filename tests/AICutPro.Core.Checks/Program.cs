@@ -626,6 +626,29 @@ var reportEntries = new DxfDiagnosticFinding[]
     new(DxfDiagnosticCatalog.ByCode("DXF-1005"), "Объект пропущен.", DxfDiagnosticSeverity.Error, "CUT"),
     new(DxfDiagnosticCatalog.ByCode("DXF-2001"), "Один объект виден.", DxfDiagnosticSeverity.Information)
 };
+var searchableReport = new DxfDiagnosticFinding[]
+{
+    new(DxfDiagnosticCatalog.ByCode("DXF-1003"), "Invalid number; incidental DXF-2004", DxfDiagnosticSeverity.Error, "CUT"),
+    new(DxfDiagnosticCatalog.ByCode("DXF-2004"), "Unsupported entity SPLINE skipped", DxfDiagnosticSeverity.Error),
+    new(DxfDiagnosticCatalog.ByCode("DXF-2001"), "Preview complete", DxfDiagnosticSeverity.Information),
+};
+bool SearchHasOnly(string query, string code, DxfDiagnosticSeverity? severity = null) =>
+    DxfDiagnosticReport.Select(searchableReport, severity, query) is [var hit] && hit.Help.Code == code;
+Assert(DxfDiagnosticReport.Select(searchableReport, query: "  \t ").Length == 3 &&
+       DxfDiagnosticReport.Select(searchableReport, query: "absentxyz").Length == 0 &&
+       SearchHasOnly("dxf-2004", "DXF-2004") &&
+       SearchHasOnly("повреждена СТРУКТУРА", "DXF-1003") &&
+       SearchHasOnly("unsupported entity spline", "DXF-2004", DxfDiagnosticSeverity.Error) &&
+       SearchHasOnly("CUT Error", "DXF-1003") &&
+       DxfDiagnosticReport.Select(searchableReport, DxfDiagnosticSeverity.Information, "DXF-2004").Length == 0,
+       "Offline diagnostic query intersects severity, exact code, RU/EN text, and entity type");
+var searchedReport = DxfDiagnosticReport.Format(searchableReport, DxfDiagnosticSeverity.Error, "  DXF-2004 ");
+Assert(searchedReport.Contains("Поиск: DXF-2004") && searchedReport.Contains("1 из 3") &&
+       searchedReport.Contains("DXF-2004:") && !searchedReport.Contains("DXF-1003:") &&
+       !searchedReport.Contains("DXF-2001:") && searchedReport.Contains("Не является разрешением на резку"),
+       "Exported diagnostic report uses exactly the visible search and severity");
+Console.WriteLine("DXF diagnostic search PASS: exact code, RU/EN, severity, and exported subset");
+
 var fullDiagnosticText = DxfDiagnosticReport.Format(reportEntries);
 var filteredDiagnosticText = DxfDiagnosticReport.Format(reportEntries, DxfDiagnosticSeverity.Error);
 Assert(fullDiagnosticText.Contains("DXF-1005") && fullDiagnosticText.Contains("DXF-2001") &&

@@ -24,14 +24,51 @@ public static class DxfDiagnosticReport
         _ => throw new ArgumentOutOfRangeException(nameof(severity))
     };
 
-    public static string Format(IReadOnlyList<DxfDiagnosticFinding> findings,
-        DxfDiagnosticSeverity? filter = null)
+    private static string[] Terms(string? query) =>
+        (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>One offline selection rule for the visible list and text export.</summary>
+    public static DxfDiagnosticFinding[] Select(IReadOnlyList<DxfDiagnosticFinding> findings,
+        DxfDiagnosticSeverity? filter = null, string? query = null)
     {
         ArgumentNullException.ThrowIfNull(findings);
-        var selected = findings.Where(x => filter is null || x.Severity == filter).ToArray();
+        var terms = Terms(query);
+        return findings.Where(f => (filter is null || f.Severity == filter) &&
+            terms.All(term => Matches(f, term))).ToArray();
+    }
+
+    private static bool Matches(DxfDiagnosticFinding finding, string term)
+    {
+        var help = finding.Help;
+        static bool Has(string? value, string needle) =>
+            value?.Contains(needle, StringComparison.OrdinalIgnoreCase) == true;
+        // A complete diagnostic code never matches incidental text in the
+        // imported drawing or technical details of a different finding.
+        if (term.Length == 8 && term[3] == '-' &&
+            char.IsAsciiDigit(term[4]) && char.IsAsciiDigit(term[5]) &&
+            char.IsAsciiDigit(term[6]) && char.IsAsciiDigit(term[7]) &&
+            (term.StartsWith("DXF-", StringComparison.OrdinalIgnoreCase) ||
+             term.StartsWith("GEO-", StringComparison.OrdinalIgnoreCase) ||
+             term.StartsWith("CAD-", StringComparison.OrdinalIgnoreCase) ||
+             term.StartsWith("EXP-", StringComparison.OrdinalIgnoreCase)))
+            return string.Equals(help.Code, term, StringComparison.OrdinalIgnoreCase);
+        return Has(help.Code, term) || Has(help.TitleRu, term) || Has(help.TitleEn, term) ||
+            Has(help.ExplanationRu, term) || Has(help.ExplanationEn, term) ||
+            Has(help.AdviceRu, term) || Has(help.AdviceEn, term) ||
+            Has(finding.Layer, term) || Has(finding.TechnicalMessage, term) ||
+            Has(DescribeSeverity(finding.Severity), term) || Has(finding.Severity.ToString(), term);
+    }
+
+    public static string Format(IReadOnlyList<DxfDiagnosticFinding> findings,
+        DxfDiagnosticSeverity? filter = null, string? query = null)
+    {
+        var selected = Select(findings, filter, query);
         var report = new StringBuilder("AI CutPro | Диагностика DXF\n");
         report.AppendLine("Локальный отчёт. Не является разрешением на резку.");
         report.Append("Категория: ").AppendLine(filter is { } severity ? DescribeSeverity(severity) : "Все");
+        var normalizedQuery = string.Join(" ", Terms(query));
+        if (normalizedQuery.Length > 0)
+            report.Append("Поиск: ").AppendLine(normalizedQuery);
         report.AppendLine(FormattableString.Invariant($"Записей в отчёте: {selected.Length} из {findings.Count}."));
         foreach (var item in selected)
         {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
@@ -40,6 +41,8 @@ public sealed class DxfDiagnosticsWindow : Window
         _details = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var list = new ListBox();
         var counts = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var search = new TextBox { Watermark = "Поиск по коду, тексту или типу (RU/EN)", MaxLength = 120 };
+        AutomationProperties.SetAutomationId(search, "DxfDiagnosticSearchBox");
         DxfDiagnosticSeverity? currentFilter = null;
         var exportBusy = false;
         var saveStatus = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
@@ -50,7 +53,7 @@ public sealed class DxfDiagnosticsWindow : Window
         void SetFilter(DxfDiagnosticSeverity? severity)
         {
             currentFilter = severity;
-            var visible = findings.Where(f => severity is null || f.Severity == severity).ToArray();
+            var visible = DxfDiagnosticReport.Select(findings, currentFilter, search.Text);
             list.ItemsSource = visible.Select(f => new ListBoxItem
             {
                 Content = f.LinePair is { } pair
@@ -72,7 +75,9 @@ public sealed class DxfDiagnosticsWindow : Window
                 _details.Text = findings.Count == 0
                     ? "Пока нет диагностических записей. Откройте DXF для проверки. " +
                       "Отсутствие сообщений само по себе не означает допуска к резке."
-                    : "В выбранной категории нет записей. Откройте «Все», чтобы увидеть полный отчёт.";
+                    : !string.IsNullOrWhiteSpace(search.Text)
+                        ? "По этому запросу в выбранной категории ничего не найдено."
+                        : "В выбранной категории нет записей. Откройте «Все», чтобы увидеть полный отчёт.";
         }
         void AddFilter(string label, DxfDiagnosticSeverity? severity)
         {
@@ -121,10 +126,11 @@ public sealed class DxfDiagnosticsWindow : Window
             if (exportBusy) return;
             exportBusy = true;
             var filter = currentFilter;
+            var query = search.Text;
             export.IsEnabled = false;
             try
             {
-                var report = DxfDiagnosticReport.Format(findings, filter);
+                var report = DxfDiagnosticReport.Format(findings, filter, query);
                 var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Сохранить отчёт диагностики AI CutPro",
@@ -151,7 +157,7 @@ public sealed class DxfDiagnosticsWindow : Window
             finally
             {
                 exportBusy = false;
-                export.IsEnabled = findings.Any(x => currentFilter is null || x.Severity == currentFilter);
+                export.IsEnabled = DxfDiagnosticReport.Select(findings, currentFilter, search.Text).Length > 0;
             }
         };
 
@@ -160,6 +166,7 @@ public sealed class DxfDiagnosticsWindow : Window
         heading.Children.Add(title);
         heading.Children.Add(safety);
         heading.Children.Add(filters);
+        heading.Children.Add(search);
         heading.Children.Add(counts);
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
@@ -178,6 +185,7 @@ public sealed class DxfDiagnosticsWindow : Window
             else
                 showLine.IsEnabled = false;
         };
+        search.TextChanged += (_, _) => SetFilter(currentFilter);
         SetFilter(null);
     }
 

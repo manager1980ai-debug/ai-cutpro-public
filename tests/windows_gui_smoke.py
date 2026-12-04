@@ -376,7 +376,8 @@ def probe_malformed_dxf(executable):
         export_dir = (pathlib.Path.cwd() / "dist").resolve()
         filtered_path = export_dir / "diagnostics_filtered.txt"
         full_path = export_dir / "diagnostics_full.txt"
-        for path in (filtered_path, full_path):
+        search_path = export_dir / "diagnostics_search.txt"
+        for path in (filtered_path, full_path, search_path):
             path.unlink(missing_ok=True)
 
         def export_report(path, cancel=False):
@@ -413,6 +414,35 @@ def probe_malformed_dxf(executable):
                 raise RuntimeError("Diagnostic report Save did not report outcome")
             if cancel and path.exists():
                 raise RuntimeError("Cancelling diagnostic report Save created a file")
+
+        search = next((e for e in report.descendants(control_type="Edit")
+                       if e.element_info.automation_id == "DxfDiagnosticSearchBox"), None)
+        save_button = next(b for b in report.descendants(control_type="Button")
+                           if b.window_text() == "Сохранить показанный отчёт (.txt)")
+        if search is None:
+            raise RuntimeError("Missing offline diagnostic search field")
+
+        def search_for(query, expected_codes):
+            search.iface_value.SetValue(query)
+            for _ in range(25):
+                rows = [x.window_text().split(":", 1)[0] for x in report.descendants(control_type="ListItem")]
+                if rows == expected_codes and save_button.is_enabled() == bool(rows):
+                    return
+                time.sleep(0.2)
+            raise RuntimeError("Diagnostic search returned wrong rows: " + repr((query, rows)))
+
+        search_for("dxf-2004", ["DXF-2004"])
+        search_for("повреждена структура", ["DXF-1003"])
+        search_for("unsupported entity spline", ["DXF-2004"])
+        export_report(search_path)
+        searched_text = search_path.read_text(encoding="utf-8")
+        if ("Поиск: unsupported entity spline" not in searched_text or "DXF-2004:" not in searched_text
+                or any(code + ":" in searched_text for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
+            raise RuntimeError("Saved diagnostics differ from the actual displayed search results")
+        search_for("no matching diagnostic 9000", [])
+        search.iface_value.SetValue("")
+        diagnostic_filter("Ошибки (", "DXF-1005", "DXF-2001")
+        print("GUI DXF diagnostic search PASS: exact code, RU/EN text, empty results and matching export")
 
         export_report(filtered_path, cancel=True)
         export_report(filtered_path)
