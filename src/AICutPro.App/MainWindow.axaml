@@ -73,6 +73,7 @@
           <TextBox x:Name="DxfDisplayCopiesBox" AutomationProperties.AutomationId="DxfDisplayCopiesBox"
                    Text="2" Watermark="Экранных копий (1–25)"/>
           <Button Content="Разместить копии DXF (экран)" Click="ShowDxfCopiesScreenClicked"/>
+          <Button Content="Разместить разные DXF (экран)" Click="ShowDxfBatchScreenClicked"/>
           <Button Content="Проверить точные дубли LINE" Click="ReviewDuplicateLinesClicked"/>
           <TextBox x:Name="GapRepairLimitBox" AutomationProperties.AutomationId="GapRepairLimitBox" Watermark="Предел разрыва, мм (до 1)"/>
           <Button Content="Проверить один разрыв LINE" Click="ReviewSingleLineGapClicked"/>

@@ -817,6 +817,83 @@ def probe_dxf_contour_screen(executable):
             proc.kill()
 
 
+def probe_dxf_batch_screen(executable):
+    from windows_dxf_picker import choose_dxf
+
+    directory = (pathlib.Path.cwd() / "dist").resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    a, b, broken = [directory / name for name in ("batch-a.dxf", "batch-b.dxf", "batch-invalid.dxf")]
+    header = ["0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC","0","SECTION","2","ENTITIES"]
+    ending = ["0","ENDSEC","0","EOF",""]
+    a.write_text("\n".join(header + [
+        "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","200","20","200",
+        "10","1400","20","200","10","1400","20","1000","10","200","20","1000",
+        "0","CIRCLE","8","MODEL","10","600","20","600","40","150"] + ending), encoding="ascii")
+    b.write_text("\n".join(header + ["0","CIRCLE","8","MODEL","10","850","20","650","40","350",
+        "0","CIRCLE","8","MODEL","10","850","20","650","40","150"] + ending), encoding="ascii")
+    broken.write_bytes(b"%PDF-1.6\nnot a DXF\n")
+    originals = {p: p.read_bytes() for p in (a, b, broken)}
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(a)], cwd=executable.parent)
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows() if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def wait(check, label):
+        for _ in range(40):
+            if value := check():
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError(f"DXF batch GUI: missing {label}; windows={[w.window_text() for w in windows()]}")
+
+    def click(window, label):
+        match = wait(lambda: next((b for b in window.descendants(control_type="Button")
+                                  if b.window_text() == label and b.is_enabled()), None), label)
+        match.iface_invoke.Invoke()
+
+    def status(window, label):
+        wait(lambda: any(label in t.window_text() for t in window.descendants(control_type="Text")), label)
+
+    def screen_now():
+        return next((w for w in windows() if "Экранные контуры DXF" in w.window_text()), None)
+
+    def pick(*paths):
+        click(main, "Разместить разные DXF (экран)")
+        choose_dxf(windows, wait, "Выбрать DXF для экранной раскладки", paths)
+
+    try:
+        main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
+        status(main, "DXF:")
+        pick(a, b)
+        screen = wait(screen_now, "batch preview")
+        status(screen, "Источников: 2; размещений: 2")
+        status(screen, "batch-a.dxf")
+        status(screen, "batch-b.dxf")
+        status(screen, "Материальные контуры: 2; вырезы: 2.")
+        click(screen, "Закрыть контуры")
+        wait(lambda: screen_now() is None, "batch preview closed")
+        pick(a, broken)
+        status(main, "Экранная раскладка DXF отклонена.")
+        if screen_now() is not None:
+            raise RuntimeError("Batch showed a partial preview after parsing a foreign file")
+        click(main, "Экранные контуры DXF")
+        original_screen = wait(screen_now, "original active drawing")
+        status(original_screen, "Материальные контуры: 1; вырезы: 1.")
+        click(original_screen, "Закрыть контуры")
+        if any(p.read_bytes() != content for p, content in originals.items()):
+            raise RuntimeError("Read-only batch altered input bytes")
+        print("GUI DXF display batch PASS: native multiple selection, separate sources, atomic refusal")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_native_dxf_roundtrip(executable):
     """Edit a CAD-N hole and use actual Windows Save and Open dialogs."""
     source = (pathlib.Path(__file__).resolve().parent / "fixtures" / "cad-n"
@@ -2203,6 +2280,9 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-batch":
+        probe_dxf_batch_screen(executable)
+        return
     if len(sys.argv) > 3 and sys.argv[3] == "--line-crossing":
         probe_line_crossing(executable)
         return

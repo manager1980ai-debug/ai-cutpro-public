@@ -1178,6 +1178,29 @@ Assert(refusedLayouts.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.
        "No partial arrangement on count, incomplete input, oversized proposal or analytic ARC overflow");
 Console.WriteLine("DXF display copies PASS: analytic envelope, separate hole ownership, two rows and all-or-nothing refusal");
 
+var mixedInputs = new DxfDisplayInput[] { new("panel.dxf", screenDoc), new("arc.dxf", explicitArcScreenDoc) };
+var mixedDisplay = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100));
+Assert(mixedDisplay.IsReadyForDisplay && !mixedDisplay.CanStartMachine &&
+       mixedDisplay.CopyLayout is { SourceNames: { } sourceNames } mixedLayout &&
+       sourceNames.SequenceEqual(new[] { "panel.dxf", "arc.dxf" }) &&
+       mixedLayout.Copies is [var firstMixedBox, var secondMixedBox] &&
+       firstMixedBox == new DxfDisplayCopy(1, 5, 5, 85, 65, 1) &&
+       secondMixedBox == new DxfDisplayCopy(2, 5, 70, secondMixedBox.MaxX, 90, 2) &&
+       Math.Abs(secondMixedBox.MaxX - 15) < 1e-8 &&
+       mixedDisplay.Frames.Where(f => f.SourceNumber == 1) is var panelFrames &&
+       panelFrames.Count() == 2 && panelFrames.Single(f => f.Depth == 1).ParentIndex ==
+           panelFrames.Single(f => f.Depth == 0).RingIndex &&
+       mixedDisplay.Frames.Single(f => f.SourceNumber == 2) is { CopyNumber: 2, Depth: 0, ParentIndex: null },
+       "Two distinct DXF sources keep identity and ownership and wrap below the actual row height");
+var badBatchInput = DxfVirtualContourPreview.BuildBatch([mixedInputs[0], new("broken.dxf", badScreenSources[0])],
+    new Sheet(100, 100));
+var shortBatchSheet = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 94.99));
+Assert(new[] { badBatchInput, shortBatchSheet }.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 &&
+       r.CopyLayout is null && r.Issues.Single().Contains("Чертёж №2")) &&
+       badBatchInput.Issues.Single().Contains("broken.dxf"),
+       "The second invalid or nonfitting drawing rejects the entire batch and is identified");
+Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, row height, all-or-nothing refusal");
+
 var virtualArc = VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01);
 Assert(virtualArc.IsValidForPreview && virtualArc.Points.Count > 2, "Arc preview samples created");
 Assert(Math.Abs(virtualArc.LengthMm - Math.PI * 5) < 1e-8, "Arc uses true circular length");
@@ -2458,6 +2481,20 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: >
            !DxfVirtualContourPreview.BuildCopies(doc, new Sheet(85, 67), 5, joinMm).IsReadyForDisplay &&
            File.ReadAllBytes(casePath).SequenceEqual(original),
            "Framedeck original: four isolated copies with two owned holes each, fifth refused, unchanged source");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: > 0 } batchStandPath)
+    {
+        var standBytes = File.ReadAllBytes(batchStandPath);
+        var standDoc = DxfFileReader.Read(standBytes).Document;
+        var batch = DxfVirtualContourPreview.BuildBatch(
+            [new("Framedeck R14", doc), new("LattePanda R2013", standDoc)], new Sheet(600, 480), joinMm);
+        Assert(batch.IsReadyForDisplay && batch.Frames.Count == 14 &&
+               batch.Frames.Count(f => f.SourceNumber == 1) == 3 &&
+               batch.Frames.Count(f => f.SourceNumber == 2 && f.Depth == 2) == 9 &&
+               batch.CopyLayout?.Copies[1].MinY > batch.CopyLayout?.Copies[0].MaxY &&
+               original.SequenceEqual(File.ReadAllBytes(casePath)) && standBytes.SequenceEqual(File.ReadAllBytes(batchStandPath)),
+               "Mixed licensed originals preserve distinct hierarchy and unequal row heights without editing files");
+        Console.WriteLine("External DXF display batch PASS: R14 and R2013 originals, 14 rings, separate sources");
+    }
     Console.WriteLine("Framedeck display copies PASS: mixed LINE/ARC outer rings and two CIRCLE holes per copy");
     Console.WriteLine("Framedeck original R14 PASS: 6 LINE, 2 ARC, 2 CIRCLE; 1 outer ring and 2 holes");
 }

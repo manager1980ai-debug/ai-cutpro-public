@@ -18,7 +18,7 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
                           or "file name" in e.window_text().lower())), None)
 
     cancel = key == "{ESC}"
-    text = str(target)
+    text = " ".join(f'"{path}"' for path in target) if isinstance(target, (tuple, list)) else str(target)
     dialog = wait(dialog_now, title)
     if not cancel:
         # Use the same keyboard edit as a person. SetValue can report the
@@ -71,4 +71,4 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
     except RuntimeError as err:
         labels = [w.window_text() for w in windows()]
         raise RuntimeError(f"Native dialog stayed open after {action_id}; "
-                           f"requested {target.name}; remaining windows: {labels!r}") from err
+                           f"requested {text!r}; remaining windows: {labels!r}") from err

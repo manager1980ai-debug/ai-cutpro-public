@@ -44,12 +44,28 @@ public sealed class DxfContourScreenWindow : Window
             TextWrapping = TextWrapping.Wrap
         });
         if (preview.CopyLayout is { } layout)
+        {
+            var sources = layout.SourceNames;
             header.Children.Add(new TextBlock
             {
-                Text = $"Экранная раскладка. Копий чертежа: {layout.Copies.Count}. Поля и зазоры {layout.MarginAndGapMm:0} мм. " +
-                    "Без поворота и оптимизации; это не технологические параметры.",
+                Text = (sources is null
+                    ? $"Экранная раскладка. Копий чертежа: {layout.Copies.Count}."
+                    : $"Экранная раскладка. Источников: {sources.Count}; размещений: {layout.Copies.Count}.") +
+                    $" Поля и зазоры {layout.MarginAndGapMm:0} мм." +
+                    " Без поворота и оптимизации; это не технологические параметры.",
                 TextWrapping = TextWrapping.Wrap
             });
+            if (sources is not null)
+                header.Children.Add(new ScrollViewer
+                {
+                    MaxHeight = 68,
+                    Content = new TextBlock
+                    {
+                        Text = string.Join("  •  ", sources.Select((name, i) => $"№{i + 1}: {name}")),
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                });
+        }
         var progress = new TextBlock { TextWrapping = TextWrapping.Wrap };
         header.Children.Add(progress);
         var close = new Button { Content = "Закрыть контуры" };

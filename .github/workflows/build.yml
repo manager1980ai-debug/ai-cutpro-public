@@ -86,6 +86,10 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --line-crossing
+      - name: Windows native multi-DXF selection and read-only batch layout
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
+        timeout-minutes: 2
+        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-batch
       - name: Upload GUI smoke screenshot if available
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4

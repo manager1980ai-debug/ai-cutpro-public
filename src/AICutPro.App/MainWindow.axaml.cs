@@ -589,24 +589,101 @@ public partial class MainWindow : Window
                 StatusText.Text = "Экранные контуры DXF недоступны: " + string.Join("; ", result.Issues);
                 return;
             }
-            var window = new DxfContourScreenWindow(result, sheet);
             StatusText.Text = "Экранные контуры DXF построены. CAM и резка запрещены.";
-            // The modal owner cannot be edited. A pending file operation may
-            // still complete, so close if its result invalidates the snapshot.
-            var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-            guard.Tick += (_, _) =>
-            {
-                if (!StillCurrent())
-                    window.Close();
-            };
-            guard.Start();
-            try { await window.ShowDialog(this); }
-            finally { guard.Stop(); }
+            await ShowGuardedDxfScreenAsync(result, sheet, StillCurrent);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException)
         {
             if (StillCurrent())
                 StatusText.Text = "Экранные контуры DXF недоступны: " + ex.Message;
+        }
+        finally { _dxfContourScreenBusy = false; }
+    }
+
+    private async System.Threading.Tasks.Task ShowGuardedDxfScreenAsync(
+        DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent)
+    {
+        var window = new DxfContourScreenWindow(result, sheet);
+        // A pending file operation may complete even when the owner is modal.
+        var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        guard.Tick += (_, _) =>
+        {
+            if (!stillCurrent())
+                window.Close();
+        };
+        guard.Start();
+        try { await window.ShowDialog(this); }
+        finally { guard.Stop(); }
+    }
+
+    private async void ShowDxfBatchScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_dxfContourScreenBusy)
+            return;
+        if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var tolerance))
+        {
+            StatusText.Text = "Экранная раскладка DXF: проверьте допуск стыковки.";
+            return;
+        }
+        var sheet = _workspace.MaterialSheet;
+        var project = _project;
+        var activeDocument = _dxfPreview;
+        bool StillCurrent() => sheet == _workspace.MaterialSheet && ReferenceEquals(project, _project) &&
+            ReferenceEquals(activeDocument, _dxfPreview) &&
+            TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
+        var sourceNumber = 0;
+        _dxfContourScreenBusy = true;
+        try
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Выбрать DXF для экранной раскладки",
+                AllowMultiple = true,
+                FileTypeFilter = [new FilePickerFileType("DXF") { Patterns = ["*.dxf"] }]
+            });
+            if (files.Count == 0 || !StillCurrent()) return;
+            if (files.Count is < 2 or > DxfVirtualContourPreview.MaxDisplaySources)
+                throw new FormatException($"Выберите от 2 до {DxfVirtualContourPreview.MaxDisplaySources} файлов.");
+            var inputs = new List<DxfDisplayInput>(files.Count);
+            var buffer = new byte[81920];
+            long totalBytes = 0;
+            StatusText.Text = "Проверяю все выбранные DXF для экранной раскладки.";
+            foreach (var file in files)
+            {
+                sourceNumber++;
+                await using var stream = await file.OpenReadAsync();
+                using var data = new MemoryStream();
+                int count;
+                while ((count = await stream.ReadAsync(buffer.AsMemory())) > 0)
+                {
+                    totalBytes += count;
+                    if (data.Length + count > 8_000_000 || totalBytes > 24_000_000)
+                        throw new FormatException("Лимит: 8 МБ на файл, 24 МБ на весь набор.");
+                    data.Write(buffer, 0, count);
+                }
+                var bytes = data.ToArray();
+                var document = await System.Threading.Tasks.Task.Run(() => DxfFileReader.Read(bytes).Document);
+                if (!StillCurrent()) return;
+                inputs.Add(new(file.Name, document));
+            }
+            sourceNumber = 0;
+            var result = await System.Threading.Tasks.Task.Run(() =>
+                DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance));
+            if (!StillCurrent()) return;
+            if (!result.IsReadyForDisplay)
+            {
+                StatusText.Text = "Экранная раскладка DXF отклонена. " + string.Join("; ", result.Issues);
+                return;
+            }
+            StatusText.Text = "Экранная раскладка DXF построена. Активный чертёж и проект не изменены.";
+            await ShowGuardedDxfScreenAsync(result, sheet, StillCurrent);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
+            or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            if (StillCurrent())
+                StatusText.Text = "Экранная раскладка DXF отклонена. " +
+                    (sourceNumber > 0 ? $"Файл №{sourceNumber}: " : "") + ex.Message;
         }
         finally { _dxfContourScreenBusy = false; }
     }
