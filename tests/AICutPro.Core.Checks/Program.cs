@@ -5770,9 +5770,10 @@ var bundledAsciiDxf =
     "0\nENDSEC\n0\nEOF\n";
 var bundleSource = DxfReader.Parse(bundledAsciiDxf);
 var bundleMixed = new SheetMixedChainAssignmentRegister();
+var bundlePattern = new DxfDisplayStripePattern(17, 11, true);
 var bundleAnnotation = new SheetMixedChainAnnotation(
-    1, SheetOperationKind.BendReference,
-    SheetLineProcessingMode.SurfaceScore);
+    1, SheetOperationKind.PerforatedCut,
+    SheetLineProcessingMode.PerforatedThroughCut, bundlePattern);
 Assert(bundleMixed.Assign(bundleAnnotation, bundleSource.Shapes,
     mixedOpenSheet).IsValid, "Mixed project fixture accepts one analytic ARC chain");
 var bundle = CutProjectDxfWorkspaceCodec.Create(
@@ -5794,6 +5795,25 @@ Assert(recoveredBundle.Document.Shapes.Count == 3 &&
     recoveredMixedAnnotation == bundleAnnotation &&
     !recoveredBundle.MixedChains.CanGenerateMachineCommands,
     "Project reopen revalidates and restores exact DXF mixed annotations");
+var recoveredPatternPreview = SheetMixedChainAssignmentRegister.Validate(
+    bundleAnnotation, recoveredBundle.Document.Shapes, mixedOpenSheet);
+var recoveredStoredPattern = recoveredBundle.MixedChains.Snapshot()[1].DisplayPattern!;
+var recoveredIntervals = recoveredStoredPattern.Describe(recoveredPatternPreview.LengthMm);
+Assert(recoveredPatternPreview.SourceIndices.Order().SequenceEqual(new[] { 0, 1, 2 }) &&
+       recoveredIntervals.Count == 9 &&
+       recoveredIntervals[0] == new DxfDisplayStripe(0, 11, false) &&
+       recoveredIntervals[1] == new DxfDisplayStripe(11, 28, true) &&
+       recoveredIntervals[^1].FromMm == 112 && !recoveredIntervals[^1].Marked &&
+       Math.Abs(recoveredIntervals[^1].ToMm - (90 + Math.PI * 10)) < 1e-8 &&
+       !SheetMixedChainAssignmentRegister.Validate(
+          bundleAnnotation with { DisplayPattern = new(0, 2, false) }, bundleSource.Shapes, mixedOpenSheet).IsValid &&
+       !SheetMixedChainAssignmentRegister.Validate(
+          bundleAnnotation with { DisplayPattern = new(0.1, 0.1, false) }, bundleSource.Shapes, mixedOpenSheet).IsValid &&
+       !SheetMixedChainAssignmentRegister.Validate(
+          bundleAnnotation with { Processing = SheetLineProcessingMode.NoCut }, bundleSource.Shapes, mixedOpenSheet).IsValid,
+       "Finite screen stripe descriptions survive the native schema and reject bad lengths, complexity and incompatible treatment");
+Console.WriteLine("DXF mixed display intervals PASS: exact source indices, versioned stripe pattern, bounded analytical distances");
+
 // Two individually valid annotation files on the same ordered DXF may
 // still be invalid together. Exercise the real project file read/write gates.
 var conflictingBundleLines = new SheetLineAssignmentRegister();

@@ -9,7 +9,36 @@ namespace AICutPro.Core;
 public sealed record SheetMixedChainAnnotation(
     int SelectedShapeIndex,
     SheetOperationKind Kind,
-    SheetLineProcessingMode Processing);
+    SheetLineProcessingMode Processing,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    DxfDisplayStripePattern? DisplayPattern = null);
+
+/// <summary>Scalar distances for a visual annotation, not machine positions.</summary>
+public sealed record DxfDisplayStripePattern(double MarkMm, double BlankMm, bool BeginWithBlank)
+{
+    public IReadOnlyList<DxfDisplayStripe> Describe(double lengthMm)
+    {
+        if (!double.IsFinite(lengthMm) || lengthMm <= 0 ||
+            !double.IsFinite(MarkMm) || MarkMm is < 0.1 or > 10000 ||
+            !double.IsFinite(BlankMm) || BlankMm is < 0.1 or > 10000)
+            throw new FormatException("Screen stripe lengths must be finite and between 0.1 and 10000 mm.");
+        var spans = new List<DxfDisplayStripe>();
+        var isMarked = !BeginWithBlank;
+        double start = 0;
+        while (start < lengthMm)
+        {
+            if (spans.Count >= 512)
+                throw new FormatException("Too many screen stripe intervals (maximum 512).");
+            var end = Math.Min(lengthMm, start + (isMarked ? MarkMm : BlankMm));
+            spans.Add(new(start, end, isMarked));
+            start = end;
+            isMarked = !isMarked;
+        }
+        return spans.AsReadOnly();
+    }
+}
+
+public sealed record DxfDisplayStripe(double FromMm, double ToMm, bool Marked);
 
 public sealed class SheetMixedChainAssignmentRegister
 {
@@ -48,8 +77,14 @@ public sealed class SheetMixedChainAssignmentRegister
              SheetLineProcessingMode.PerforatedThroughCut))
             return new(false, [], null, 0,
                 ["Mixed open-chain preview needs an explicit valid operation and treatment."]);
-        return MixedOpenChainAssembler.Assemble(
-            shapes, annotation.SelectedShapeIndex, sheet);
+        var preview = MixedOpenChainAssembler.Assemble(shapes, annotation.SelectedShapeIndex, sheet);
+        if (!preview.IsValid || annotation.DisplayPattern is not { } pattern)
+            return preview;
+        if (annotation.Processing != SheetLineProcessingMode.PerforatedThroughCut)
+            return new(false, [], null, 0, ["A screen stripe pattern requires the interrupted preview mode."]);
+        try { _ = pattern.Describe(preview.LengthMm); }
+        catch (FormatException error) { return new(false, [], null, 0, [error.Message]); }
+        return preview;
     }
 
     public MixedOpenChainPreview Assign(
@@ -99,7 +134,8 @@ public static class SheetMixedChainSidecar
             if (!validated.Assign(entry, shapes, sheet).IsValid)
                 throw new FormatException("Cannot export invalid mixed-chain assignment.");
         var json = JsonSerializer.Serialize(new Payload(
-            1, sheet.WidthMm, sheet.HeightMm, identities, entries));
+            entries.Any(entry => entry.DisplayPattern is not null) ? 2 : 1,
+            sheet.WidthMm, sheet.HeightMm, identities, entries));
         if (json.Length > MaxJsonChars)
             throw new FormatException("Mixed-chain sidecar is too large.");
         return json;
@@ -119,7 +155,7 @@ public static class SheetMixedChainSidecar
         {
             throw new FormatException("Malformed mixed-chain sidecar JSON.", ex);
         }
-        if (payload is null || payload.Version != 1 ||
+        if (payload is null || payload.Version is not (1 or 2) ||
             payload.SheetWidthMm != sheet.WidthMm ||
             payload.SheetHeightMm != sheet.HeightMm ||
             payload.ShapeIdentities is null || payload.Entries is null ||
@@ -128,6 +164,8 @@ public static class SheetMixedChainSidecar
             !payload.ShapeIdentities.SequenceEqual(actual))
             throw new FormatException(
                 "Mixed-chain sidecar version, sheet or exact DXF geometry differs.");
+        if ((payload.Version == 2) != payload.Entries.Any(e => e?.DisplayPattern is not null))
+            throw new FormatException("Mixed-chain sidecar pattern version differs.");
         var staged = new SheetMixedChainAssignmentRegister();
         foreach (var entry in payload.Entries)
             if (entry is null ||

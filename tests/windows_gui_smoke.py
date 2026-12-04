@@ -2150,6 +2150,12 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
                     or json.loads(actual_bundle["LineAnnotationsJson"]) !=
                        json.loads(expected_bundle["LineAnnotationsJson"])):
                 raise RuntimeError("Native Save modified source geometry or restored DXF assignment payload")
+            stored = json.loads(actual_bundle["MixedAnnotationsJson"])
+            if (stored.get("Version") != 2 or len(stored["Entries"]) != 1
+                    or stored["Entries"][0]["SelectedShapeIndex"] != 1
+                    or stored["Entries"][0].get("DisplayPattern") != {
+                        "MarkMm": 17, "BlankMm": 11, "BeginWithBlank": True}):
+                raise RuntimeError("Native Save lost the selected ARC or the mixed display stripe data")
             # Switch to a project without DXF to prove the reopened annotation
             # comes from disk, rather than a still-live Undo snapshot.
             wait_for(lambda: named(window, "Создать новый проект"), "new project").iface_invoke.Invoke()
@@ -2169,6 +2175,17 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
             wait_for(lambda: any("смешанных 1" in t.window_text() and "Из проекта восстановлено" in t.window_text()
                                  for t in reopened_editor.descendants(control_type="Text")),
                      "saved mixed ARC assignment restored from disk")
+            def show_saved_pattern(editor):
+                wait_for(lambda: named(editor, "Выбрать первую импортированную DXF-кривую"),
+                         "select the saved ARC").iface_invoke.Invoke()
+                wait_for(lambda: named(editor, "Предпросмотр смешанной цепочки LINE/ARC/POLYLINE"),
+                         "preview the analytic chain").iface_invoke.Invoke()
+                wait_for(lambda: any("Смешанная цепочка: 3 DXF-объектов" in t.window_text() and
+                                     "Экранные интервалы: 9; метка 17 мм; пауза 11 мм; сначала пауза." in t.window_text()
+                                     for t in editor.descendants(control_type="Text")),
+                         "restored screen intervals and three source entities")
+
+            show_saved_pattern(reopened_editor)
             reopened_editor.close()
             status("Назначения DXF сохранены в текущем проекте")
             if target.read_bytes() != frozen_snapshot or fixture.read_bytes() != fixture_bytes:
@@ -2190,11 +2207,13 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
             wait_for(lambda: any("смешанных 1" in t.window_text() and "Из проекта восстановлено" in t.window_text()
                                  for t in active_editor.descendants(control_type="Text")),
                      "existing mixed assignment remains after failed Open")
+            show_saved_pattern(active_editor)
             active_editor.close()
             status("Назначения DXF сохранены в текущем проекте")
             if (fixture.read_bytes() != fixture_bytes or target.read_bytes() != frozen_snapshot
                     or conflict_path.read_bytes() != conflict_bytes):
                 raise RuntimeError("Failure to open a conflicting project changed a project file")
+            print("GUI native mixed DXF intervals PASS: exact JSON, reopened striping and retained after conflict")
             print("GUI native DXF assignment conflict PASS: rejected, active ARC and all files unchanged")
 
 

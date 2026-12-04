@@ -794,7 +794,21 @@ public sealed class SheetOperationsWindow : Window
             3 => SheetOperationKind.Marking,
             _ => SheetOperationKind.Unassigned
         };
-        var annotation = new SheetMixedChainAnnotation(index, kind, SelectedProcessing());
+        var processing = SelectedProcessing();
+        if (kind == SheetOperationKind.PerforatedCut && processing == SheetLineProcessingMode.AutoLegacy)
+            processing = SheetLineProcessingMode.PerforatedThroughCut;
+        DxfDisplayStripePattern? pattern = null;
+        if (processing == SheetLineProcessingMode.PerforatedThroughCut)
+        {
+            if (!double.TryParse(_cut.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var mark) ||
+                !double.TryParse(_skip.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var blank))
+            {
+                _status.Text = "Для экранных отметок задайте обе длины в миллиметрах.";
+                return;
+            }
+            pattern = new(mark, blank, _chainFirstPhase.SelectedIndex == 1);
+        }
+        var annotation = new SheetMixedChainAnnotation(index, kind, processing, pattern);
         var result = SheetMixedChainAssignmentRegister.Validate(
             annotation, _allDxfShapes, _sheet);
         if (result.IsValid && result.SourceIndices.Any(sourceIndex =>
@@ -822,7 +836,8 @@ public sealed class SheetOperationsWindow : Window
         result = _mixedAssignments.Assign(annotation, _allDxfShapes, _sheet);
         _status.Text = result.IsValid
             ? $"Назначена смешанная цепочка. Всего: {_mixedAssignments.Count}. " +
-              "Это только аннотация предпросмотра без CAM."
+              "Это только аннотация предпросмотра без CAM." +
+              (pattern is null ? "" : " " + DescribeMixedPattern(pattern, result.LengthMm))
             : "Смешанная цепочка отклонена: " + string.Join("; ", result.Issues);
     }
 
@@ -1009,7 +1024,17 @@ public sealed class SheetOperationsWindow : Window
             });
         _status.Text = $"Смешанная цепочка: {result.SourceIndices.Count} DXF-объектов; " +
             $"длина {result.LengthMm:0.###} мм. Аналитические дуги сохранены. " +
-            "Только изображение: CAM, Cut/Skip и управление станком запрещены.";
+            "Только изображение: CAM и управление станком запрещены.";
+        if (_mixedAssignments.TryGet(selected, out var annotation) && annotation?.DisplayPattern is { } stored)
+            _status.Text += " " + DescribeMixedPattern(stored, result.LengthMm);
+    }
+
+    private static string DescribeMixedPattern(DxfDisplayStripePattern pattern, double lengthMm)
+    {
+        var spans = pattern.Describe(lengthMm);
+        return FormattableString.Invariant(
+            $"Экранные интервалы: {spans.Count}; метка {pattern.MarkMm:0.###} мм; пауза {pattern.BlankMm:0.###} мм; ") +
+            (pattern.BeginWithBlank ? "сначала пауза." : "сначала метка.");
     }
 
     private void RenderOpenCurve()
