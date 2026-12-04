@@ -12,6 +12,7 @@ import sys
 
 from fetch_platez_dxf import SHA256 as PLATEZ_SHA256
 from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
+from fetch_turing_dxf import SHA256 as TURING_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
 PINNED = {
@@ -55,6 +56,7 @@ def main():
     parser.add_argument("--framedeck", required=True, type=Path)
     parser.add_argument("--platez", type=Path, help="Pinned plate-z R14 diagnostic input (no redistribution)")
     parser.add_argument("--keycool", type=Path, help="Pinned Keycool R2007 plate (no redistribution)")
+    parser.add_argument("--turing", type=Path, help="Pinned Turing Pi 2 R2018 enclosure plate (no redistribution)")
     parser.add_argument("--out", required=True, type=Path, help="New directory outside the checkout")
     parser.add_argument("--dotnet", default="dotnet")
     args = parser.parse_args()
@@ -73,6 +75,9 @@ def main():
     if args.keycool:
         sources["AI_CUTPRO_KEYCOOL_DXF"] = args.keycool.resolve()
         pinned["AI_CUTPRO_KEYCOOL_DXF"] = KEYCOOL_SHA256
+    if args.turing:
+        sources["AI_CUTPRO_TURING_DXF"] = args.turing.resolve()
+        pinned["AI_CUTPRO_TURING_DXF"] = TURING_SHA256
     out.mkdir(parents=True, exist_ok=False)
     report = {"schema": 1, "scope": "headless only; no native Windows, manual or equipment acceptance",
               "result": "failed", "steps": {}}
@@ -80,6 +85,7 @@ def main():
     env = dict(os.environ, AI_CUTPRO_CI_DXF_DIR=fixtures, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     env.pop("AI_CUTPRO_PLATEZ_DXF", None)
     env.pop("AI_CUTPRO_KEYCOOL_DXF", None)
+    env.pop("AI_CUTPRO_TURING_DXF", None)
     env.update({key: str(path) for key, path in sources.items()})
 
     def run(label, cmd, markers=()):
@@ -105,7 +111,8 @@ def main():
         run("release", [dotnet, "build", "src/AICutPro.App/AICutPro.App.csproj", "-c", "Release"])
         run("core", [dotnet, "run", "--project", "tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj",
                      "-c", "Release"], CORE_MARKERS + (("plate-z diagnostic DXF PASS",) if args.platez else ()) +
-            (("Keycool original R2007 PASS", "Keycool verified translation PASS") if args.keycool else ()))
+            (("Keycool original R2007 PASS", "Keycool verified translation PASS") if args.keycool else ()) +
+            (("Turing Pi 2 original R2018 PASS",) if args.turing else ()))
         external = [sys.executable, "tests/external_dxf_check.py", fixtures]
         run("external-default", external, ("independent ezdxf PASS",))
         run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
@@ -116,7 +123,8 @@ def main():
             ("LattePanda independent topology PASS", "Framedeck independent topology PASS",
              "External screen arrangement GEOS PASS") +
             (("plate-z independent XY reference PASS",) if args.platez else ()) +
-            (("Keycool independent R2007 topology PASS",) if args.keycool else ()))
+            (("Keycool independent R2007 topology PASS",) if args.keycool else ()) +
+            (("Turing Pi 2 independent R2018 topology PASS",) if args.turing else ()))
         if revision() != report["sha"]:
             raise ValueError("Candidate revision changed during verification")
         report["originals_unchanged"] = before == {key: sha256(path) for key, path in sources.items()}

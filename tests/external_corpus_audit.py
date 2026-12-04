@@ -883,6 +883,59 @@ def verify_keycool_original():
           f"net {exact:.10f} mm² and perimeter {length_a:.10f} mm, separate R2018 verified")
 
 
+def verify_turing_original():
+    """Independent check of a real R2018 enclosure plate, not a LINE/ARC source."""
+    from fetch_turing_dxf import SHA256
+    from shapely.geometry import Point, Polygon
+
+    filename = os.environ.get("AI_CUTPRO_TURING_DXF")
+    if not filename:
+        return
+    path = pathlib.Path(filename)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    doc = ezdxf.readfile(path)
+    model = doc.modelspace()
+    assert doc.dxfversion == "AC1032" and doc.units == 4
+    assert collections.Counter(e.dxftype() for e in model) == {"LWPOLYLINE": 2, "CIRCLE": 10}
+    outer, rectangle = sorted((Polygon(e.get_points("xy")) for e in model.query("LWPOLYLINE")),
+                              key=lambda p: -p.area)
+    assert outer.is_valid and rectangle.is_valid and outer.contains(rectangle)
+    assert all(e.closed and not e.has_arc and e.dxf.elevation == 0 and
+               tuple(e.dxf.extrusion) == (0, 0, 1) for e in model.query("LWPOLYLINE"))
+    circles = []
+    for e in model.query("CIRCLE"):
+        center, radius = e.dxf.center, e.dxf.radius
+        assert center.z == 0 and tuple(e.dxf.extrusion) == (0, 0, 1)
+        p = Point(center.x, center.y)
+        assert outer.contains(p) and outer.boundary.distance(p) > radius
+        assert p.distance(rectangle) > radius and all(p.distance(q) > radius + r for q, r in circles)
+        circles.append((p, radius))
+    exact = outer.area - rectangle.area - math.pi * math.fsum(r * r for _, r in circles)
+    expected_length = outer.length + rectangle.length + math.tau * math.fsum(r for _, r in circles)
+    groups = sorted(collections.Counter(2 * r for _, r in circles).items())
+    assert len(groups) == 4 and [count for _, count in groups] == [1, 7, 1, 1]
+
+    folder = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    core = json.loads((folder / "turing-back.json").read_text(encoding="utf-8-sig"))
+    assert abs(exact - core["NetAreaMm2"]) < 1e-7 and core["OtherCutouts"] == 1
+    assert [(g["DiameterMm"], g["Count"]) for g in core["RoundCutoutGroups"]] == groups
+    outer_ring, = (r for r in core["Rings"] if r["Depth"] == 0)
+    assert len(core["Rings"]) == 12 and all(r["Depth"] == 1 and r["ParentIndex"] == outer_ring["Index"]
+                                           for r in core["Rings"] if r is not outer_ring)
+    expected_edges = [edge for e in model.query("LWPOLYLINE") for edge in e.virtual_entities()]
+    expected_edges.extend(model.query("CIRCLE"))
+    a, parents_a, _, length_a, _ = latte_panda_rings(expected_edges, {0: 1, 1: 11})
+    export = ezdxf.readfile(folder / "turing-back.roundtrip.dxf")
+    assert export.dxfversion == "AC1032" and export.units == 4
+    b, parents_b, approximate_area, length_b, _ = latte_panda_rings(export.modelspace(), {0: 1, 1: 11})
+    assert abs(expected_length - length_a) < 1e-8 and abs(length_a - length_b) < 1e-8
+    assert abs(exact - approximate_area) < 0.0001
+    compare_lattepanda_rings(a, parents_a, b, parents_b)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    print(f"Turing Pi 2 independent R2018 topology PASS: 11 holes, 4 exact diameter groups, "
+          f"net {exact:.10f} mm² and perimeter {length_b:.10f} mm, separate R2018 verified")
+
+
 def verify_platez_diagnostic_original():
     """Reference XY geometry only; never normalize or accept this 3D source."""
     from ezdxf.lldxf.validator import dxf_info
@@ -978,3 +1031,4 @@ if __name__ == "__main__":
     verify_platez_diagnostic_original()
     verify_external_screen_arrangement()
     verify_keycool_original()
+    verify_turing_original()

@@ -2780,6 +2780,48 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_KEYCOOL_DXF") is { Length: > 0
     Console.WriteLine("Keycool original R2007 PASS: 472 entities, 88 owned holes, separate R2018 reimport");
 }
 
+// Original R2018 electronics enclosure: distinct from the separate LINE/ARC corpus criterion.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_TURING_DXF") is { Length: > 0 } turingPath)
+{
+    var original = File.ReadAllBytes(turingPath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))
+               .Equals("e84173ff915c9d196993c14aa592fa80c3d0c13ebdb62e7bd36bd11bea722542",
+                   StringComparison.OrdinalIgnoreCase), "Turing enclosure original bytes");
+    var read = DxfFileReader.Read(original);
+    var doc = read.Document;
+    Assert(read.AcadVersion == "AC1032" && doc.InsUnits == 4 && doc.Warnings.Count == 0 &&
+           doc.ReadAudit is { DiagnosticOnly: false, PreviewEntities: 12, SkippedEntities: 0 } &&
+           doc.Shapes.Count(s => s is DxfCircle) == 10 &&
+           doc.Shapes.Count(s => s is DxfPolyline or DxfBulgedPolyline) == 2,
+           "Turing enclosure R2018: complete millimetre POLYLINE/CIRCLE import");
+    const double joinMm = 0.0001;
+    var paths = PreviewDxfExporter.ValidateDocument(doc, joinMm);
+    var topo = PreviewContourTopology.Analyze(paths, joinMm);
+    var outer = topo.Rings.Single(r => r.Depth == 0);
+    Assert(topo.IsValid && !topo.CanStartMachine && topo.Rings.Count == 12 &&
+           topo.Rings.Count(r => r.Depth == 1 && r.ParentIndex == outer.Index) == 11 &&
+           Math.Abs(topo.NetAreaMm2 - 15281.12922266427) < 1e-7,
+           "All 11 actual cutouts have one owner and the measured area agrees");
+    var export = PreviewDxfExporter.Export(paths, joinMm);
+    var reopened = PreviewDxfRoundTripVerifier.Verify(paths, export, joinMm);
+    Assert(PreviewContourTopology.Analyze(reopened, joinMm).Rings.Count == 12 &&
+           original.SequenceEqual(File.ReadAllBytes(turingPath)),
+           "Separate verified R2018 round trip leaves original bytes untouched");
+    var screen = DxfVirtualContourPreview.BuildCopies(doc, new Sheet(220, 110), 1, joinMm);
+    var part = DxfDisplayInspection.Find(screen, new PreviewPoint(105.25, 51.5), 12);
+    Assert(part is { Cutouts: 11, OtherCutouts: 1 } &&
+           part.RoundCutoutGroups.Select(g => g.Count).SequenceEqual([1, 7, 1, 1]),
+           "Real R2018: exact nearby radii remain distinct; rectangular opening not counted as round");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } auditDir)
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, "turing-back.roundtrip.dxf"), export);
+        File.WriteAllText(Path.Combine(auditDir, "turing-back.json"), JsonSerializer.Serialize(
+            new { topo.NetAreaMm2, topo.Rings, part!.RoundCutoutGroups, part.OtherCutouts }));
+    }
+    Console.WriteLine("Turing Pi 2 original R2018 PASS: 11 owned cutouts, exact diameter groups, separate R2018 reimport");
+}
+
 // Original civil electronics bracket with an exterior consisting of LINE and ARC.
 if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: > 0 } casePath)
 {
