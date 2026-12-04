@@ -759,6 +759,73 @@ def verify_framedeck_original():
           f"net delta {abs(core['NetAreaMm2'] - area_a):.8f} mm², max ring delta {max_delta:.8f} mm²")
 
 
+def verify_external_screen_arrangement():
+    """Compare actual sampled screen paths to independent licensed-source reference rings."""
+    from shapely.affinity import translate
+    from shapely.geometry import Polygon, box
+
+    inputs = (os.environ.get("AI_CUTPRO_FRAMEDECK_DXF"), os.environ.get("AI_CUTPRO_LATTEPANDA_DXF"))
+    if not all(inputs):
+        return
+    audit = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    result = json.loads((audit / "external-screen-layout.json").read_text(encoding="utf-8-sig"))
+    copies = result["CopyLayout"]["Copies"]
+    frames = result["Frames"]
+    assert [(p["Number"], p["SourceNumber"], p["QuarterTurn"]) for p in copies] == [(1, 1, False), (2, 2, False)]
+    assert [row["CopyNumber"] for row in frames] == [1] * 3 + [2] * 11
+    gap = 5
+    stock = box(0, 0, 600, 480)
+    envelopes = []
+    total_area = 0.0
+    worst_distance = 0.0
+    for i, (filename, counts, placement) in enumerate(zip(inputs, ({0: 1, 1: 2}, {0: 1, 1: 1, 2: 9}), copies), 1):
+        rings, parents, area, _, bounds = latte_panda_rings(ezdxf.readfile(filename).modelspace(), counts)
+        x, y = placement["MinX"], placement["MinY"]
+        reference = [translate(ring, xoff=x - bounds[0], yoff=y - bounds[1]) for ring in rings]
+        outer, = (ring for ring, ancestor in zip(reference, parents) if not ancestor)
+        measured = (x, y, x + bounds[2] - bounds[0], y + bounds[3] - bounds[1])
+        actual_box = tuple(placement[k] for k in ("MinX", "MinY", "MaxX", "MaxY"))
+        assert max(abs(a - b) for a, b in zip(measured, actual_box)) < 2e-6
+        envelope = box(*measured)
+        assert stock.buffer(2e-6).covers(envelope.buffer(gap, join_style="mitre"))
+        assert all(envelope.distance(prev) >= gap - 2e-6 for prev in envelopes)
+        envelopes.append(envelope)
+        assert stock.buffer(2e-6).covers(outer)
+        total_area += area
+
+        group = [row for row in frames if row["CopyNumber"] == i]
+        assert all(row["SourceNumber"] == i for row in group)
+        assert collections.Counter(row["Depth"] for row in group) == counts
+        assert len({row["RingIndex"] for row in group}) == len(group)
+        by_reference = {}
+        for row in group:
+            shape = Polygon([(point["X"], point["Y"]) for point in row["Polyline"]])
+            assert shape.is_valid, (i, row["RingIndex"])
+            candidates = [(j, target.boundary.hausdorff_distance(shape.boundary))
+                          for j, target in enumerate(reference) if len(parents[j]) == row["Depth"]]
+            match, distance = min(candidates, key=lambda item: item[1])
+            # Display polylines have a bounded chord error, not analytic arc coordinates.
+            assert distance <= 0.100002 and match not in by_reference, (i, match, distance)
+            assert envelope.buffer(2e-6).covers(shape)
+            by_reference[match] = row
+            worst_distance = max(worst_distance, distance)
+        for ring_index, row in by_reference.items():
+            immediate = [p for p in parents[ring_index] if len(parents[p]) == row["Depth"] - 1]
+            assert len(immediate) == int(row["Depth"] > 0)
+            assert row["ParentIndex"] == (by_reference[immediate[0]]["RingIndex"] if immediate else None)
+
+    assert abs(result["NetAreaMm2"] - total_area) < 0.0004
+    evidence = result["SheetMetrics"]
+    assert evidence["SheetAreaMm2"] == stock.area
+    assert abs(evidence["PartAreaPercent"] - 100 * total_area / stock.area) < 2e-7
+    span = (max(b.bounds[2] for b in envelopes) - min(b.bounds[0] for b in envelopes),
+            max(b.bounds[3] for b in envelopes) - min(b.bounds[1] for b in envelopes))
+    assert max(abs(a - b) for a, b in zip(span, (evidence["SpanWidthMm"], evidence["SpanHeightMm"]))) < 2e-6
+    print(f"External screen arrangement GEOS PASS: 14 rings, exact owners, 5 mm clearance, "
+          f"net area delta {abs(result['NetAreaMm2'] - total_area):.8f} mm², "
+          f"screen boundary max distance {worst_distance:.8f} mm")
+
+
 def verify_platez_diagnostic_original():
     """Reference XY geometry only; never normalize or accept this 3D source."""
     from ezdxf.lldxf.validator import dxf_info
@@ -852,3 +919,4 @@ if __name__ == "__main__":
     verify_lattepanda_original()
     verify_framedeck_original()
     verify_platez_diagnostic_original()
+    verify_external_screen_arrangement()

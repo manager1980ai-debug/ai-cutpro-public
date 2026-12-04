@@ -102,7 +102,8 @@ def main():
         run("external-geos", [sys.executable, "tests/external_geos_check.py", fixtures],
             ("GEOS/Shapely independent preview PASS",))
         run("external-corpus", [sys.executable, "tests/external_corpus_audit.py"],
-            ("LattePanda independent topology PASS", "Framedeck independent topology PASS") +
+            ("LattePanda independent topology PASS", "Framedeck independent topology PASS",
+             "External screen arrangement GEOS PASS") +
             (("plate-z independent XY reference PASS",) if args.platez else ()))
         if revision() != report["sha"]:
             raise ValueError("Candidate revision changed during verification")

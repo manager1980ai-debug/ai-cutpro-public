@@ -2703,6 +2703,19 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: >
                batch.CopyLayout?.Copies[1].MinY > batch.CopyLayout?.Copies[0].MaxY &&
                original.SequenceEqual(File.ReadAllBytes(casePath)) && standBytes.SequenceEqual(File.ReadAllBytes(batchStandPath)),
                "Mixed licensed originals preserve distinct hierarchy and unequal row heights without editing files");
+        var tooShort = DxfVirtualContourPreview.BuildBatch(
+            [new("Framedeck R14", doc), new("LattePanda R2013", standDoc)], new Sheet(600, 440), joinMm);
+        Assert(!tooShort.IsReadyForDisplay && tooShort.CopyLayout is null && tooShort.Frames.Count == 0,
+            "The complete mixed batch cannot fit a sheet shorter than stand plus margins");
+        if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } batchAudit)
+        {
+            Directory.CreateDirectory(batchAudit);
+            File.WriteAllText(Path.Combine(batchAudit, "external-screen-layout.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    batch.NetAreaMm2, batch.SheetMetrics, batch.CopyLayout, batch.Frames
+                }));
+        }
         Console.WriteLine("External DXF display batch PASS: R14 and R2013 originals, 14 rings, separate sources");
     }
     Console.WriteLine("Framedeck display copies PASS: mixed LINE/ARC outer rings and two CIRCLE holes per copy");
