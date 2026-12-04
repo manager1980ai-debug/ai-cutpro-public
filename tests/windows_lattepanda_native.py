@@ -10,6 +10,7 @@ from pywinauto import Desktop
 
 from external_corpus_audit import verify_lattepanda_native_saves
 from fetch_lattepanda_dxf import SHA256
+from windows_dxf_picker import choose_dxf
 
 
 def probe(executable, source, directory):
@@ -52,31 +53,17 @@ def probe(executable, source, directory):
         wait(lambda: control.iface_value.CurrentValue == str(value), name + " value")
         return control
 
-    def picker(title, target, key="{ENTER}"):
-        dialog = wait(lambda: next((w for w in windows() if w.window_text() == title), None), title)
-        field = wait(lambda: next((e for e in dialog.descendants(control_type="Edit")
-                                   if e.is_enabled() and e.is_visible()
-                                   and (e.element_info.automation_id in ("1148", "1001")
-                                        or "file name" in e.window_text().lower())), None),
-                     "native filename")
-        field.set_focus()
-        field.type_keys("^a", set_foreground=True)
-        field.type_keys(str(target), with_spaces=True, pause=0.005, set_foreground=True)
-        if field.iface_value.CurrentValue != str(target):
-            raise RuntimeError("A native file dialog did not receive the exact filename")
-        field.type_keys(key, set_foreground=True)
-        wait(lambda: not any(w.window_text() == title for w in windows()), title + " closed")
-
     def open_dxf(path, version, position):
         click("Открыть DXF (предпросмотр)")
-        picker("Открыть DXF для просмотра", path)
+        choose_dxf(windows, wait, "Открыть DXF для просмотра", path)
         status("версия: " + version)
         status("Аналитическая вложенность: 11 контур(ов). площадь с учётом внутренних контуров 238021.548 мм².")
         status(position)
 
     def save_dxf(path, cancel=False):
         click("Сохранить проверенные контуры DXF")
-        picker("Сохранить аналитические DXF-контуры", path, "{ESC}" if cancel else "{ENTER}")
+        choose_dxf(windows, wait, "Сохранить аналитические DXF-контуры", path,
+                   "{ESC}" if cancel else "{ENTER}")
         status("Сохранение DXF отменено." if cancel else "DXF сохранён: 11 контур(ов).")
         if path.exists() == cancel or source.read_bytes() != original:
             raise RuntimeError("Native Save produced an unexpected file or touched the upstream source")
@@ -122,5 +109,5 @@ def probe(executable, source, directory):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    with tempfile.TemporaryDirectory(prefix="cutpro-lattepanda-") as directory:
+    with tempfile.TemporaryDirectory(prefix="native-roundtrip-", dir=source.parent) as directory:
         probe(executable, source, Path(directory))

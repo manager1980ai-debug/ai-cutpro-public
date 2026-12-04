@@ -1054,7 +1054,7 @@ def probe_exact_line_repair(executable):
             proc.kill()
 
 
-def probe_single_line_gap(executable, branch=False):
+def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
     target = (pathlib.Path.cwd() / "dist" / ("line_branch.dxf" if branch else "line_gap.dxf")).resolve()
     pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
              "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
@@ -1164,6 +1164,40 @@ def probe_single_line_gap(executable, branch=False):
         if target.read_bytes() != original:
             raise RuntimeError("Single LINE gap repair modified the original")
         print("GUI single LINE gap repair PASS: explicit intent, measured gap, cancel/apply/Undo/Redo")
+        if native_roundtrip:
+            import ezdxf
+            from windows_dxf_picker import choose_dxf
+
+            output = target.with_name("line-gap-repaired.dxf")
+            output.unlink(missing_ok=True)
+
+            def owned_windows():
+                roots = windows()
+                return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                                if w.process_id() == proc.pid and w.is_visible()]
+
+            click(main, "Сохранить проверенные контуры DXF")
+            choose_dxf(owned_windows, wait_for, "Сохранить аналитические DXF-контуры", output)
+            status(main, "DXF сохранён: 1 контур(ов).")
+            readback = ezdxf.readfile(output)
+            model = tuple(readback.modelspace())
+            if readback.dxfversion != "AC1032" or readback.units != 4 or len(model) != 5:
+                raise RuntimeError("The repaired file is not a five-LINE millimetre R2018 drawing")
+            if any(e.dxftype() != "LINE" for e in model):
+                raise RuntimeError("Repair unexpectedly introduced other entity types")
+            expected = {tuple(sorted(((x, y, 0), (xx, yy, 0))))
+                        for x, y, xx, yy in edges + [(10, 10, 10.2, 10)]}
+            actual = {tuple(sorted((tuple(e.dxf.start), tuple(e.dxf.end)))) for e in model}
+            if actual != expected:
+                raise RuntimeError("Repair lost, moved, or substituted a source segment")
+            click(main, "Открыть DXF (предпросмотр)")
+            choose_dxf(owned_windows, wait_for, "Открыть DXF для просмотра", output)
+            status(main, "Аналитическая вложенность: 1 контур(ов). площадь с учётом внутренних контуров 19800 мм².")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            if target.read_bytes() != original:
+                raise RuntimeError("Native Save or Open modified the damaged source")
+            print("GUI native line-gap repair PASS: five exact edges, new DXF, reopen and unchanged source")
     finally:
         proc.terminate()
         try:
@@ -1781,6 +1815,10 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
+        screenshot.parent.mkdir(parents=True, exist_ok=True)
+        probe_single_line_gap(executable, native_roundtrip=True)
+        return
     process = subprocess.Popen([str(executable)], cwd=executable.parent)
     try:
         for _ in range(30):
