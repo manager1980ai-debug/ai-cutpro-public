@@ -8,6 +8,9 @@ public sealed record DxfFileReadResult(DxfImportResult Document, string Encoding
 
 internal sealed class DxfHeaderMetadataException(string message) : FormatException(message);
 
+internal sealed class DxfForeignFormatException(string format)
+    : FormatException("Recognized " + format + " file signature; this file is not a DXF drawing.");
+
 /// <summary>
 /// Byte-oriented import for ASCII DXF of different AutoCAD generations.
 /// Unknown code pages, malformed bytes, binary DXF and uncertain formats fail closed.
@@ -45,6 +48,18 @@ public static class DxfFileReader
             throw new FormatException("DXF file must contain 1..8000000 bytes.");
         if (bytes.AsSpan().StartsWith("AutoCAD Binary DXF"u8))
             throw new FormatException("Binary DXF is not supported; export as ASCII DXF.");
+        // A filename extension is not a content type. Recognize only exact,
+        // known headers here; unknown data remains subject to strict DXF parsing.
+        var signature = bytes.AsSpan();
+        if (signature.StartsWith("%PDF-"u8))
+            throw new DxfForeignFormatException("PDF");
+        if (signature.StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+            throw new DxfForeignFormatException("PNG");
+        if (signature.StartsWith(new byte[] { 255, 216, 255 }))
+            throw new DxfForeignFormatException("JPEG");
+        if (signature.StartsWith(new byte[] { 80, 75, 3, 4 }) ||
+            signature.StartsWith(new byte[] { 80, 75, 5, 6 }))
+            throw new DxfForeignFormatException("ZIP");
         if (bytes.AsSpan().IndexOf((byte)0) >= 0 &&
             !(bytes.Length >= 2 &&
               ((bytes[0] == 0xff && bytes[1] == 0xfe) || (bytes[0] == 0xfe && bytes[1] == 0xff))))

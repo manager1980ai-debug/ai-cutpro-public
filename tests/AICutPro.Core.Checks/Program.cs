@@ -524,6 +524,26 @@ static bool RefusesDxf(Action action)
     try { action(); return false; }
     catch (FormatException) { return true; }
 }
+static string ReadFailureCode(byte[] bytes, bool prefix)
+{
+    try
+    {
+        _ = prefix ? DxfFileReader.ReadConfirmedDiagnosticPrefix(bytes) : DxfFileReader.Read(bytes);
+        throw new InvalidOperationException("Unexpectedly accepted a non-DXF file");
+    }
+    catch (FormatException error) { return DxfDiagnosticCatalog.Classify(error).Code; }
+}
+var foreignDxfInputs = new byte[][] {
+    "%PDF-1.7\n"u8.ToArray(), [137,80,78,71,13,10,26,10],
+    [255,216,255,224], [80,75,3,4], [80,75,5,6]
+};
+Assert(foreignDxfInputs.All(bytes => ReadFailureCode(bytes, false) == "DXF-1007" &&
+       ReadFailureCode(bytes, true) == "DXF-1007") &&
+       ReadFailureCode("AutoCAD Binary DXF\r\n"u8.ToArray(), false) == "DXF-1002" &&
+       ReadFailureCode("This is not a pair\ntext\n"u8.ToArray(), false) != "DXF-1007" &&
+       DxfDiagnosticCatalog.Classify(new FormatException("Recognized PDF file signature")).Code != "DXF-1007",
+       "Known foreign signatures are distinct from binary DXF and malformed text, including diagnostic mode");
+Console.WriteLine("DXF foreign signature PASS: PDF, PNG, JPEG and ZIP distinct from binary DXF");
 var pairFixture = File.ReadAllBytes(Path.Combine("tests", "fixtures", "diagnostics", "broken-entity-pair.dxf"));
 var pairText = System.Text.Encoding.UTF8.GetString(pairFixture).ReplaceLineEndings("\n");
 var badPairOffset = pairText.IndexOf("\nBAD_CODE\n", StringComparison.Ordinal);

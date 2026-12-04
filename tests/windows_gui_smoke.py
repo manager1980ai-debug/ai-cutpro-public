@@ -906,6 +906,66 @@ def probe_open_contour_layer(executable):
 
 
 
+def probe_foreign_dxf_file(executable):
+    """The native DXF picker must refuse a renamed file based on its content."""
+    from windows_dxf_picker import choose_dxf
+
+    directory = (pathlib.Path.cwd() / "dist").resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    source = directory / "renamed-pdf.dxf"
+    payload = b"%PDF-1.7\n% not a DXF\n"
+    source.write_bytes(payload)
+    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+
+    def wait_for(check, title):
+        for _ in range(45):
+            result = check()
+            if result:
+                return result
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Renamed file DXF: " + title)
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows()
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(owner, title):
+        wait_for(lambda: next((b for b in owner.descendants(control_type="Button")
+                              if b.window_text() == title and b.is_visible()), None),
+                 title).iface_invoke.Invoke()
+
+    def status(owner, *parts):
+        wait_for(lambda: any(all(part in t.window_text() for part in parts)
+                             for t in owner.descendants(control_type="Text")), " / ".join(parts))
+
+    try:
+        main = wait_for(lambda: next((w for w in windows()
+                                      if w.window_text().startswith("AI CutPro")), None), "main window")
+        click(main, "Открыть DXF (предпросмотр)")
+        choose_dxf(windows, wait_for, "Открыть DXF для просмотра", source)
+        status(main, "Не удалось прочитать DXF.", "DXF-1007", "PDF")
+        click(main, "Сохранить проверенные контуры DXF")
+        status(main, "Сохранение DXF отклонено:")
+        click(main, "Диагностика DXF (все замечания)")
+        report = wait_for(lambda: next((w for w in windows()
+                                       if "Диагностика DXF" in w.window_text()), None), "diagnostic report")
+        status(report, "DXF-1007", "Файл другого формата")
+        status(report, "Recognized PDF file signature", "Координаты проблемы: не определены")
+        if source.read_bytes() != payload:
+            raise RuntimeError("Refusing a renamed PDF changed the source file")
+        print("GUI native renamed PDF refusal PASS: DXF-1007, unchanged source, DXF export refused")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_ambiguous_dxf_header(executable, units=False):
     """The actual import must not display decoded contours from conflicting metadata."""
     code, key = ("DXF-2002", "$INSUNITS") if units else ("DXF-1006", "$ACADVER")
@@ -1938,6 +1998,9 @@ def main() -> None:
     if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_single_line_gap(executable, native_roundtrip=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--foreign-format-native":
+        probe_foreign_dxf_file(executable)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--duplicate-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)

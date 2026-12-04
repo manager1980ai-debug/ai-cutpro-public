@@ -24,6 +24,11 @@ public static class DxfDiagnosticCatalog
             "The current importer supports text DXF, not binary files.",
             "Не меняйте расширение файла вручную. Конвертация бинарного DXF внутри AI CutPro пока не реализована; импорт заблокирован.",
             "Do not rename the extension; internal binary-DXF conversion is not yet implemented, so import is blocked.", false),
+        new("DXF-1007", "Файл другого формата вместо DXF", "File format is not DXF",
+            "По заголовку распознан другой формат. Расширение .dxf не превращает файл в чертёж DXF.",
+            "The file has a recognized non-DXF signature. Changing the extension does not convert it.",
+            "Для CAD-проверки выберите исходный текстовый DXF. Этот файл не изменён и не подходит для восстановления DXF.",
+            "Select the original text DXF for CAD validation. This file is unchanged and is not eligible for DXF recovery.", false),
         new("DXF-1003", "Повреждена структура DXF", "Malformed DXF structure",
             "Данные обрезаны, нарушены пары групп или отсутствуют обязательные координаты.",
             "The file is truncated, DXF group pairs are invalid, or required coordinates are missing.",
@@ -120,6 +125,8 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp Classify(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        if (error is DxfForeignFormatException)
+            return ByCode("DXF-1007");
         if (error is DxfHeaderMetadataException)
             return ByCode("DXF-1006");
         if (error is DxfUnitMetadataException)
