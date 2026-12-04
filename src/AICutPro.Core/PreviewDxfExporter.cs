@@ -18,6 +18,10 @@ public static class PreviewDxfExporter
     /// </summary>
     public static IReadOnlyList<PreviewPath> ValidateDocument(
         DxfImportResult document, double toleranceMm = 0.01)
+        => ValidateDocumentWithTopology(document, toleranceMm).Paths;
+
+    internal static (IReadOnlyList<PreviewPath> Paths, PreviewTopologyResult Topology)
+        ValidateDocumentWithTopology(DxfImportResult document, double toleranceMm)
     {
         ArgumentNullException.ThrowIfNull(document);
         if (document.ReadAudit is { DiagnosticOnly: true })
@@ -40,7 +44,7 @@ public static class PreviewDxfExporter
         if(!topology.IsValid)
             throw new FormatException("DXF topology not verified: " +
                 string.Join("; ",topology.Issues));
-        return assembly.ClosedPaths;
+        return (assembly.ClosedPaths, topology);
     }
 
     public static string Export(IReadOnlyList<PreviewPath> rings, double toleranceMm = 0.01)

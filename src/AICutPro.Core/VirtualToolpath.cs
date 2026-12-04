@@ -17,12 +17,14 @@ public static class VirtualToolpath
 {
     // This is display accuracy, not manufacturing precision.
     public static PreviewPathResult Sample(PreviewPath path, double maxChordErrorMm = 0.1,
-        double joinToleranceMm = 0.01)
+        double joinToleranceMm = 0.01, int maxPoints = 200_000)
     {
         if (path is null) throw new ArgumentNullException(nameof(path));
         if (!Finite(maxChordErrorMm) || maxChordErrorMm <= 0 ||
             !Finite(joinToleranceMm) || joinToleranceMm < 0)
             throw new ArgumentOutOfRangeException(nameof(maxChordErrorMm));
+        if (maxPoints < 2)
+            throw new ArgumentOutOfRangeException(nameof(maxPoints));
 
         var warnings = new List<string>();
         var points = new List<PreviewPoint>();
@@ -60,11 +62,15 @@ public static class VirtualToolpath
                 if (!Valid(start) || !Valid(end)) return Invalid("Arc coordinates out of range");
                 segmentLength = arc.RadiusMm * Math.Abs(arc.SweepDegrees) * angle;
                 if (!Finite(segmentLength)) return Invalid("Arc length out of range");
+                // Equivalent sagitta formula without subtracting nearly equal
+                // doubles. Reject impossible sample budgets before integer cast.
                 double stepRadians = maxChordErrorMm >= arc.RadiusMm
-                    ? Math.PI : 2 * Math.Acos(1 - maxChordErrorMm / arc.RadiusMm);
-                int steps = (int)Math.Ceiling(Math.Abs(arc.SweepDegrees) * angle / stepRadians);
-                if (steps > 100000) return Invalid("Arc requires too many preview samples");
-                steps = Math.Max(1, steps);
+                    ? Math.PI : 4 * Math.Asin(Math.Sqrt(0.5 * (maxChordErrorMm / arc.RadiusMm)));
+                double stepCount = Math.Ceiling(Math.Abs(arc.SweepDegrees) * angle / stepRadians);
+                if (!Finite(stepCount) || stepCount > 100000 ||
+                    stepCount > maxPoints - points.Count - (points.Count == 0 ? 1 : 0))
+                    return Invalid("Arc requires too many preview samples");
+                int steps = Math.Max(1, (int)stepCount);
                 var sampled = new List<PreviewPoint>(steps + 1);
                 for (int i = 0; i <= steps; i++)
                     sampled.Add(PointOnArc(arc, (arc.StartDegrees +
@@ -73,6 +79,8 @@ public static class VirtualToolpath
             }
             else return Invalid("Unsupported segment");
 
+            if (samples.Count - (points.Count == 0 ? 0 : 1) > maxPoints - points.Count)
+                return Invalid("Path requires too many preview samples");
             if (previousEnd is not null && Distance(previousEnd.Value, start) > joinToleranceMm)
                 return Invalid("Disconnected segments");
             firstStart ??= start;

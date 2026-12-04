@@ -867,6 +867,50 @@ Assert(malformedArc.Shapes.Count == 0 && malformedArc.Warnings.Count > 0, "Zero 
 
 // Geometry-only path preview: arc length, segment joining and strict rejection.
 var quarterCircle = new PreviewArc(new PreviewPoint(0, 0), 10, 0, 90);
+// From serialized DXF, analytic rings become separate display polylines.
+var screenDxfText = SafeEntityDxf(
+    ["0","LWPOLYLINE","8","MODEL","90","4","70","1","10","10","20","10",
+     "10","90","20","10","10","90","20","70","10","10","20","70",
+     "0","CIRCLE","8","MODEL","10","40","20","30","40","10"]);
+var screenDoc = DxfFileReader.Read(System.Text.Encoding.ASCII.GetBytes(screenDxfText)).Document;
+var screenPreview = DxfVirtualContourPreview.Build(screenDoc, new Sheet(100, 100));
+Assert(screenPreview.IsReadyForDisplay && !screenPreview.CanStartMachine &&
+       screenPreview.Frames.Count == 2 && screenPreview.Frames[0].Depth == 1 &&
+       screenPreview.Frames[0].ParentIndex == screenPreview.Frames[1].RingIndex &&
+       !screenPreview.Frames[0].IsMaterialBoundary && screenPreview.Frames[1].IsMaterialBoundary &&
+       Math.Abs(screenPreview.NetAreaMm2 - (4800 - 100 * Math.PI)) < 1e-8 &&
+       Math.Abs(screenPreview.Frames[0].LengthMm - 20 * Math.PI) < 1e-8 &&
+       Math.Abs(screenPreview.Frames[1].LengthMm - 280) < 1e-8 &&
+       screenPreview.Frames[0].Polyline.Count > 10 && screenPreview.Frames[1].Polyline.Count == 5,
+       "Validated rectangular DXF and round hole become two separate frames, hole first, with analytic metrics");
+
+var explicitArcScreenDoc = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures",
+    "ocs", "r2000-explicit-arc-plus-z.dxf"))).Document;
+var explicitArcScreen = DxfVirtualContourPreview.Build(explicitArcScreenDoc, new Sheet(100, 100));
+Assert(explicitArcScreen.IsReadyForDisplay &&
+       Math.Abs(explicitArcScreen.Frames.Single().LengthMm - (20 + 10 * Math.PI)) < 1e-8,
+       "An externally written wraparound ARC is preserved in the screen trace length");
+var arcOutOfSheet = DxfVirtualContourPreview.Build(explicitArcScreenDoc, new Sheet(39.99, 100));
+Assert(!arcOutOfSheet.IsReadyForDisplay && arcOutOfSheet.Frames.Count == 0 &&
+       arcOutOfSheet.Issues.Single().Contains("границы листа"),
+       "Analytic ARC extrema block preview even when endpoints lie inside the sheet");
+var badScreenSources = new[]
+{
+    screenDoc with { ReadAudit = null }, screenDoc with { InsUnits = 1 },
+    DxfReader.Parse(screenDxfText.Replace("0\nEOF", "0\nBAD_END")),
+    DxfReader.Parse(screenDxfText.Replace("40\n10", "40\n45")),
+};
+Assert(badScreenSources.All(d =>
+{
+    var refused = DxfVirtualContourPreview.Build(d, new Sheet(100, 100));
+    return !refused.IsReadyForDisplay && refused.Frames.Count == 0 && refused.Issues.Count > 0;
+}), "Unverified read, unconfirmed units, truncated stream and a crossing cutout all refuse the entire preview");
+Assert(!VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), double.Epsilon).IsValidForPreview &&
+       !VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01, maxPoints: 2).IsValidForPreview,
+       "Unrepresentable chord steps and exhausted sample budgets never fall back to an inaccurate line");
+
+Console.WriteLine("DXF virtual contour preview PASS: complete read, separate rings, analytic lengths and fail-closed bounds");
+
 var virtualArc = VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01);
 Assert(virtualArc.IsValidForPreview && virtualArc.Points.Count > 2, "Arc preview samples created");
 Assert(Math.Abs(virtualArc.LengthMm - Math.PI * 5) < 1e-8, "Arc uses true circular length");
