@@ -34,6 +34,7 @@ CORE_MARKERS = (
     "Local project archive PASS",
     "DXF screen part inspection PASS",
     "DXF screen cutout diameters PASS",
+    "DXF display free rectangles PASS",
 )
 
 

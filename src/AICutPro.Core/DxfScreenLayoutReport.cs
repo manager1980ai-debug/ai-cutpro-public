@@ -26,7 +26,8 @@ public static class DxfScreenLayoutReport
         Line($"Габарит всей раскладки: {Number(metrics.SpanWidthMm)} × {Number(metrics.SpanHeightMm)} мм");
         Line("Ширина реза не учитывается; остаток материала не рассчитан.");
         Line($"Поля и зазоры: {Number(layout.MarginAndGapMm)} мм (только экран)");
-        Line(layout.HeightReordered ? "Способ: ряды по высоте" : "Способ: ряды в исходном порядке");
+        Line(layout.FreeRectanglesFallback ? "Способ: запасная раскладка по свободным прямоугольникам"
+            : layout.HeightReordered ? "Способ: ряды по высоте" : "Способ: ряды в исходном порядке");
         Line($"Размещений: {layout.Copies.Count}");
         if (layout.SourceNames is { } sources)
             for (int i = 0; i < sources.Count; i++)

@@ -1361,6 +1361,23 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
                new DxfDisplayDiameterGroup(2 * 3.00000001, 1)]),
         "Identical exact diameters are grouped; close unequal radii and a square remain distinct; copies never merge counts");
     Console.WriteLine("DXF screen cutout diameters PASS: exact analytic groups, distinct nearby radii and noncircular hole");
+    var sideColumn = new DxfDisplayInput[] { new("Tall.dxf", ScreenPanel("55", "100")),
+        new("Short1.dxf", ScreenPanel("40", "45")), new("Short2.dxf", ScreenPanel("40", "45")) };
+    var freeFit = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(110, 110));
+    var secondPass = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(110, 110), allowQuarterTurn: true);
+    var noFit = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(109.99, 110));
+    Assert(freeFit.IsReadyForDisplay && !freeFit.CanStartMachine &&
+           freeFit.CopyLayout is { FreeRectanglesFallback: true, HeightReordered: false } freeLayout &&
+           freeLayout.Copies.SequenceEqual([new(1, 5, 5, 60, 105, 1),
+                                            new(2, 65, 5, 105, 50, 2),
+                                            new(3, 65, 55, 105, 100, 3)]) &&
+           secondPass.CopyLayout!.Copies.SequenceEqual(freeLayout.Copies) &&
+           freeFit.Frames.GroupBy(f => f.CopyNumber).All(g => g.Count() == 2 &&
+               g.Single(f => f.Depth == 1).ParentIndex == g.Single(f => f.Depth == 0).RingIndex) &&
+           DxfScreenLayoutReport.Describe(freeFit, new(110, 110)).Contains("Способ: запасная раскладка по свободным прямоугольникам") &&
+           !noFit.IsReadyForDisplay && noFit.Frames.Count == 0 && noFit.CopyLayout is null,
+        "Free rectangles fit three named parts beside a tall panel without losing holes, declining undersized sheet");
+    Console.WriteLine("DXF display free rectangles PASS: reserved gaps, stable IDs, holes and full refusal");
     var printable = DxfScreenLayoutReport.Describe(tight, new Sheet(115, 105));
     Assert(printable.Contains("Доля площади деталей на листе: 62.003335 %") &&
            printable.Contains("Габарит всей раскладки: 105 × 95 мм") &&

@@ -13,7 +13,7 @@ public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double
 public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int Quantity = 1);
 
 public sealed record DxfDisplayCopyLayout(IReadOnlyList<DxfDisplayCopy> Copies, double MarginAndGapMm,
-    IReadOnlyList<string>? SourceNames = null, bool HeightReordered = false);
+    IReadOnlyList<string>? SourceNames = null, bool HeightReordered = false, bool FreeRectanglesFallback = false);
 
 /// <summary>Geometric screen metrics only; excluded area is not a reusable offcut estimate.</summary>
 public sealed record DxfDisplaySheetMetrics(double SheetAreaMm2, double PartAreaPercent,
@@ -225,6 +225,30 @@ public static class DxfVirtualContourPreview
                 }
             }
         }
+        bool freeRectangles = false;
+        if (attempt.Error is not null && batch)
+        {
+            var byArea = originalOrder.OrderByDescending(job => sources[job.Source].Width * sources[job.Source].Height)
+                .ThenByDescending(job => Math.Max(sources[job.Source].Width, sources[job.Source].Height))
+                .ThenBy(job => job.Number).ToArray();
+            List<DxfDisplayCopy>? fallback = null;
+            // Keep the existing arrangements when they work. Only then try
+            // bounded free-rectangle splits; first all attempts without a turn.
+            foreach (var rotate in allowQuarterTurn ? new[] { false, true } : new[] { false })
+            {
+                foreach (var splitVertically in new[] { true, false })
+                {
+                    fallback = PlaceInFreeRectangles(sources, byArea, sheet, gap, rotate, splitVertically);
+                    if (fallback is not null) break;
+                }
+                if (fallback is not null) break;
+            }
+            if (fallback is not null)
+            {
+                attempt = (fallback, -1, null);
+                freeRectangles = true;
+            }
+        }
         if (attempt.Error is { } problem)
             return SourceError(attempt.ErrorIndex, problem);
         var placements = attempt.Copies.OrderBy(copy => copy.Number).ToList();
@@ -261,7 +285,84 @@ public static class DxfVirtualContourPreview
             placements.Max(p => p.MaxX) - placements.Min(p => p.MinX),
             placements.Max(p => p.MaxY) - placements.Min(p => p.MinY));
         return new(frames.AsReadOnly(), totalArea, [], new(placements.AsReadOnly(), gap,
-            batch ? Array.AsReadOnly(names) : null, heightReordered), metrics);
+            batch ? Array.AsReadOnly(names) : null, heightReordered, freeRectangles), metrics);
+    }
+
+    private readonly record struct FreeRectangle(double X, double Y, double Right, double Top)
+    {
+        public double Width => Right - X;
+        public double Height => Top - Y;
+    }
+
+    private static List<DxfDisplayCopy>? PlaceInFreeRectangles(Prepared[] sources,
+        (int Source, int Number)[] jobs, Sheet sheet, double gap, bool allowTurn, bool splitVertically)
+    {
+        // Add one trailing gap to each envelope. The virtual space reaches the
+        // right/top sheet edges so the same gap also becomes the outer margin.
+        var free = new List<FreeRectangle> { new(gap, gap, sheet.WidthMm, sheet.HeightMm) };
+        var placed = new List<DxfDisplayCopy>();
+        foreach (var job in jobs)
+        {
+            var source = sources[job.Source];
+            var slot = -1;
+            var turn = false;
+            (double Y, double X, double Slack, int Turn) best = default;
+            for (int i = 0; i < free.Count; i++)
+            for (int rotate = 0; rotate <= (allowTurn ? 1 : 0); rotate++)
+            {
+                var cell = free[i];
+                var w = rotate == 0 ? source.Width : source.Height;
+                var h = rotate == 0 ? source.Height : source.Width;
+                if (w <= 0 || h <= 0 || cell.X + w + gap > cell.Right || cell.Y + h + gap > cell.Top)
+                    continue;
+                var score = (cell.Y, cell.X, Math.Min(cell.Width - w - gap, cell.Height - h - gap), rotate);
+                if (slot < 0 || score.CompareTo(best) < 0)
+                {
+                    slot = i;
+                    best = score;
+                    turn = rotate == 1;
+                }
+            }
+            if (slot < 0) return null;
+            var chosen = free[slot];
+            free.RemoveAt(slot);
+            var copy = new DxfDisplayCopy(job.Number, chosen.X, chosen.Y,
+                chosen.X + (turn ? source.Height : source.Width),
+                chosen.Y + (turn ? source.Width : source.Height), job.Source + 1, turn);
+            var right = copy.MaxX + gap;
+            var top = copy.MaxY + gap;
+            void Add(FreeRectangle cell)
+            {
+                if (cell.Width > gap && cell.Height > gap) free.Add(cell);
+            }
+            if (splitVertically)
+            {
+                Add(new(right, chosen.Y, chosen.Right, chosen.Top));
+                Add(new(chosen.X, top, right, chosen.Top));
+            }
+            else
+            {
+                Add(new(right, chosen.Y, chosen.Right, top));
+                Add(new(chosen.X, top, chosen.Right, chosen.Top));
+            }
+            placed.Add(copy);
+        }
+
+        // Recheck actual displayed envelopes without relying on the splitter.
+        for (int i = 0; i < placed.Count; i++)
+        {
+            var a = placed[i];
+            if (a.MinX < gap || a.MinY < gap || a.MaxX + gap > sheet.WidthMm || a.MaxY + gap > sheet.HeightMm)
+                return null;
+            for (int j = 0; j < i; j++)
+            {
+                var b = placed[j];
+                if (!(a.MaxX + gap <= b.MinX || b.MaxX + gap <= a.MinX ||
+                      a.MaxY + gap <= b.MinY || b.MaxY + gap <= a.MinY))
+                    return null;
+            }
+        }
+        return placed;
     }
 
     private static Prepared Prepare(DxfImportResult document, double toleranceMm)

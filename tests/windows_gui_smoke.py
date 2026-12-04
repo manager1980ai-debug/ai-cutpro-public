@@ -848,7 +848,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
             proc.kill()
 
 
-def probe_dxf_batch_screen(executable, height_rows=False):
+def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False):
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -873,7 +873,17 @@ def probe_dxf_batch_screen(executable, height_rows=False):
                 "0","CIRCLE","8","MODEL","10",str(110 + index * 10),"20","100","40","30"
             ] + ending), encoding="ascii")
             height_files.append(source)
-    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files)}
+    free_files = []
+    if free_rectangles:
+        for index, (width, height) in enumerate(((55, 100), (40, 45), (40, 45))):
+            source = directory / f"free-rectangle-{index + 1}.dxf"
+            source.write_text("\n".join(header + [
+                "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","0","20","0",
+                "10",str(width),"20","0","10",str(width),"20",str(height),"10","0","20",str(height),
+                "0","CIRCLE","8","MODEL","10","12","20","10","40","3"
+            ] + ending), encoding="ascii")
+            free_files.append(source)
+    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files)}
     proc = subprocess.Popen([str(executable), "--open-dxf", str(a)], cwd=executable.parent)
 
     def windows():
@@ -908,6 +918,34 @@ def probe_dxf_batch_screen(executable, height_rows=False):
     try:
         main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
         status(main, "DXF:")
+        if free_rectangles:
+            def set_sheet(w, h):
+                for automation_id, value in (("SheetWidthBox", str(w)), ("SheetHeightBox", str(h))):
+                    edit = wait(lambda: next((c for c in main.descendants(control_type="Edit")
+                                             if c.element_info.automation_id == automation_id), None), automation_id)
+                    edit.iface_value.SetValue(value)
+                click(main, "Применить размеры")
+                status(main, f"Раскрой листа {w} × {h} мм")
+
+            set_sheet(110, 110)
+            pick(*free_files)
+            screen = wait(screen_now, "free-rectangle fallback")
+            status(screen, "Запасная раскладка по свободным прямоугольникам. Номера DXF сохранены.")
+            status(screen, "Материальные контуры: 3; вырезы: 3.")
+            status(screen, "Габарит всей раскладки: 100 × 100 мм.")
+            status(screen, "Поля и зазоры 5 мм.")
+            status(screen, "Без поворота; это не технологические параметры.")
+            for source in free_files:
+                status(screen, source.name)
+            click(screen, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "free-rectangle screen closed")
+            set_sheet(109, 110)
+            pick(*free_files)
+            status(main, "Экранная раскладка DXF отклонена.")
+            if screen_now() is not None or any(p.read_bytes() != content for p, content in originals.items()):
+                raise RuntimeError("Fallback showed a partial layout or changed an input")
+            print("GUI DXF display free rectangles PASS: three native inputs and holes, exact gap, full refusal")
+            return
         if height_rows:
             for automation_id, value in (("SheetWidthBox", "1150"), ("SheetHeightBox", "1050")):
                 edit = wait(lambda: next((c for c in main.descendants(control_type="Edit")
@@ -2626,6 +2664,9 @@ def main() -> None:
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
         probe_dxf_contour_screen(executable, quarter_turn=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-free-rectangles":
+        probe_dxf_batch_screen(executable, free_rectangles=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-height-rows":
         probe_dxf_batch_screen(executable, height_rows=True)

@@ -64,8 +64,9 @@ public sealed class DxfContourScreenWindow : Window
                     ? $"Экранная раскладка. Копий чертежа: {layout.Copies.Count}."
                     : $"Экранная раскладка. Источников: {sources.Count}; размещений: {layout.Copies.Count}.") +
                     $" Поля и зазоры {layout.MarginAndGapMm:0} мм." +
-                    (layout.HeightReordered ? " Ряды подобраны по высоте. Номера DXF сохранены." : "") +
-                    (turned == 0 ? (layout.HeightReordered ? " Без поворота; это не технологические параметры."
+                    (layout.FreeRectanglesFallback ? " Запасная раскладка по свободным прямоугольникам. Номера DXF сохранены."
+                        : layout.HeightReordered ? " Ряды подобраны по высоте. Номера DXF сохранены." : "") +
+                    (turned == 0 ? (layout.HeightReordered || layout.FreeRectanglesFallback ? " Без поворота; это не технологические параметры."
                         : " Без поворота и оптимизации; это не технологические параметры.")
                         : $" Поворот 90°: {turned}. Только экран, без учёта направления материала."),
                 TextWrapping = TextWrapping.Wrap
