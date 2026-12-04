@@ -569,10 +569,12 @@ public partial class MainWindow : Window
             return;
         }
         var sheet = _workspace.MaterialSheet;
+        var allowQuarterTurn = DxfDisplayQuarterTurnBox.IsChecked == true;
         bool StillCurrent() => ReferenceEquals(document, _dxfPreview) &&
             !ReferenceEquals(document, _dxfContourScreenRejectedDocument) && sheet == _workspace.MaterialSheet &&
             TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance &&
-            (copies is null || (int.TryParse(DxfDisplayCopiesBox.Text, NumberStyles.None,
+            (copies is null || (allowQuarterTurn == (DxfDisplayQuarterTurnBox.IsChecked == true) &&
+                int.TryParse(DxfDisplayCopiesBox.Text, NumberStyles.None,
                 CultureInfo.InvariantCulture, out var activeCopies) && activeCopies == copies));
 
         _dxfContourScreenBusy = true;
@@ -580,7 +582,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Проверяю экранные контуры DXF.";
             var result = await System.Threading.Tasks.Task.Run(() => copies is { } count
-                ? DxfVirtualContourPreview.BuildCopies(document, sheet, count, tolerance)
+                ? DxfVirtualContourPreview.BuildCopies(document, sheet, count, tolerance, allowQuarterTurn)
                 : DxfVirtualContourPreview.Build(document, sheet, tolerance));
             if (!StillCurrent())
                 return;
@@ -626,10 +628,12 @@ public partial class MainWindow : Window
             return;
         }
         var sheet = _workspace.MaterialSheet;
+        var allowQuarterTurn = DxfDisplayQuarterTurnBox.IsChecked == true;
         var project = _project;
         var activeDocument = _dxfPreview;
         bool StillCurrent() => sheet == _workspace.MaterialSheet && ReferenceEquals(project, _project) &&
             ReferenceEquals(activeDocument, _dxfPreview) &&
+            allowQuarterTurn == (DxfDisplayQuarterTurnBox.IsChecked == true) &&
             TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
         var sourceNumber = 0;
         _dxfContourScreenBusy = true;
@@ -668,7 +672,7 @@ public partial class MainWindow : Window
             }
             sourceNumber = 0;
             var result = await System.Threading.Tasks.Task.Run(() =>
-                DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance));
+                DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance, allowQuarterTurn));
             if (!StillCurrent()) return;
             if (!result.IsReadyForDisplay)
             {

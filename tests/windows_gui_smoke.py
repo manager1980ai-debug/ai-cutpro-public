@@ -694,7 +694,7 @@ def probe_mixed_dxf_layout(executable, spatial=False):
             proc.kill()
 
 
-def probe_dxf_contour_screen(executable):
+def probe_dxf_contour_screen(executable, quarter_turn=False):
     """Render two real DXF rings, then prove a smaller sheet rejects the old preview."""
     target = (pathlib.Path.cwd() / "dist" / "screen_contours.dxf").resolve()
     target.write_text("\n".join([
@@ -746,6 +746,37 @@ def probe_dxf_contour_screen(executable):
     try:
         main = await_value(lambda: find_window("AI CutPro"), "main window")
         status(main, "DXF:")
+        if quarter_turn:
+            def control(kind, automation_id):
+                return await_value(lambda: next((c for c in main.descendants(control_type=kind)
+                                   if c.element_info.automation_id == automation_id), None), automation_id)
+            control("Edit", "SheetWidthBox").iface_value.SetValue("810")
+            control("Edit", "DxfDisplayCopiesBox").iface_value.SetValue("1")
+            click(main, "Применить размеры")
+            status(main, "Размеры стола и листа обновлены")
+            choice = control("CheckBox", "DxfDisplayQuarterTurnBox")
+            if choice.iface_toggle.CurrentToggleState != 0:
+                raise RuntimeError("Quarter turn must start unchecked")
+            click(main, "Разместить копии DXF (экран)")
+            status(main, "Габариты чертежа с полями не помещаются на листе.")
+            choice.iface_toggle.Toggle()
+            await_value(lambda: choice.iface_toggle.CurrentToggleState == 1, "quarter turn enabled explicitly")
+            click(main, "Разместить копии DXF (экран)")
+            turned = await_value(lambda: find_window("Экранные контуры DXF"), "rotated screen")
+            status(turned, "Поворот 90°: 1.")
+            status(turned, "Материальные контуры: 1; вырезы: 1.")
+            status(turned, "Без CAM и команд станку.")
+            def drawn_rotated_rings():
+                colors = turned.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000) or []
+                counts = {rgb: count for count, rgb in colors}
+                return counts.get((75, 213, 244), 0) >= 20 and counts.get((247, 126, 187), 0) >= 20
+            await_value(drawn_rotated_rings, "rotated shell and hole are rendered")
+            click(turned, "Закрыть контуры")
+            await_value(lambda: not find_window("Экранные контуры DXF"), "rotated screen closed")
+            if target.read_bytes() != original:
+                raise RuntimeError("Quarter turn changed source DXF")
+            print("GUI DXF display quarter turn PASS: unchecked refusal, explicit 90°, rendered shell and hole")
+            return
         click(main, "Экранные контуры DXF")
         screen = await_value(lambda: find_window("Экранные контуры DXF"), "separate preview window")
         status(screen, "Материальные контуры: 1; вырезы: 1.")
@@ -2405,6 +2436,9 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
+        probe_dxf_contour_screen(executable, quarter_turn=True)
+        return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-batch":
         probe_dxf_batch_screen(executable)
         return

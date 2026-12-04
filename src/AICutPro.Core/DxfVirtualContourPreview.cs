@@ -7,7 +7,7 @@ public sealed record DxfVirtualContourFrame(int RingIndex, int? ParentIndex, int
 }
 
 public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double MaxX, double MaxY,
-    int SourceNumber = 1);
+    int SourceNumber = 1, bool QuarterTurn = false);
 
 public sealed record DxfDisplayInput(string Name, DxfImportResult Document, int Quantity = 1);
 
@@ -59,28 +59,28 @@ public static class DxfVirtualContourPreview
     }
 
     public static DxfVirtualContourResult BuildCopies(DxfImportResult document, Sheet sheet,
-        int copies, double toleranceMm = 0.01)
+        int copies, double toleranceMm = 0.01, bool allowQuarterTurn = false)
     {
         if (copies is < 1 or > MaxDisplayCopies)
             return Refuse($"Для раскладки укажите число копий от 1 до {MaxDisplayCopies}.");
-        return BuildPlaced([new("", document, copies)], sheet, toleranceMm, false);
+        return BuildPlaced([new("", document, copies)], sheet, toleranceMm, false, allowQuarterTurn);
     }
 
     /// <summary>
-    /// Place whole drawings using unrotated envelope rows, all or nothing.
+    /// Place whole drawings in envelope rows, optionally trying a 90° screen fallback.
     /// No leads, common edges, methods of cutting, motion or machine output.
     /// </summary>
     public static DxfVirtualContourResult BuildBatch(IReadOnlyList<DxfDisplayInput> inputs, Sheet sheet,
-        double toleranceMm = 0.01)
+        double toleranceMm = 0.01, bool allowQuarterTurn = false)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         if (inputs.Count is < 2 or > MaxDisplaySources)
             return Refuse($"Выберите от 2 до {MaxDisplaySources} чертежей.");
-        return BuildPlaced(inputs, sheet, toleranceMm, true);
+        return BuildPlaced(inputs, sheet, toleranceMm, true, allowQuarterTurn);
     }
 
     private static DxfVirtualContourResult BuildPlaced(IReadOnlyList<DxfDisplayInput> inputs, Sheet sheet,
-        double toleranceMm, bool batch)
+        double toleranceMm, bool batch, bool allowQuarterTurn)
     {
         if (!ValidSheet(sheet, toleranceMm))
             return Refuse("Размер листа для предпросмотра не подтверждён.");
@@ -101,30 +101,56 @@ public static class DxfVirtualContourPreview
         const double gap = DisplayClearanceMm;
         var rightLimit = sheet.WidthMm - gap;
         var topLimit = sheet.HeightMm - gap;
-        var placements = new List<DxfDisplayCopy>();
-        double x = gap, y = gap, rowHeight = 0;
-        for (var i = 0; i < inputs.Count; i++)
+        (List<DxfDisplayCopy> Copies, int ErrorIndex, string? Error) Place(bool mayTurn)
         {
-            var width = sources[i].Width;
-            var height = sources[i].Height;
-            if (width <= 0 || height <= 0 || gap + width > rightLimit || gap + height > topLimit)
-                return SourceError(i, "Габариты чертежа с полями не помещаются на листе.");
-            for (var n = 0; n < inputs[i].Quantity; n++)
+            var copies = new List<DxfDisplayCopy>();
+            double x = gap, y = gap, rowHeight = 0;
+            for (var i = 0; i < inputs.Count; i++)
             {
-                if (x + width > rightLimit)
+                var width = sources[i].Width;
+                var height = sources[i].Height;
+                bool FitsAt(double left, double bottom, double w, double h) =>
+                    left + w <= rightLimit && bottom + h <= topLimit;
+                if (width <= 0 || height <= 0 ||
+                    (!FitsAt(gap, gap, width, height) && !(mayTurn && FitsAt(gap, gap, height, width))))
+                    return (copies, i, "Габариты чертежа с полями не помещаются на листе.");
+                for (var n = 0; n < inputs[i].Quantity; n++)
                 {
-                    x = gap;
-                    y += rowHeight + gap;
-                    rowHeight = 0;
+                    bool Choose(out bool turned)
+                    {
+                        turned = false;
+                        if (FitsAt(x, y, width, height))
+                            return true;
+                        turned = mayTurn && FitsAt(x, y, height, width);
+                        return turned;
+                    }
+                    if (!Choose(out var turn))
+                    {
+                        x = gap;
+                        y += rowHeight + gap;
+                        rowHeight = 0;
+                        if (!Choose(out turn))
+                            return (copies, i, batch ? "Все чертежи не помещаются в текущей экранной раскладке."
+                                : $"Запрошенные копии ({inputs[i].Quantity}) не помещаются на листе с полями и зазорами {gap:0} мм.");
+                    }
+                    var w = turn ? height : width;
+                    var h = turn ? width : height;
+                    copies.Add(new(copies.Count + 1, x, y, x + w, y + h, i + 1, turn));
+                    x = copies[^1].MaxX + gap;
+                    rowHeight = Math.Max(rowHeight, h);
                 }
-                if (y + height > topLimit)
-                    return SourceError(i, batch ? "Все чертежи не помещаются в текущей экранной раскладке."
-                        : $"Запрошенные копии ({inputs[i].Quantity}) не помещаются на листе с полями и зазорами {gap:0} мм.");
-                placements.Add(new(placements.Count + 1, x, y, x + width, y + height, i + 1));
-                x = placements[^1].MaxX + gap;
-                rowHeight = Math.Max(rowHeight, height);
             }
+            return (copies, -1, null);
         }
+
+        // If the original layout fits, preserve it exactly. Rotation is an
+        // opt-in fallback only; a failed retry never returns any of its rows.
+        var attempt = Place(false);
+        if (attempt.Error is not null && allowQuarterTurn)
+            attempt = Place(true);
+        if (attempt.Error is { } problem)
+            return SourceError(attempt.ErrorIndex, problem);
+        var placements = attempt.Copies;
 
         var frames = new List<DxfVirtualContourFrame>();
         var pointBudget = MaxPoints;
@@ -134,6 +160,7 @@ public static class DxfVirtualContourPreview
             var source = sources[i];
             var sourceX = source.MinX;
             var sourceY = source.MinY;
+            var sourceTop = source.Bounds.Max(box => box.MaxY);
             List<DxfVirtualContourFrame> sampled;
             try { sampled = Sample(source, toleranceMm, pointBudget / inputs[i].Quantity); }
             catch (FormatException error) { return SourceError(i, error.Message); }
@@ -143,8 +170,9 @@ public static class DxfVirtualContourPreview
             foreach (var copy in placements.Where(p => p.SourceNumber == i + 1))
             foreach (var frame in sampled)
             {
-                var points = frame.Polyline.Select(p => new PreviewPoint(
-                    (p.X - sourceX) + copy.MinX, (p.Y - sourceY) + copy.MinY)).ToArray();
+                var points = frame.Polyline.Select(p => copy.QuarterTurn
+                    ? new PreviewPoint((sourceTop - p.Y) + copy.MinX, (p.X - sourceX) + copy.MinY)
+                    : new PreviewPoint((p.X - sourceX) + copy.MinX, (p.Y - sourceY) + copy.MinY)).ToArray();
                 frames.Add(frame with
                 {
                     CopyNumber = copy.Number, SourceNumber = i + 1, Polyline = Array.AsReadOnly(points)

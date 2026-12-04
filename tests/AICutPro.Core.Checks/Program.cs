@@ -1201,6 +1201,41 @@ Assert(new[] { badBatchInput, shortBatchSheet }.All(r => !r.IsReadyForDisplay &&
        "The second invalid or nonfitting drawing rejects the entire batch and is identified");
 Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, row height, all-or-nothing refusal");
 
+// The opt-in quarter turn is a screen fallback, not a CNC or material rule.
+{
+    var tightSheet = new Sheet(70, 90);
+    var turnedPreview = DxfVirtualContourPreview.BuildCopies(screenDoc, tightSheet, 1, allowQuarterTurn: true);
+    Assert(!DxfVirtualContourPreview.BuildCopies(screenDoc, tightSheet, 1).IsReadyForDisplay &&
+           turnedPreview.IsReadyForDisplay && !turnedPreview.CanStartMachine &&
+           turnedPreview.CopyLayout?.Copies.Single() == new DxfDisplayCopy(1, 5, 5, 65, 85, 1, true) &&
+           turnedPreview.NetAreaMm2 == screenPreview.NetAreaMm2,
+           "Opt-in screen rotation fits an asymmetric panel exactly with margins; default refuses");
+    Assert(turnedPreview.Frames.Zip(screenPreview.Frames).All(pair =>
+        pair.First.ParentIndex == pair.Second.ParentIndex && pair.First.Depth == pair.Second.Depth &&
+        pair.First.LengthMm == pair.Second.LengthMm && pair.First.Polyline.Count == pair.Second.Polyline.Count &&
+        pair.First.Polyline.Zip(pair.Second.Polyline).All(points =>
+            Math.Abs(points.First.X - (75 - points.Second.Y)) < 1e-9 &&
+            Math.Abs(points.First.Y - (points.Second.X - 5)) < 1e-9)),
+        "Pivots preserve screen geometry, length and each hole's owner");
+    var fitsStraight = DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 4, allowQuarterTurn: true);
+    Assert(fitsStraight.CopyLayout!.Copies.SequenceEqual(fourCopies.CopyLayout!.Copies),
+        "Enabling fallback does not rotate a previously successful arrangement");
+    var rotatedBatch = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(85, 90), allowQuarterTurn: true);
+    Assert(rotatedBatch.IsReadyForDisplay && rotatedBatch.CopyLayout!.Copies[0].QuarterTurn &&
+           !rotatedBatch.CopyLayout.Copies[1].QuarterTurn &&
+           rotatedBatch.Frames.Count(f => f.SourceNumber == 1) == 2 &&
+           rotatedBatch.Frames.Count(f => f.SourceNumber == 2) == 1 &&
+           rotatedBatch.Frames.Where(f => f.SourceNumber == 1 && f.Depth == 1).Single().ParentIndex ==
+               rotatedBatch.Frames.Where(f => f.SourceNumber == 1 && f.Depth == 0).Single().RingIndex,
+        "Rotated batch keeps unique source and ring ownership");
+    var tooSmall = DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(69.99, 90), 1, allowQuarterTurn: true);
+    var incomplete = DxfVirtualContourPreview.BuildBatch([mixedInputs[0], new("bad.dxf", badScreenSources[0])],
+        new Sheet(85, 90), allowQuarterTurn: true);
+    Assert(new[] { tooSmall, incomplete }.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.CopyLayout is null),
+        "Rotation never bypasses the geometry gate, minimal clearance or all-or-nothing behavior");
+    Console.WriteLine("DXF display quarter turn PASS: opt-in 90°, holes retained, no commands or partial layout");
+}
+
 var virtualArc = VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01);
 Assert(virtualArc.IsValidForPreview && virtualArc.Points.Count > 2, "Arc preview samples created");
 Assert(Math.Abs(virtualArc.LengthMm - Math.PI * 5) < 1e-8, "Arc uses true circular length");

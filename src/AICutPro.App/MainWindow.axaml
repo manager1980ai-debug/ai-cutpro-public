@@ -72,6 +72,8 @@
           <Button Content="Экранные контуры DXF" Click="ShowDxfContourScreenClicked"/>
           <TextBox x:Name="DxfDisplayCopiesBox" AutomationProperties.AutomationId="DxfDisplayCopiesBox"
                    Text="2" Watermark="Экранных копий (1–25)"/>
+          <CheckBox x:Name="DxfDisplayQuarterTurnBox" AutomationProperties.AutomationId="DxfDisplayQuarterTurnBox"
+                    IsChecked="False" Content="Разрешить 90° на экране"/>
           <Button Content="Разместить копии DXF (экран)" Click="ShowDxfCopiesScreenClicked"/>
           <Button Content="Разместить разные DXF (экран)" Click="ShowDxfBatchScreenClicked"/>
           <Button Content="Проверить точные дубли LINE" Click="ReviewDuplicateLinesClicked"/>

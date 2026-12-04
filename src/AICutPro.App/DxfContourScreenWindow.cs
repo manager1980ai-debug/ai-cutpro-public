@@ -46,13 +46,15 @@ public sealed class DxfContourScreenWindow : Window
         if (preview.CopyLayout is { } layout)
         {
             var sources = layout.SourceNames;
+            var turned = layout.Copies.Count(copy => copy.QuarterTurn);
             header.Children.Add(new TextBlock
             {
                 Text = (sources is null
                     ? $"Экранная раскладка. Копий чертежа: {layout.Copies.Count}."
                     : $"Экранная раскладка. Источников: {sources.Count}; размещений: {layout.Copies.Count}.") +
                     $" Поля и зазоры {layout.MarginAndGapMm:0} мм." +
-                    " Без поворота и оптимизации; это не технологические параметры.",
+                    (turned == 0 ? " Без поворота и оптимизации; это не технологические параметры."
+                        : $" Поворот 90°: {turned}. Только экран, без учёта направления материала."),
                 TextWrapping = TextWrapping.Wrap
             });
             if (sources is not null)
