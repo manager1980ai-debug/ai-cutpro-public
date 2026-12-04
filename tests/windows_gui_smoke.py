@@ -656,7 +656,7 @@ def probe_mixed_dxf_layout(executable, spatial=False):
         raise RuntimeError("Mixed DXF GUI: missing " + label)
 
     def find_window(title):
-        return next((w for w in Desktop(backend="uia").windows()
+        return next((w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                      if w.process_id() == proc.pid and w.is_visible()
                      and title in w.window_text()), None)
 
@@ -724,7 +724,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
                                                  if "Экранные" in t.window_text() or "DXF:" in t.window_text()]))
 
     def windows():
-        roots = [w for w in Desktop(backend="uia").windows()
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                  if w.process_id() == proc.pid and w.is_visible()]
         # Owned Avalonia modal windows are not always top-level UIA entries.
         owned = [w for root in roots for w in root.descendants(control_type="Window")
@@ -887,7 +887,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False)
     proc = subprocess.Popen([str(executable), "--open-dxf", str(a)], cwd=executable.parent)
 
     def windows():
-        roots = [w for w in Desktop(backend="uia").windows() if w.process_id() == proc.pid and w.is_visible()]
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True) if w.process_id() == proc.pid and w.is_visible()]
         return roots + [w for root in roots for w in root.descendants(control_type="Window")
                         if w.process_id() == proc.pid and w.is_visible()]
 
@@ -1076,7 +1076,7 @@ def probe_native_dxf_roundtrip(executable):
         raise RuntimeError("DXF native round trip GUI: missing " + label)
 
     def windows():
-        roots = [w for w in Desktop(backend="uia").windows()
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                  if w.process_id() == proc.pid and w.is_visible()]
         return roots + [w for root in roots for w in root.descendants(control_type="Window")
                         if w.process_id() == proc.pid and w.is_visible()]
@@ -1282,7 +1282,7 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None):
         raise RuntimeError("Native DXF refusal check: " + title)
 
     def windows():
-        roots = [w for w in Desktop(backend="uia").windows()
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                  if w.process_id() == proc.pid and w.is_visible()]
         return roots + [w for root in roots for w in root.descendants(control_type="Window")
                         if w.process_id() == proc.pid and w.is_visible()]
@@ -1390,7 +1390,7 @@ def probe_ambiguous_dxf_header(executable, units=False):
         raise RuntimeError("Ambiguous DXF header GUI: missing " + label)
 
     def find_window(title):
-        return next((w for w in Desktop(backend="uia").windows()
+        return next((w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                      if w.process_id() == proc.pid and w.is_visible()
                      and title in w.window_text()), None)
 
@@ -1446,7 +1446,7 @@ def probe_exact_line_repair(executable, native_roundtrip=False):
         raise RuntimeError("Exact LINE repair GUI: missing " + label)
 
     def windows():
-        return [w for w in Desktop(backend="uia").windows()
+        return [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                 if w.process_id() == proc.pid and w.is_visible()]
 
     def button(win, label):
@@ -1590,7 +1590,7 @@ def probe_line_crossing(executable):
         raise RuntimeError("Single LINE crossing GUI: missing " + label)
 
     def windows():
-        return [w for w in Desktop(backend="uia").windows()
+        return [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                 if w.process_id() == proc.pid and w.is_visible()]
 
     def click(win, label):
@@ -1658,7 +1658,7 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
         raise RuntimeError("Single LINE gap GUI: missing " + label)
 
     def windows():
-        return [w for w in Desktop(backend="uia").windows()
+        return [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                 if w.process_id() == proc.pid and w.is_visible()]
 
     def click(win, label):
@@ -2305,7 +2305,7 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
             target.unlink(missing_ok=True)
 
             def project_windows():
-                roots = [w for w in Desktop(backend="uia").windows()
+                roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                          if w.process_id() == proc.pid and w.is_visible()]
                 return roots + [w for w in window.descendants(control_type="Window")
                                 if w.process_id() == proc.pid and w.is_visible()]
@@ -2565,7 +2565,7 @@ def probe_local_project_archive(executable):
     first, second = base + "-first", base + "-second"
 
     def windows():
-        roots = [w for w in Desktop(backend="uia").windows()
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
                  if w.process_id() == proc.pid and w.is_visible()]
         return roots + [w for root in roots for w in root.descendants(control_type="Window")
                         if w.process_id() == proc.pid and w.is_visible()]

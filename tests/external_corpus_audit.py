@@ -760,26 +760,41 @@ def verify_framedeck_original():
 
 
 def verify_external_screen_arrangement():
-    """Compare actual sampled screen paths to independent licensed-source reference rings."""
+    """Compare both screen arrangements against independent original CAD geometry."""
+    layouts = [
+        ("external-screen-layout.json", (600, 480), False,
+         ("AI_CUTPRO_FRAMEDECK_DXF", "AI_CUTPRO_LATTEPANDA_DXF"),
+         ({0: 1, 1: 2}, {0: 1, 1: 1, 2: 9}), "External screen arrangement GEOS PASS"),
+        ("external-free-rectangle-layout.json", (790, 450), True,
+         ("AI_CUTPRO_LATTEPANDA_DXF", "AI_CUTPRO_TURING_DXF", "AI_CUTPRO_RIBBON_DXF"),
+         ({0: 1, 1: 1, 2: 9}, {0: 1, 1: 11}, {0: 1, 1: 16}), "External free rectangles GEOS PASS"),
+    ]
+    for file, size, free, names, expected, marker in layouts:
+        inputs = tuple(os.environ.get(name) for name in names)
+        if all(inputs):
+            verify_screen_arrangement(file, size, free, inputs, expected, marker)
+
+
+def verify_screen_arrangement(file, size, expected_free, inputs, depth_counts, marker):
     from shapely.affinity import translate
     from shapely.geometry import Polygon, box
 
-    inputs = (os.environ.get("AI_CUTPRO_FRAMEDECK_DXF"), os.environ.get("AI_CUTPRO_LATTEPANDA_DXF"))
-    if not all(inputs):
-        return
     audit = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
-    result = json.loads((audit / "external-screen-layout.json").read_text(encoding="utf-8-sig"))
+    result = json.loads((audit / file).read_text(encoding="utf-8-sig"))
     copies = result["CopyLayout"]["Copies"]
     frames = result["Frames"]
-    assert [(p["Number"], p["SourceNumber"], p["QuarterTurn"]) for p in copies] == [(1, 1, False), (2, 2, False)]
-    assert [row["CopyNumber"] for row in frames] == [1] * 3 + [2] * 11
+    assert result["CopyLayout"]["FreeRectanglesFallback"] == expected_free
+    assert [(p["Number"], p["SourceNumber"], p["QuarterTurn"]) for p in copies] == [
+        (i, i, False) for i in range(1, len(inputs) + 1)]
+    assert [row["CopyNumber"] for row in frames] == [
+        i for i, depths in enumerate(depth_counts, 1) for _ in range(sum(depths.values()))]
     gap = 5
-    stock = box(0, 0, 600, 480)
+    stock = box(0, 0, *size)
     envelopes = []
     total_area = 0.0
     worst_distance = 0.0
-    for i, (filename, counts, placement) in enumerate(zip(inputs, ({0: 1, 1: 2}, {0: 1, 1: 1, 2: 9}), copies), 1):
-        rings, parents, area, _, bounds = latte_panda_rings(ezdxf.readfile(filename).modelspace(), counts)
+    for i, (filename, counts, placement) in enumerate(zip(inputs, depth_counts, copies), 1):
+        rings, parents, area, _, bounds = latte_panda_rings(flat_reference_edges(ezdxf.readfile(filename).modelspace()), counts)
         x, y = placement["MinX"], placement["MinY"]
         reference = [translate(ring, xoff=x - bounds[0], yoff=y - bounds[1]) for ring in rings]
         outer, = (ring for ring, ancestor in zip(reference, parents) if not ancestor)
@@ -821,7 +836,7 @@ def verify_external_screen_arrangement():
     span = (max(b.bounds[2] for b in envelopes) - min(b.bounds[0] for b in envelopes),
             max(b.bounds[3] for b in envelopes) - min(b.bounds[1] for b in envelopes))
     assert max(abs(a - b) for a, b in zip(span, (evidence["SpanWidthMm"], evidence["SpanHeightMm"]))) < 2e-6
-    print(f"External screen arrangement GEOS PASS: 14 rings, exact owners, 5 mm clearance, "
+    print(f"{marker}: {len(frames)} rings, exact owners, 5 mm clearance, "
           f"net area delta {abs(result['NetAreaMm2'] - total_area):.8f} mm², "
           f"screen boundary max distance {worst_distance:.8f} mm")
 
@@ -1062,21 +1077,27 @@ def verify_platez_diagnostic_original():
           f"net {area:.8f} mm² and boundary length {length:.8f} mm; not accepted as planar input")
 
 
+def flat_reference_edges(modelspace):
+    """Expand only straight, closed, planar zero-width polylines."""
+    edges = []
+    for entity in modelspace:
+        if entity.dxftype() != "LWPOLYLINE":
+            edges.append(entity)
+            continue
+        assert entity.closed and not entity.has_arc and entity.dxf.elevation == 0
+        assert tuple(entity.dxf.extrusion) == (0, 0, 1)
+        assert all(start == end == 0 for start, end in entity.get_points("se"))
+        edges.extend(entity.virtual_entities())
+    return edges
+
+
 def verify_external_native_saves(source, undone, redone, dx, dy, depths):
     """Independently test both snapshots written by native Windows Save As."""
     from shapely.affinity import translate
 
     original = ezdxf.readfile(source)
-    source_edges = []
-    for entity in original.modelspace():
-        if entity.dxftype() != "LWPOLYLINE":
-            source_edges.append(entity)
-            continue
-        assert entity.closed and not entity.has_arc and entity.dxf.elevation == 0
-        assert tuple(entity.dxf.extrusion) == (0, 0, 1)
-        assert all(start == end == 0 for start, end in entity.get_points("se"))
-        source_edges.extend(entity.virtual_entities())
-    rings, parents, area, length, bounds = latte_panda_rings(source_edges, depths)
+    rings, parents, area, length, bounds = latte_panda_rings(
+        flat_reference_edges(original.modelspace()), depths)
     for path, tx, ty in ((undone, 0, 0), (redone, dx, dy)):
         document = ezdxf.readfile(path)
         assert document.dxfversion == "AC1032" and document.units == 4, path

@@ -2972,6 +2972,39 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: >
     Console.WriteLine("Framedeck display copies PASS: mixed LINE/ARC outer rings and two CIRCLE holes per copy");
     Console.WriteLine("Framedeck original R14 PASS: 6 LINE, 2 ARC, 2 CIRCLE; 1 outer ring and 2 holes");
 }
+// Distinct originals whose envelopes need a free column rather than another shelf row.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: > 0 } freeStand &&
+    Environment.GetEnvironmentVariable("AI_CUTPRO_TURING_DXF") is { Length: > 0 } freeTuring &&
+    Environment.GetEnvironmentVariable("AI_CUTPRO_RIBBON_DXF") is { Length: > 0 } freeRibbon)
+{
+    var locations = new[] { freeStand, freeTuring, freeRibbon };
+    var bytes = locations.Select(File.ReadAllBytes).ToArray();
+    var names = new[] { "LattePanda R2013", "Turing Pi 2 R2018", "Ribbon Synth R2007" };
+    var data = bytes.Select((b, i) => new DxfDisplayInput(names[i], DxfFileReader.Read(b).Document)).ToArray();
+    const double joinMm = 0.0001;
+    var bounds = new Sheet(790, 450);
+    var arranged = DxfVirtualContourPreview.BuildBatch(data, bounds, joinMm);
+    var refused = DxfVirtualContourPreview.BuildBatch(data, new Sheet(760, 450), joinMm);
+    var metrics = new[] { 238021.54772211303, 15281.12922266427, 19231.748720818676 };
+    Assert(arranged.IsReadyForDisplay && !arranged.CanStartMachine &&
+           arranged.CopyLayout is { FreeRectanglesFallback: true, HeightReordered: false } layout &&
+           layout.SourceNames!.SequenceEqual(names) &&
+           layout.Copies.Select(c => (c.Number, c.SourceNumber, c.QuarterTurn)).SequenceEqual(
+               [(1, 1, false), (2, 2, false), (3, 3, false)]) &&
+           arranged.Frames.GroupBy(f => f.SourceNumber).Select(g => g.Count()).SequenceEqual([11, 12, 17]) &&
+           Math.Abs(arranged.NetAreaMm2 - metrics.Sum()) < 1e-7 &&
+           !refused.IsReadyForDisplay && refused.CopyLayout is null && refused.Frames.Count == 0 &&
+           locations.Select((p, i) => bytes[i].SequenceEqual(File.ReadAllBytes(p))).All(ok => ok),
+           "Three authentic drawings fit through free rectangles, no rotations; narrow sheet yields no partial result");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } batchAudit)
+    {
+        Directory.CreateDirectory(batchAudit);
+        File.WriteAllText(Path.Combine(batchAudit, "external-free-rectangle-layout.json"),
+            JsonSerializer.Serialize(new { arranged.NetAreaMm2, arranged.SheetMetrics, arranged.CopyLayout, arranged.Frames }));
+    }
+    Console.WriteLine("External DXF free rectangles PASS: three original CAD revisions, 40 rings, narrow sheet refused");
+}
+
 // Real negative corpus: don't treat the outer ring as a complete part if six
 // near-coplanar circles were omitted by the exact OCS import contract.
 if (Environment.GetEnvironmentVariable("AI_CUTPRO_PLATEZ_DXF") is { Length: > 0 } platezPath)

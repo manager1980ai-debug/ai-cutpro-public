@@ -120,7 +120,8 @@ def main():
                      "-c", "Release"], CORE_MARKERS + (("plate-z diagnostic DXF PASS",) if args.platez else ()) +
             (("Keycool original R2007 PASS", "Keycool verified translation PASS") if args.keycool else ()) +
             (("Turing Pi 2 original R2018 PASS",) if args.turing else ()) +
-            (("Ribbon Synth original R2007 LINE/ARC PASS",) if args.ribbon else ()))
+            (("Ribbon Synth original R2007 LINE/ARC PASS",) if args.ribbon else ()) +
+            (("External DXF free rectangles PASS",) if args.turing and args.ribbon else ()))
         external = [sys.executable, "tests/external_dxf_check.py", fixtures]
         run("external-default", external, ("independent ezdxf PASS",))
         run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
@@ -133,7 +134,8 @@ def main():
             (("plate-z independent XY reference PASS",) if args.platez else ()) +
             (("Keycool independent R2007 topology PASS",) if args.keycool else ()) +
             (("Turing Pi 2 independent R2018 topology PASS",) if args.turing else ()) +
-            (("Ribbon Synth independent R2007 LINE/ARC topology PASS",) if args.ribbon else ()))
+            (("Ribbon Synth independent R2007 LINE/ARC topology PASS",) if args.ribbon else ()) +
+            (("External free rectangles GEOS PASS",) if args.turing and args.ribbon else ()))
         if revision() != report["sha"]:
             raise ValueError("Candidate revision changed during verification")
         report["originals_unchanged"] = before == {key: sha256(path) for key, path in sources.items()}

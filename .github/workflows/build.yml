@@ -104,12 +104,12 @@ jobs:
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --gap-native
       - name: Windows native project Save and Open preserve or reject embedded DXF assignments
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 3
-        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --embedded-native
+        timeout-minutes: 5
+        run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --embedded-native
       - name: Windows native DXF Save and Open after confirmed exact LINE removal
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 2
-        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --duplicate-native
+        timeout-minutes: 4
+        run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --duplicate-native
       - name: Windows native DXF Open rejects a renamed PDF
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
@@ -120,19 +120,19 @@ jobs:
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --line-crossing
       - name: Windows native multi-DXF selection and read-only batch layout
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 2
-        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-batch
+        timeout-minutes: 4
+        run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-batch
       - name: Windows native DXF metadata review blocks edits and export
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --metadata-native
       - name: Windows tests compact rows for four native DXF inputs
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-height-rows
       - name: Windows tests free-rectangle fallback for three native DXF inputs
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-free-rectangles
       - name: Windows tests opt-in quarter turns in the DXF screen layout
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}

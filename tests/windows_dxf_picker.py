@@ -19,7 +19,9 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
 
     cancel = key == "{ESC}"
     text = " ".join(f'"{path}"' for path in target) if isinstance(target, (tuple, list)) else str(target)
+    print(f"Native picker: waiting for {title}", flush=True)
     dialog = wait(dialog_now, title)
+    print(f"Native picker: matched {title}", flush=True)
     if not cancel:
         # Use the same keyboard edit as a person. SetValue can report the
         # requested text while the native Save dialog still has the suggested
@@ -39,6 +41,7 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
                 return False  # The shell occasionally rebuilds the edit.
 
         wait(correct_text, f"exact native filename for {title}")
+        print(f"Native picker: filename verified for {title}", flush=True)
 
     # Open uses the same verified filename/Enter sequence as the original
     # native CAD-N roundtrip. Its Open split button has a child DropDown,
@@ -68,6 +71,7 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
 
     try:
         wait(lambda: dialog_now() is None, title + " closed")
+        print(f"Native picker: closed {title}", flush=True)
     except RuntimeError as err:
         labels = [w.window_text() for w in windows()]
         raise RuntimeError(f"Native dialog stayed open after {action_id}; "
