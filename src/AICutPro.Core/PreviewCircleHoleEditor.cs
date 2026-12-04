@@ -1,5 +1,22 @@
 namespace AICutPro.Core;
 
+public sealed record RejectedCirclePlacement(int CircleNumber, DxfCircle Original,
+    PreviewPoint RequestedCenter, double RequestedDiameterMm, int? ContactRingNumber)
+{
+    public string LocationRu => FormattableString.Invariant(
+        $"Исходная CIRCLE №{CircleNumber}: центр ({Original.Center.X:G17}; {Original.Center.Y:G17}) мм, Ø{2 * Original.Radius:G17} мм. Предложено: центр ({RequestedCenter.X:G17}; {RequestedCenter.Y:G17}) мм, Ø{RequestedDiameterMm:G17} мм. Изменение не применено.");
+
+    public string ReasonRu => ContactRingNumber is int ring
+        ? FormattableString.Invariant($"Предложенная окружность касается или пересекает проверенный контур №{ring}. Точка контакта не указана.")
+        : "Предложенная окружность меняет принадлежность отверстия или вложенного контура.";
+}
+
+public sealed class CirclePlacementRejectedException(RejectedCirclePlacement placement, Exception? inner = null)
+    : FormatException(placement.ReasonRu, inner)
+{
+    public RejectedCirclePlacement Placement { get; } = placement;
+}
+
 /// <summary>
 /// Edits one explicitly imported DXF CIRCLE representing a nested hole.
 /// Fail-closed on unsupported DXF content, ambiguous circle identity,
@@ -112,7 +129,22 @@ public static class PreviewCircleHoleEditor
         }
         if (!replaced) throw new FormatException("Circle not found.");
         var editedDocument = document with { Shapes = editedShapes };
-        var changedRings = PreviewDxfExporter.ValidateDocument(editedDocument, toleranceMm);
+        IReadOnlyList<PreviewPath> changedRings;
+        try { changedRings = PreviewDxfExporter.ValidateDocument(editedDocument, toleranceMm); }
+        catch (FormatException error)
+        {
+            // Derive a contact only from an already-verified source ring and
+            // the actual proposed circle. Do not invent a contact coordinate.
+            var requested = new PreviewPath(
+                Enumerable.Range(0, 4).Select(k =>
+                    (PreviewSegment)new PreviewArc(center, diameterMm / 2, k * 90, 90)).ToArray(), true);
+            for (var i = 0; i < originalRings.Count; i++)
+                if (i != ringIndex.Value &&
+                    PreviewContourValidator.ValidatePair(requested, originalRings[i], toleranceMm).Count > 0)
+                    throw new CirclePlacementRejectedException(
+                        new(circleIndex + 1, originalCircle, center, diameterMm, i + 1), error);
+            throw;
+        }
         var after = PreviewContourTopology.Analyze(changedRings, toleranceMm);
         if (!after.IsValid || before.Rings.Count != after.Rings.Count)
             throw new FormatException("Circle edit changed contour count or topology.");
@@ -122,7 +154,8 @@ public static class PreviewCircleHoleEditor
             if (before.Rings[i].ParentIndex != after.Rings[i].ParentIndex ||
                 before.Rings[i].Depth != after.Rings[i].Depth ||
                 before.Rings[i].IsMaterialBoundary != after.Rings[i].IsMaterialBoundary)
-                throw new FormatException("Circle edit changed hole or island ownership.");
+                throw new CirclePlacementRejectedException(
+                    new(circleIndex + 1, originalCircle, center, diameterMm, null));
         if (!CircleRing(changedRings[ringIndex.Value],
                 originalCircle with { Center = new Point2(center.X, center.Y),
                                       Radius = diameterMm / 2 }, toleranceMm))

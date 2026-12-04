@@ -125,6 +125,8 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp Classify(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        if (error is CirclePlacementRejectedException)
+            return ByCode("GEO-3004");
         if (error is DxfForeignFormatException)
             return ByCode("DXF-1007");
         if (error is DxfHeaderMetadataException)

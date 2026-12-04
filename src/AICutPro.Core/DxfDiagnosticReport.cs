@@ -6,16 +6,17 @@ public enum DxfDiagnosticSeverity { Error, Warning, Information }
 
 public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
     DxfDiagnosticSeverity Severity, string? Layer = null, DuplicateLineChange? LinePair = null,
-    DxfPairStop? SourcePairStop = null, int? FirstEntityRecordLine = null)
+    DxfPairStop? SourcePairStop = null, int? FirstEntityRecordLine = null,
+    RejectedCirclePlacement? CirclePlacement = null)
 {
-    public string LocationRu => LinePair is { } pair
+    public string LocationRu => CirclePlacement?.LocationRu ?? (LinePair is { } pair
         ? FormattableString.Invariant(
             $"Координаты проблемы: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) мм; LINE №{pair.KeptNumber} и №{pair.RemovedNumber}.")
         : SourcePairStop is { CodeLine: > 0 } stop
             ? FormattableString.Invariant($"Место в исходном DXF: строка кода группы №{stop.CodeLine}. Координаты проблемы: не определены.")
             : FirstEntityRecordLine is > 0
                 ? FormattableString.Invariant($"Место в исходном DXF: начало первого проблемного объекта, строка №{FirstEntityRecordLine}. Координаты проблемы: не определены.")
-                : "Координаты проблемы: не определены";
+                : "Координаты проблемы: не определены");
 
     // A suggested check is not a decision that this drawing can be edited.
     // Applicability remains in the repair tool, after full geometry validation.
@@ -27,6 +28,8 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
         "GEO-3001" => "Проверка одного разрыва возможна только для однозначного внешнего контура и с подтверждением.",
         "GEO-3002" when LinePair is not null =>
             "Точный дубль найден. Возможность удаления нужно отдельно проверить по топологии и подтвердить.",
+        "GEO-3004" when CirclePlacement is not null =>
+            "Подберите другое положение или диаметр и повторите проверку. Автоматическая коррекция не выполнялась.",
         "GEO-3005" => "Автоматическое исправление недоступно: сначала определите нужное соединение.",
         _ => "Автоматическое исправление пока недоступно."
     };

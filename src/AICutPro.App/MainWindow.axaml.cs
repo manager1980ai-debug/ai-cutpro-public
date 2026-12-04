@@ -997,7 +997,10 @@ public partial class MainWindow : Window
             _dxfDiagnostics = [];
         }
         else
+        {
             _dxfHistory.Push(verified,rules,lengths);
+            _dxfDiagnostics = _dxfDiagnostics.Where(f => f.CirclePlacement is null).ToArray();
+        }
         _dxfPreview = _dxfHistory.Current;
         return true;
     }
@@ -2107,6 +2110,7 @@ public partial class MainWindow : Window
     private async void EditCircleHoleClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {
+        _dxfDiagnostics = _dxfDiagnostics.Where(f => f.CirclePlacement is null).ToArray();
         try
         {
             if (_dxfPreview is null)
@@ -2146,6 +2150,16 @@ public partial class MainWindow : Window
                 $"чистая площадь {topology.NetAreaMm2:0.###} мм². " +
                 "CAM и резка запрещены.";
             RenderSheet();
+        }
+        catch (CirclePlacementRejectedException ex)
+        {
+            var help = DxfDiagnosticCatalog.Classify(ex);
+            _dxfDiagnostics = [
+                new DxfDiagnosticFinding(help, ex.Message, DxfDiagnosticSeverity.Error,
+                    ex.Placement.Original.Layer, CirclePlacement: ex.Placement),
+                .. _dxfDiagnostics
+            ];
+            StatusText.Text = $"Изменение отверстия отклонено: {help.Code}. {ex.Message}";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {

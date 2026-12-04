@@ -3010,6 +3010,34 @@ Assert(RejectHoleEdit(twoCircleDoc,0,90,50,20),
 Assert(RejectHoleEdit(Document(new DxfCircle("CUT",new Point2(50,50),20)),
        0,50,50,30),
        "An outer circular part cannot be edited as an inner hole");
+RejectedCirclePlacement CheckPlacementRejection(double x, int? contactRing)
+{
+    var retained = new DxfPreviewHistory(circleDoc);
+    try
+    {
+        retained.Push(PreviewCircleHoleEditor.SetHole(retained.Current, 0, new(x, 50), 20));
+        throw new InvalidOperationException("The invalid circular edit was applied");
+    }
+    catch (CirclePlacementRejectedException error)
+    {
+        var structured = error.Placement;
+        var diagnostic = new DxfDiagnosticFinding(DxfDiagnosticCatalog.Classify(error), error.Message,
+            DxfDiagnosticSeverity.Error, structured.Original.Layer, CirclePlacement: structured);
+        Assert(diagnostic.Help.Code == "GEO-3004" && structured.CircleNumber == 1 &&
+               structured.Original == circleHole && structured.RequestedCenter == new PreviewPoint(x, 50) &&
+               structured.ContactRingNumber == contactRing && !retained.CanUndo &&
+               ((DxfCircle)retained.Current.Shapes[1]) == circleHole &&
+               DxfDiagnosticReport.Format([diagnostic]).Contains(diagnostic.LocationRu) &&
+               diagnostic.LocationRu.Contains("Изменение не применено."),
+               "Typed CIRCLE placement error preserves the original and the attempted dimensions");
+        return structured;
+    }
+}
+Assert(CheckPlacementRejection(190, 1).ReasonRu.Contains("Точка контакта не указана.") &&
+       CheckPlacementRejection(195, 1).ContactRingNumber == 1 &&
+       CheckPlacementRejection(220, null).ReasonRu.Contains("принадлежность"),
+       "Tangency/crossing and an entirely outside CIRCLE are rejected without invented contact points");
+Console.WriteLine("DXF circular edit diagnostics PASS: tangent, crossing, outside and original preserved");
 var editedHolePaths = PreviewDxfExporter.ValidateDocument(enlargedHole);
 var reopenedHolePaths = PreviewDxfRoundTripVerifier.Verify(
     editedHolePaths, PreviewDxfExporter.Export(editedHolePaths));

@@ -792,6 +792,27 @@ def probe_native_dxf_roundtrip(executable):
         center_x = await_value(lambda: next((box for box in main.descendants(control_type="Edit")
                                              if box.element_info.automation_id == "HoleCenterXBox"), None),
                                "CIRCLE center X field")
+        for x, reason in (("90", "касается или пересекает проверенный контур"),
+                          ("120", "меняет принадлежность отверстия")):
+            center_x.iface_value.SetValue(x)
+            await_value(lambda: center_x.iface_value.CurrentValue == x, "invalid CIRCLE center X")
+            click(main, "Изменить круглое отверстие (предпросмотр)")
+            status(main, "Изменение отверстия отклонено: GEO-3004.")
+            status(main, reason)
+            click(main, "Диагностика DXF (все замечания)")
+            report = await_value(lambda: next((w for w in windows()
+                if "Диагностика DXF" in w.window_text()), None), "CIRCLE placement report")
+            status(report, "Исходная CIRCLE №1: центр (50; 50) мм. Ø30 мм.")
+            status(report, f"Предложено: центр ({x}; 50) мм. Ø20 мм. Изменение не применено.")
+            status(report, "Автоматическая коррекция не выполнялась.")
+            click(report, "Закрыть")
+            await_value(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()),
+                        "CIRCLE placement report closed")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+        if source.read_bytes() != original:
+            raise RuntimeError("Rejected CIRCLE placement modified the source")
+        print("GUI DXF circular edit diagnostics PASS: tangent and outside rejected with original dimensions")
         center_x.iface_value.SetValue("50")
         await_value(lambda: center_x.iface_value.CurrentValue == "50", "new center X")
         click(main, "Изменить круглое отверстие (предпросмотр)")
