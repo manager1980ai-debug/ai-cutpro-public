@@ -8,7 +8,7 @@ public sealed record DxfLine(string Layer, Point2 Start, Point2 End) : DxfShape(
 public sealed record DxfCircle(string Layer, Point2 Center, double Radius) : DxfShape(Layer);
 public sealed record DxfArc(string Layer, Point2 Center, double Radius, double StartDeg, double EndDeg) : DxfShape(Layer);
 public sealed record DxfPolyline(string Layer, IReadOnlyList<Point2> Vertices, bool Closed) : DxfShape(Layer);
-internal enum DxfReadIssueKind { UnsupportedEntity, InvalidNumericGroup }
+internal enum DxfReadIssueKind { UnsupportedEntity, InvalidNumericGroup, UnsupportedSpatialGeometry, UnsupportedPolylineWidth }
 
 public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits)
 {
@@ -347,16 +347,21 @@ public static class DxfReader
                 var identityPlanarOcs = hasExtrusion && (type is "CIRCLE" or "ARC") &&
                     Required(fields, 210) == 0 && Required(fields, 220) == 0 &&
                     Required(fields, 230) == 1;
-                // Elevated/3D entities cannot be silently projected to a cutting plane.
-                bool unsupported = fields.Any(x => x.Code is 38 or 39 or 30 or 31 &&
-                                                           Math.Abs(Number(x)) > 1e-12) ||
-                                   (hasExtrusion && !identityPlanarOcs) ||
-                                   // Do not discard nonzero polyline width.
-                                   (type == "LWPOLYLINE" && fields.Any(x =>
-                                       x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > 1e-12));
-                if (unsupported)
+                // Do not infer a 2D boundary from spatial geometry, or from
+                // a polyline whose nonzero width would be lost in the preview.
+                if (fields.Any(x => x.Code is 38 or 39 or 30 or 31 &&
+                                     Math.Abs(Number(x)) > 1e-12) ||
+                    (hasExtrusion && !identityPlanarOcs))
                 {
-                    warnings.Add($"Entity {type} with elevation/extrusion is unsupported");
+                    WarnAboutReadIssue(DxfReadIssueKind.UnsupportedSpatialGeometry,
+                        $"Entity {type} with elevation/extrusion is unsupported");
+                    continue;
+                }
+                if (type == "LWPOLYLINE" && fields.Any(x =>
+                    x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > 1e-12))
+                {
+                    WarnAboutReadIssue(DxfReadIssueKind.UnsupportedPolylineWidth,
+                        "Entity LWPOLYLINE with nonzero width is unsupported");
                     continue;
                 }
                 switch (type)

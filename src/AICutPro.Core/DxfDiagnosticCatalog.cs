@@ -54,6 +54,16 @@ public static class DxfDiagnosticCatalog
             "This importer does not support the entity type. It was omitted from preview; this does not prove that the file is damaged.",
             "Проверьте тип объекта в подробностях и экспортируйте отдельную копию с поддерживаемыми 2D-объектами. Не дорисовывайте пропущенную геометрию по предпросмотру.",
             "Check the entity type in Technical Details and export a separate copy with supported 2D entities. Do not reconstruct omitted geometry from the preview.", false),
+        new("DXF-2005", "Не подтверждена плоская геометрия", "Planar geometry not verified",
+            "Импорт не поддерживает заданную высоту, толщину либо ориентацию объекта в пространстве. Он исключён; проекция на XY не выполнялась.",
+            "The importer does not support the entity elevation, thickness or orientation. It was omitted and not projected onto XY.",
+            "В исходном CAD проверьте плоскость модели. Если нужна именно плоская деталь, подготовьте её отдельный 2D DXF и проверьте размеры; не используйте частичный предпросмотр вместо модели.",
+            "Check the model plane in the source CAD. If a planar part is intended, prepare a separate 2D DXF and verify dimensions. Do not use the partial preview as the model.", false),
+        new("DXF-2006", "Полилиния с шириной исключена", "Polyline with width omitted",
+            "У полилинии задана ненулевая ширина. Импорт не подменяет её границы осевой линией.",
+            "The polyline has nonzero width. The importer will not replace its boundary with a centerline.",
+            "Уточните, что является границей детали, и выгрузите отдельный DXF с явными плоскими контурами. Ширина не сбрасывается автоматически.",
+            "Confirm the intended boundary and export a separate DXF with explicit planar outlines. Width is not dropped automatically.", false),
         new("GEO-3001", "Открытая геометрия: требуется назначение", "Open geometry: intent required",
             "Незамкнутая линия может быть намеренным сквозным резом, прерывистым резом, разрезом под отгиб или повреждённым контуром детали. Без назначения операция не определена.",
             "An open path may be an intentional cut, perforation, bend relief or a broken part outline. Its purpose must be assigned.",
@@ -214,6 +224,10 @@ public static class DxfDiagnosticCatalog
             return new(ByCode("DXF-2004"), issue, severity);
         if (knownReadIssue == DxfReadIssueKind.InvalidNumericGroup)
             return new(ByCode("DXF-1003"), issue, severity);
+        if (knownReadIssue == DxfReadIssueKind.UnsupportedSpatialGeometry)
+            return new(ByCode("DXF-2005"), issue, severity);
+        if (knownReadIssue == DxfReadIssueKind.UnsupportedPolylineWidth)
+            return new(ByCode("DXF-2006"), issue, severity);
         return new(ClassifyGeometry(issue), issue, severity, KnownIssueLayer(issue, document.Shapes));
     }
 

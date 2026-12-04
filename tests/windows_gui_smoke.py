@@ -478,10 +478,21 @@ def probe_malformed_dxf(executable):
 
 
 
-def probe_mixed_dxf_layout(executable):
-    """Use a real ezdxf export and require diagnostic-only behavior in the app."""
-    source = (pathlib.Path(__file__).resolve().parent / "fixtures" / "layout"
-              / "r2000-model-and-paper.dxf")
+def probe_mixed_dxf_layout(executable, spatial=False):
+    """Require diagnostic-only behavior on a mixed paper/3D DXF."""
+    fixtures = pathlib.Path(__file__).resolve().parent / "fixtures"
+    if spatial:
+        source = fixtures / "lgdxrobot2" / "PC_Plate_117mm_122mm.dxf"
+        counts = "Объектов для просмотра: 44; пропущено: 88."
+        diagnostic = "DXF-2005: Не подтверждена плоская геометрия"
+        explanation = "проекция на XY не выполнялась."
+        advice = "проверьте плоскость модели"
+    else:
+        source = fixtures / "layout" / "r2000-model-and-paper.dxf"
+        counts = "Объектов для просмотра: 1; пропущено: 2."
+        diagnostic = "DXF-2003: Объект оформления листа исключён"
+        explanation = "не к геометрии модели"
+        advice = "вкладку «Модель»"
     original = source.read_bytes()
     proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
 
@@ -493,7 +504,7 @@ def probe_mixed_dxf_layout(executable):
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
-        raise RuntimeError("Mixed DXF layout GUI: missing " + label)
+        raise RuntimeError("Mixed DXF GUI: missing " + label)
 
     def find_window(title):
         return next((w for w in Desktop(backend="uia").windows()
@@ -505,17 +516,14 @@ def probe_mixed_dxf_layout(executable):
 
     try:
         main = await_value(lambda: find_window("AI CutPro"), "main window")
-        await_value(lambda: any("Объектов для просмотра: 1; пропущено: 2." in t
-                                for t in labels(main)), "one model and two excluded entities")
+        await_value(lambda: any(counts in t for t in labels(main)), "expected preview and omitted counts")
         next(b for b in main.descendants(control_type="Button")
              if b.window_text() == "Диагностика DXF (все замечания)").iface_invoke.Invoke()
         report = await_value(lambda: find_window("Диагностика DXF"), "diagnostic report")
         item = await_value(lambda: next((row for row in report.descendants(control_type="ListItem")
-                           if "DXF-2003: Объект оформления листа исключён" in row.window_text()), None),
-                           "localized DXF-2003 record")
+                           if diagnostic in row.window_text()), None), diagnostic)
         item.iface_selection_item.Select()
-        await_value(lambda: any("не к геометрии модели" in t and "вкладку «Модель»" in t
-                                for t in labels(report)), "plain-language reason and advice")
+        await_value(lambda: any(explanation in t and advice in t for t in labels(report)), "plain-language reason and advice")
         next(b for b in report.descendants(control_type="Button")
              if b.window_text() == "Закрыть").iface_invoke.Invoke()
         await_value(lambda: not find_window("Диагностика DXF"), "report closed")
@@ -525,7 +533,10 @@ def probe_mixed_dxf_layout(executable):
                                 for t in labels(main)), "original drawing refused for editing")
         if source.read_bytes() != original:
             raise RuntimeError("Mixed layout probe modified the source DXF")
-        print("GUI mixed DXF layout PASS: preview 1, skipped 2; DXF-2003, edit refused, original unchanged")
+        if spatial:
+            print("GUI spatial DXF omission PASS: preview 44, skipped 88; DXF-2005, edit refused, original unchanged")
+        else:
+            print("GUI mixed DXF layout PASS: preview 1, skipped 2; DXF-2003, edit refused, original unchanged")
     finally:
         proc.terminate()
         try:
@@ -1705,6 +1716,7 @@ def main() -> None:
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
                     probe_mixed_dxf_layout(executable)
+                    probe_mixed_dxf_layout(executable, spatial=True)
                     probe_dxf_contour_screen(executable)
                     probe_native_dxf_roundtrip(executable)
                     probe_ambiguous_dxf_header(executable)

@@ -1605,6 +1605,13 @@ foreach(var item in new[]{("Bottom_Plate_240mm_240mm.dxf",366,122),
     var gate=GeometryPreflight.Inspect(imported.Document,new Sheet(1000,1000));
     Assert(gate.Status==GeometryPreflightStatus.Rejected && !gate.CanGenerateMachineCommands,
            $"Manufacturing DXF {item.Item1}: partial 2D preview must not pass preflight");
+    var spatialReasons = GeometryPreflight.Inspect(imported.Document, new Sheet(1000, 1000))
+        .BlockingIssues.Select(issue => DxfDiagnosticCatalog.CreateDocumentFinding(
+            imported.Document, issue, DxfDiagnosticSeverity.Error))
+        .Where(f => f.Help.Code == "DXF-2005").ToArray();
+    Assert(spatialReasons.Length == item.Item2 - item.Item3 &&
+           spatialReasons.All(f => f.Layer is null && f.LinePair is null && !f.Help.RepairAvailable),
+           $"Manufacturing DXF {item.Item1}: every spatial omission has a typed reason without guessed location");
     Console.WriteLine($"Manufacturing DXF {item.Item1}: {item.Item3} XY entities, {item.Item2-item.Item3} blocked nonplanar entities");
     var manufacturingAuditDir=Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
     if(!string.IsNullOrWhiteSpace(manufacturingAuditDir))
@@ -1867,6 +1874,24 @@ foreach (var nonIdentityOcs in new string[][]
                $"Refuse an invalid or nonidentity explicit ARC normal: {string.Join(" ", groups)}");
     }
 }
+
+// Spatial policy does not classify width or broken numeric metadata as 3D.
+var mixedSpatialDoc = DxfReader.Parse(SafeEntityDxf(
+    ["0","LWPOLYLINE","8","MODEL","90","3","70","1","43","2",
+     "10","15","20","15","10","40","20","15","10","20","20","40",
+     "0","ARC","8","MODEL","10","40","20","50","40","4","50","0","51","90","210","0","220","0","230","-1",
+     "0","ARC","8","MODEL","10","20","20","25","40","4","50","0","51","90","210","0","230","1",
+     "0","CIRCLE","8","MODEL","10","20","20","20","40","10"]));
+var mixedSpatialGate = GeometryPreflight.Inspect(mixedSpatialDoc, new Sheet(100, 100));
+var spatialHelp = mixedSpatialGate.BlockingIssues.Select(issue =>
+    DxfDiagnosticCatalog.CreateDocumentFinding(mixedSpatialDoc, issue, DxfDiagnosticSeverity.Error))
+    .Select(f => f.Help.Code).ToArray();
+Assert(mixedSpatialDoc.ReadAudit is { PreviewEntities: 1, SkippedEntities: 3, DiagnosticOnly: true } &&
+       mixedSpatialGate.Status == GeometryPreflightStatus.Rejected &&
+       new[] { "DXF-2005", "DXF-2006", "DXF-1003" }.All(code => spatialHelp.Count(c => c == code) == 1) &&
+       !DxfVirtualContourPreview.Build(mixedSpatialDoc, new Sheet(100, 100)).IsReadyForDisplay,
+       "Spatial orientation, width and malformed group have different reasons, with no silent projection or width loss");
+Console.WriteLine("DXF spatial omission diagnostics PASS: distinct spatial, width and malformed reasons");
 
 // Independent exports must not mix a layout's circle/polyline with the part.
 foreach (var (version, units) in new (string, int?)[]
