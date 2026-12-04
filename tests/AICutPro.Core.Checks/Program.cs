@@ -1249,6 +1249,48 @@ Assert(RejectDxfBytes(new byte[]{ 0xff, 0xfe, 0x00 }),
 Assert(RejectDxfBytes(new byte[]{ 0xc3, 0x28 }),
        "Undeclared invalid UTF-8 rejected without replacement characters");
 
+foreach (var (name, version) in new[]
+{
+    ("r2007-multilingual.dxf", "AC1021"),
+    ("r2018-multilingual.dxf", "AC1032")
+})
+{
+    var raw = File.ReadAllBytes(Path.Combine("tests", "fixtures", "encoding", name));
+    var read = DxfFileReader.Read(raw);
+    var doc = read.Document;
+    Assert(read.AcadVersion == version && read.EncodingName == "UTF-8 (DXF R2007+)" &&
+           doc.ReadAudit is { DiagnosticOnly: false } && doc.Warnings.Count == 0 &&
+           doc.InsUnits == 4 && doc.Shapes.Count == 2 &&
+           doc.Shapes.All(shape => shape.Layer == "Деталь_测试"),
+           $"{name}: real UTF-8 bytes override ordinary legacy metadata without mangling layer names");
+    var contours = PreviewDxfExporter.ValidateDocument(doc);
+    var topology = PreviewContourTopology.Analyze(contours);
+    Assert(topology.IsValid && !topology.CanStartMachine &&
+           topology.Rings.Count == 2 && topology.Rings.Count(ring => ring.Depth == 1) == 1 &&
+           Math.Abs(topology.NetAreaMm2 - (5000 - 100 * Math.PI)) < 1e-8,
+           $"{name}: exact preview topology and area are unaffected by non-Latin layers");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".encoding.json"), JsonSerializer.Serialize(
+            new { read.AcadVersion, read.EncodingName, doc.InsUnits, topology.NetAreaMm2,
+                  Layers = doc.Shapes.Select(shape => shape.Layer) }));
+    }
+    var utf8Bom = new byte[] { 0xef, 0xbb, 0xbf }.Concat(raw).ToArray();
+    Assert(DxfFileReader.Read(utf8Bom).Document.Warnings.Count == 0,
+           $"{name}: an explicit UTF-8 BOM also tolerates ordinary modern legacy metadata");
+    Console.WriteLine($"Multilingual DXF {name}: exact Cyrillic/Chinese layer and correct area");
+}
+var badModernEncoding = revisionFixture.Replace("AC1015", "AC1021");
+Assert(RejectDxfBytes(System.Text.Encoding.GetEncoding(1251).GetBytes(badModernEncoding)),
+       "A modern DXF with malformed UTF-8 may not fall back to a legacy decoder");
+var unknownModernPage = DxfFileReader.Read(System.Text.Encoding.UTF8.GetBytes(
+    badModernEncoding.Replace("ANSI_1251", "UNKNOWN_ENCODING")));
+Assert(unknownModernPage.Document.Warnings.Any(x => x.Contains("manual verification")) &&
+       GeometryPreflight.Inspect(unknownModernPage.Document, new Sheet(1000, 1000)).Status == GeometryPreflightStatus.Rejected,
+       "Unexpected modern metadata is reported, not silently admitted");
+
 // DXF must not silently flatten genuinely 3D or wide entities into cutting contours.
 var zLineDxf=revisionFixture.Replace("21\n50","21\n50\n31\n5");
 var zLineRead=DxfReader.Parse(zLineDxf);

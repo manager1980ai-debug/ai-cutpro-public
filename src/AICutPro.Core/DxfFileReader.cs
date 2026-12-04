@@ -62,9 +62,19 @@ public static class DxfFileReader
             // DXF group codes and HEADER variable names are ASCII, even in legacy code pages.
             var asciiView = Encoding.Latin1.GetString(bytes);
             var codePage = HeaderValue(asciiView, "$DWGCODEPAGE");
-            var encoding = ResolveEncoding(codePage);
-            text = encoding.GetString(bytes);
-            used = codePage is null ? "UTF-8 (strict, no declared codepage)" : codePage;
+            var versionHint = HeaderValue(asciiView, "$ACADVER");
+            // R2007+ stores text as UTF-8. DWGCODEPAGE may still say ANSI_1252
+            // because it describes drawing metadata, not the physical file encoding.
+            if (IsModernUtf8Version(versionHint))
+            {
+                text = new UTF8Encoding(false, true).GetString(bytes);
+                used = "UTF-8 (DXF R2007+)";
+            }
+            else
+            {
+                text = ResolveEncoding(codePage).GetString(bytes);
+                used = codePage is null ? "UTF-8 (strict, no declared codepage)" : codePage;
+            }
         }
         if (text.IndexOf('\0') >= 0)
             throw new FormatException("DXF text contains NUL characters.");
@@ -75,14 +85,21 @@ public static class DxfFileReader
             warnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.");
         var declaredPage = HeaderValue(text, "$DWGCODEPAGE");
         if (declaredPage is not null && (used.Contains("BOM", StringComparison.Ordinal) ||
-            used.StartsWith("UTF-8 (strict", StringComparison.Ordinal)))
+            used.StartsWith("UTF-8 (", StringComparison.Ordinal)))
         {
-            // A BOM is authoritative, but a conflicting DXF header must be reviewed.
-            if (!CodePageMatchesUnicode(declaredPage, used))
+            var isStandardMetadata = IsModernUtf8Version(version) &&
+                used.StartsWith("UTF-8", StringComparison.Ordinal) &&
+                TryLegacyCodePage(declaredPage, out _);
+            // A BOM remains authoritative; mismatched headers outside the
+            // standard modern+legacy-metadata case still block verified export.
+            if (!isStandardMetadata && !CodePageMatchesUnicode(declaredPage, used))
                 warnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.");
         }
         return new(parsed with { Warnings = warnings }, used, version);
     }
+
+    private static bool IsModernUtf8Version(string? version) =>
+        version?.ToUpperInvariant() is "AC1021" or "AC1024" or "AC1027" or "AC1032";
 
     private static bool CodePageMatchesUnicode(string declared, string used) =>
         used.StartsWith("UTF-8", StringComparison.Ordinal) &&
@@ -97,16 +114,19 @@ public static class DxfFileReader
         if (codePage is null || codePage.Equals("UTF-8", StringComparison.OrdinalIgnoreCase) ||
             codePage.Equals("UTF8", StringComparison.OrdinalIgnoreCase))
             return new UTF8Encoding(false, true);
+        if (!TryLegacyCodePage(codePage, out var page))
+            throw new FormatException($"Unsupported DXF $DWGCODEPAGE={codePage}; choose an explicitly supported encoding.");
+        return Encoding.GetEncoding(page, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+    }
+
+    private static bool TryLegacyCodePage(string codePage, out int page)
+    {
         var upper = codePage.ToUpperInvariant();
         var digits = upper.StartsWith("ANSI_", StringComparison.Ordinal) ? upper[5..] :
                      upper.StartsWith("DOS", StringComparison.Ordinal) ? upper[3..] : "";
-        if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var page))
-            throw new FormatException($"Unsupported DXF $DWGCODEPAGE={codePage}; choose an explicitly supported encoding.");
-        // Common AutoCAD ANSI/DOS code pages. Refuse arbitrary code-page identifiers.
-        if (page is not (1250 or 1251 or 1252 or 1253 or 1254 or 1255 or 1256 or
-                         1257 or 1258 or 932 or 936 or 949 or 950 or 437 or 850 or 866))
-            throw new FormatException($"Unsupported DXF code page {page}.");
-        return Encoding.GetEncoding(page, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out page) &&
+            page is 1250 or 1251 or 1252 or 1253 or 1254 or 1255 or 1256 or
+                1257 or 1258 or 932 or 936 or 949 or 950 or 437 or 850 or 866;
     }
 
     private static string? HeaderValue(string text, string variable)

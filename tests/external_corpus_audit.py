@@ -419,6 +419,32 @@ def verify_foldkb_manufacturing_examples():
               f"{parts} parts, {holes} holes; net delta {delta:.8f} mm²")
 
 
+def verify_multilingual_modern_exports():
+    from shapely.geometry import Point, Polygon
+
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for name, version in (("r2007-multilingual.dxf", "AC1021"),
+                          ("r2018-multilingual.dxf", "AC1032")):
+        path = ROOT / "encoding" / name
+        raw = path.read_bytes()
+        assert b"ANSI_1252" in raw and "Деталь_测试".encode("utf-8") in raw
+        doc = ezdxf.readfile(path)
+        assert doc.dxfversion == version and doc.units == 4
+        poly, circle = tuple(doc.modelspace())
+        assert poly.dxftype() == "LWPOLYLINE" and poly.closed
+        assert circle.dxftype() == "CIRCLE"
+        shell = Polygon(poly.get_points("xy"))
+        hole = Point(circle.dxf.center.x, circle.dxf.center.y).buffer(circle.dxf.radius, quad_segs=4096)
+        assert shell.is_valid and shell.contains(hole)
+        observed = json.loads((audit_dir / (name + ".encoding.json")).read_text(encoding="utf-8-sig"))
+        assert observed["AcadVersion"] == doc.dxfversion and observed["InsUnits"] == doc.units
+        assert observed["EncodingName"] == "UTF-8 (DXF R2007+)"
+        assert observed["Layers"] == [poly.dxf.layer, circle.dxf.layer] == ["Деталь_测试"] * 2
+        delta = abs(shell.difference(hole).area - observed["NetAreaMm2"])
+        assert delta < 1e-5, (name, delta)
+        print(f"{name}: independent modern UTF-8 PASS; Cyrillic/Chinese layer, area delta {delta:.8f} mm²")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
@@ -426,3 +452,4 @@ if __name__ == "__main__":
     verify_curved_fabrication_examples()
     verify_independently_encoded_bulges()
     verify_foldkb_manufacturing_examples()
+    verify_multilingual_modern_exports()
