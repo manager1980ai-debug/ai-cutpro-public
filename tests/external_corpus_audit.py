@@ -1001,7 +1001,16 @@ def verify_external_native_saves(source, undone, redone, dx, dy, depths):
     from shapely.affinity import translate
 
     original = ezdxf.readfile(source)
-    rings, parents, area, length, bounds = latte_panda_rings(original.modelspace(), depths)
+    source_edges = []
+    for entity in original.modelspace():
+        if entity.dxftype() != "LWPOLYLINE":
+            source_edges.append(entity)
+            continue
+        assert entity.closed and not entity.has_arc and entity.dxf.elevation == 0
+        assert tuple(entity.dxf.extrusion) == (0, 0, 1)
+        assert all(start == end == 0 for start, end in entity.get_points("se"))
+        source_edges.extend(entity.virtual_entities())
+    rings, parents, area, length, bounds = latte_panda_rings(source_edges, depths)
     for path, tx, ty in ((undone, 0, 0), (redone, dx, dy)):
         document = ezdxf.readfile(path)
         assert document.dxfversion == "AC1032" and document.units == 4, path

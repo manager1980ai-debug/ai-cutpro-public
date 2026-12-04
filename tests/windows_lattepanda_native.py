@@ -1,4 +1,4 @@
-"""Native Windows opening, editing and saving of upstream R2013 or R2007 DXF."""
+"""Native Windows opening, editing and saving of pinned upstream DXF drawings."""
 import hashlib
 import re
 from pathlib import Path
@@ -11,22 +11,32 @@ from pywinauto import Desktop
 from external_corpus_audit import verify_external_native_saves
 from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
 from fetch_lattepanda_dxf import SHA256
+from fetch_turing_dxf import SHA256 as TURING_SHA256
 from windows_dxf_picker import choose_dxf
 
 
-def probe(executable, source, directory, keycool=False):
-    if keycool:
+def probe(executable, source, directory, fixture="lattepanda"):
+    if fixture == "turing":
+        name, version, expected_hash = "Turing Pi 2", "AC1032", TURING_SHA256
+        rings, area, hole_diameter = 12, "15281.129", "Ø 3.2 мм: 8 шт."
+        original_position = ("X 238.593…439.093; Y 142.326…239.026",)
+        moved_position = ("X 251.593…452.093; Y 159.326…256.026",)
+        dx, dy, depths = 13, 17, {0: 1, 1: 11}
+        label = "Turing Pi 2 R2018"
+    elif fixture == "keycool":
         name, version, expected_hash = "Keycool", "AC1021", KEYCOOL_SHA256
         rings, area, hole_diameter = 89, "23014.26", "Ø 4.3 мм: 4 шт."
         original_position = ("X 27.5…", "Y -307…-186.507")
         moved_position = ("X 40.5…", "Y 10…130.493")
         dx, dy, depths = 13, 317, {0: 1, 1: 88}
+        label = "Keycool R2007"
     else:
         name, version, expected_hash = "LattePanda", "AC1027", SHA256
         rings, area, hole_diameter = 11, "238021.548", "Ø 3 мм: 8 шт."
         original_position = ("X 0…558.8; Y 0…431.8",)
         moved_position = ("X 13…571.8; Y 17…448.8",)
         dx, dy, depths = 13, 17, {0: 1, 1: 1, 2: 9}
+        label = "LattePanda R2013"
     original = source.read_bytes()
     if hashlib.sha256(original).hexdigest() != expected_hash:
         raise RuntimeError(f"The real {name} input did not match its upstream SHA-256")
@@ -40,7 +50,7 @@ def probe(executable, source, directory, keycool=False):
                         if w.process_id() == proc.pid and w.is_visible()]
 
     def wait(check, label):
-        for _ in range(90 if keycool else 45):
+        for _ in range(90 if fixture in ("keycool", "turing") else 45):
             result = check()
             if result:
                 return result
@@ -90,7 +100,7 @@ def probe(executable, source, directory, keycool=False):
     try:
         main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                     "main window")
-        if keycool:
+        if fixture in ("keycool", "turing"):
             set_offset("DxfToleranceBox", "0.0001")
         open_dxf(source, version, original_position)
         x = set_offset("ExportMoveXBox", dx)
@@ -117,7 +127,6 @@ def probe(executable, source, directory, keycool=False):
             raise RuntimeError("Native roundtrip altered the upstream drawing")
 
         verify_external_native_saves(source, undone, redone, dx, dy, depths)
-        label = "Keycool R2007" if keycool else "LattePanda R2013"
         print(f"GUI native {label} PASS: Open, move, Undo/Redo, cancel, Save and reopen; "
               f"{rings} rings and owners verified")
     finally:
@@ -132,11 +141,12 @@ def probe(executable, source, directory, keycool=False):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     flags = sys.argv[3:]
-    if flags not in ([], ["--keycool"]):
-        raise SystemExit("Expected executable source [--keycool]")
+    if flags not in ([], ["--keycool"], ["--turing"]):
+        raise SystemExit("Expected executable source [--keycool | --turing]")
+    fixture = flags[0][2:] if flags else "lattepanda"
     executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:3])
-    directory = (Path.cwd() / "dist" / ("keycool-native" if flags else "lattepanda-native")).resolve()
+    directory = (Path.cwd() / "dist" / (fixture + "-native")).resolve()
     directory.mkdir(parents=True, exist_ok=True)
     for name in ("undo-original.dxf", "redo-moved.dxf"):
         (directory / name).unlink(missing_ok=True)
-    probe(executable, source, directory, keycool=bool(flags))
+    probe(executable, source, directory, fixture=fixture)

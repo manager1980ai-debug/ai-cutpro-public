@@ -86,6 +86,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         timeout-minutes: 3
         run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/keycool-plate.dxf --keycool
+      - name: Windows native Open, editing and Save on original R2018 Turing Pi 2
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 3
+        run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/turing-back.dxf --turing
       - name: Windows native Save and Open after confirmed LINE gap repair
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
