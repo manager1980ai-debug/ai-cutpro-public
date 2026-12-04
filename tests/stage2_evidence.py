@@ -13,6 +13,7 @@ import sys
 from fetch_platez_dxf import SHA256 as PLATEZ_SHA256
 from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
 from fetch_turing_dxf import SHA256 as TURING_SHA256
+from fetch_ribbon_dxf import SHA256 as RIBBON_SHA256
 
 ROOT = Path(__file__).resolve().parents[1]
 PINNED = {
@@ -57,6 +58,7 @@ def main():
     parser.add_argument("--platez", type=Path, help="Pinned plate-z R14 diagnostic input (no redistribution)")
     parser.add_argument("--keycool", type=Path, help="Pinned Keycool R2007 plate (no redistribution)")
     parser.add_argument("--turing", type=Path, help="Pinned Turing Pi 2 R2018 enclosure plate (no redistribution)")
+    parser.add_argument("--ribbon", type=Path, help="Pinned Ribbon Synth R2007 drawing (no redistribution)")
     parser.add_argument("--out", required=True, type=Path, help="New directory outside the checkout")
     parser.add_argument("--dotnet", default="dotnet")
     args = parser.parse_args()
@@ -78,6 +80,9 @@ def main():
     if args.turing:
         sources["AI_CUTPRO_TURING_DXF"] = args.turing.resolve()
         pinned["AI_CUTPRO_TURING_DXF"] = TURING_SHA256
+    if args.ribbon:
+        sources["AI_CUTPRO_RIBBON_DXF"] = args.ribbon.resolve()
+        pinned["AI_CUTPRO_RIBBON_DXF"] = RIBBON_SHA256
     out.mkdir(parents=True, exist_ok=False)
     report = {"schema": 1, "scope": "headless only; no native Windows, manual or equipment acceptance",
               "result": "failed", "steps": {}}
@@ -86,6 +91,7 @@ def main():
     env.pop("AI_CUTPRO_PLATEZ_DXF", None)
     env.pop("AI_CUTPRO_KEYCOOL_DXF", None)
     env.pop("AI_CUTPRO_TURING_DXF", None)
+    env.pop("AI_CUTPRO_RIBBON_DXF", None)
     env.update({key: str(path) for key, path in sources.items()})
 
     def run(label, cmd, markers=()):
@@ -112,7 +118,8 @@ def main():
         run("core", [dotnet, "run", "--project", "tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj",
                      "-c", "Release"], CORE_MARKERS + (("plate-z diagnostic DXF PASS",) if args.platez else ()) +
             (("Keycool original R2007 PASS", "Keycool verified translation PASS") if args.keycool else ()) +
-            (("Turing Pi 2 original R2018 PASS",) if args.turing else ()))
+            (("Turing Pi 2 original R2018 PASS",) if args.turing else ()) +
+            (("Ribbon Synth original R2007 LINE/ARC PASS",) if args.ribbon else ()))
         external = [sys.executable, "tests/external_dxf_check.py", fixtures]
         run("external-default", external, ("independent ezdxf PASS",))
         run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
@@ -124,7 +131,8 @@ def main():
              "External screen arrangement GEOS PASS") +
             (("plate-z independent XY reference PASS",) if args.platez else ()) +
             (("Keycool independent R2007 topology PASS",) if args.keycool else ()) +
-            (("Turing Pi 2 independent R2018 topology PASS",) if args.turing else ()))
+            (("Turing Pi 2 independent R2018 topology PASS",) if args.turing else ()) +
+            (("Ribbon Synth independent R2007 LINE/ARC topology PASS",) if args.ribbon else ()))
         if revision() != report["sha"]:
             raise ValueError("Candidate revision changed during verification")
         report["originals_unchanged"] = before == {key: sha256(path) for key, path in sources.items()}

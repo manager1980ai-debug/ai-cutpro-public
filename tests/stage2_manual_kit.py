@@ -8,13 +8,16 @@ import subprocess
 
 from fetch_framedeck_dxf import SHA256 as FRAMEDECK_HASH, URL as FRAMEDECK_URL
 from fetch_lattepanda_dxf import SHA256 as LATTEPANDA_HASH, URL as LATTEPANDA_URL
+from fetch_ribbon_dxf import SHA256 as RIBBON_HASH, URL as RIBBON_URL
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ("embedded_gui_project.json", "embedded_gui_conflict.json")
-SCENARIOS = ("framedeck-r14", "lattepanda-r2013", "mixed-intervals", "dxf-metadata-review")
+SCENARIOS = ("framedeck-r14", "lattepanda-r2013", "ribbon-r2007-line-arc",
+             "mixed-intervals", "dxf-metadata-review")
 ORIGINALS = [
     {"name": "framedeck-case-j2.dxf", "url": FRAMEDECK_URL, "sha256": FRAMEDECK_HASH},
     {"name": "lattepanda-stand.dxf", "url": LATTEPANDA_URL, "sha256": LATTEPANDA_HASH},
+    {"name": "ribbon-synth-r2007.dxf", "url": RIBBON_URL, "sha256": RIBBON_HASH},
 ]
 
 
@@ -92,7 +95,7 @@ def build(out, candidate, fixtures, preview):
         f"Сверьте SHA-256 файла `{preview.name}`: `{preview_hash}`.\n"
         "2. Используйте вложенные синтетические проект и конфликт как отдельные файлы; "
         "отдельно откройте DXF для проверки метаданных. Работайте с копиями.\n"
-        "3. Скачайте два неизменённых оригинала из указанных источников и сверьте хеши:\n"
+        "3. Скачайте три неизменённых оригинала из указанных источников и сверьте хеши:\n"
         + "".join(f"   - [{o['name']}]({o['url']}), SHA-256 `{o['sha256']}`.\n" for o in ORIGINALS)
         + "4. Пройдите [протокол](STAGE2_MANUAL_PROTOCOL_RU.md) и заполните `manual-result.json`. "
           "Не включайте оборудование и не публикуйте частные пути или чертежи.\n",

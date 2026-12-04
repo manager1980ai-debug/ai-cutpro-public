@@ -936,6 +936,72 @@ def verify_turing_original():
           f"net {exact:.10f} mm² and perimeter {length_b:.10f} mm, separate R2018 verified")
 
 
+def verify_ribbon_original():
+    """Analytic Green integral plus independent GEOS hierarchy and round trip."""
+    from fetch_ribbon_dxf import SHA256
+
+    filename = os.environ.get("AI_CUTPRO_RIBBON_DXF")
+    if not filename:
+        return
+    path = pathlib.Path(filename)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    doc = ezdxf.readfile(path)
+    model = doc.modelspace()
+    assert doc.dxfversion == "AC1021" and doc.units == 4
+    assert collections.Counter(e.dxftype() for e in model) == {"LINE": 6, "ARC": 6, "CIRCLE": 16}
+
+    def xy(v):
+        assert v.z == 0
+        return round(v.x, 8), round(v.y, 8)
+
+    edges = []
+    for line in model.query("LINE"):
+        (x, y), (u, v) = map(xy, (line.dxf.start, line.dxf.end))
+        edges.append(((x, y), (u, v), (x * v - y * u) / 2))
+    for arc in model.query("ARC"):
+        x, y = xy(arc.dxf.center)
+        r = arc.dxf.radius
+        assert r == 6 and tuple(arc.dxf.extrusion) == (0, 0, 1)
+        u = math.radians(arc.dxf.start_angle)
+        delta = math.radians((arc.dxf.end_angle - arc.dxf.start_angle) % 360)
+        v = u + delta
+        integral = (r * (x * (math.sin(v) - math.sin(u)) - y * (math.cos(v) - math.cos(u)))
+                    + r * r * delta) / 2
+        edges.append((xy(arc.start_point), xy(arc.end_point), integral))
+    start, at, signed_area = edges.pop()
+    while edges:
+        idx, = (i for i, (left, right, _) in enumerate(edges) if at in (left, right))
+        left, right, integral = edges.pop(idx)
+        if at == left:
+            at, signed_area = right, signed_area + integral
+        else:
+            at, signed_area = left, signed_area - integral
+    assert at == start
+    circles = list(model.query("CIRCLE"))
+    assert collections.Counter(e.dxf.radius for e in circles) == {3.1: 8, 2.0: 8}
+    assert all(e.dxf.center.z == 0 and tuple(e.dxf.extrusion) == (0, 0, 1) for e in circles)
+    analytic_net = abs(signed_area) - math.pi * math.fsum(e.dxf.radius ** 2 for e in circles)
+
+    depths = {0: 1, 1: 16}
+    a, parents_a, area_a, length_a, bounds_a = latte_panda_rings(model, depths)
+    assert bounds_a == (-90, -55, 90, 55)
+    folder = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    core = json.loads((folder / "ribbon.json").read_text(encoding="utf-8-sig"))
+    assert abs(core["NetAreaMm2"] - analytic_net) < 1e-8 and abs(core["LengthMm"] - length_a) < 1e-8
+    outer, = (ring for ring in core["Rings"] if ring["Depth"] == 0)
+    assert len(core["Rings"]) == 17 and all(r["Depth"] == 1 and r["ParentIndex"] == outer["Index"]
+                                           for r in core["Rings"] if r is not outer)
+    exported = ezdxf.readfile(folder / "ribbon.roundtrip.dxf")
+    assert exported.dxfversion == "AC1032" and exported.units == 4
+    b, parents_b, area_b, length_b, bounds_b = latte_panda_rings(exported.modelspace(), depths)
+    assert bounds_a == bounds_b and abs(area_a - area_b) < 0.000001 and abs(length_a - length_b) < 1e-8
+    assert abs(analytic_net - area_b) < 0.0002  # independent chords, not analytic arc areas
+    compare_lattepanda_rings(a, parents_a, b, parents_b)
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
+    print(f"Ribbon Synth independent R2007 LINE/ARC topology PASS: net {analytic_net:.10f} mm², "
+          f"length {length_b:.10f} mm, 16 owned holes, separate R2018 verified")
+
+
 def verify_platez_diagnostic_original():
     """Reference XY geometry only; never normalize or accept this 3D source."""
     from ezdxf.lldxf.validator import dxf_info
@@ -1041,3 +1107,4 @@ if __name__ == "__main__":
     verify_external_screen_arrangement()
     verify_keycool_original()
     verify_turing_original()
+    verify_ribbon_original()

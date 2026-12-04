@@ -28,6 +28,8 @@ jobs:
         run: python tests/fetch_keycool_dxf.py external-dxf-fixtures/input/keycool-plate.dxf
       - name: Fetch and verify the external Turing Pi 2 R2018 enclosure plate
         run: python tests/fetch_turing_dxf.py external-dxf-fixtures/input/turing-back.dxf
+      - name: Fetch and verify the external Ribbon Synth R2007 drawing
+        run: python tests/fetch_ribbon_dxf.py external-dxf-fixtures/input/ribbon.dxf
       - run: dotnet run --project tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj --configuration Release
         if: matrix.os != 'ubuntu-latest'
         env:
@@ -36,6 +38,7 @@ jobs:
           AI_CUTPRO_FRAMEDECK_DXF: external-dxf-fixtures/input/framedeck-case-j2.dxf
           AI_CUTPRO_KEYCOOL_DXF: external-dxf-fixtures/input/keycool-plate.dxf
           AI_CUTPRO_TURING_DXF: external-dxf-fixtures/input/turing-back.dxf
+          AI_CUTPRO_RIBBON_DXF: external-dxf-fixtures/input/ribbon.dxf
       - name: Fetch and verify the external plate-z diagnostic example
         if: matrix.os != 'macos-latest'
         run: python tests/fetch_platez_dxf.py external-dxf-fixtures/input/platez-front.dxf
@@ -52,6 +55,7 @@ jobs:
           --platez external-dxf-fixtures/input/platez-front.dxf
           --keycool external-dxf-fixtures/input/keycool-plate.dxf
           --turing external-dxf-fixtures/input/turing-back.dxf
+          --ribbon external-dxf-fixtures/input/ribbon.dxf
           --out "${{ runner.temp }}/stage2-evidence"
       - name: Upload DXF evidence and logs, not the source drawings
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && steps.stage2_evidence.outcome != 'skipped' }}
@@ -90,6 +94,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         timeout-minutes: 3
         run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/turing-back.dxf --turing
+      - name: Windows native Open, editing and Save on Ribbon Synth R2007 LINE and ARC
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 3
+        run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/ribbon.dxf --ribbon
       - name: Windows native Save and Open after confirmed LINE gap repair
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2

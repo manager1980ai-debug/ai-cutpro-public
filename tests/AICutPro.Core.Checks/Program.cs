@@ -2822,6 +2822,56 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_TURING_DXF") is { Length: > 0 
     Console.WriteLine("Turing Pi 2 original R2018 PASS: 11 owned cutouts, exact diameter groups, separate R2018 reimport");
 }
 
+// The upstream modern variant already has LINE/ARC edges; this is not our conversion.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_RIBBON_DXF") is { Length: > 0 } ribbonPath)
+{
+    var original = File.ReadAllBytes(ribbonPath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))
+               .Equals("c143b6bf136a8f06c6591e1f76a33e2b69d144d3072cc8299089861a3af6fabb",
+                   StringComparison.OrdinalIgnoreCase), "Ribbon Synth original bytes");
+    var read = DxfFileReader.Read(original);
+    Assert(read.AcadVersion == "AC1021" && read.Document.InsUnits == 4 && read.Document.Warnings.Count == 0 &&
+           read.Document.ReadAudit is { DiagnosticOnly: false, PreviewEntities: 28, SkippedEntities: 0 } &&
+           read.Document.Shapes.Count(s => s is DxfLine) == 6 &&
+           read.Document.Shapes.Count(s => s is DxfArc) == 6 &&
+           read.Document.Shapes.Count(s => s is DxfCircle) == 16,
+           "Ribbon Synth AC1021 millimetres: complete original LINE/ARC/CIRCLE import");
+    foreach (var joinMm in new[] { 0.0001, 0.01 })
+    {
+        var paths = PreviewDxfExporter.ValidateDocument(read.Document, joinMm);
+        var topo = PreviewContourTopology.Analyze(paths, joinMm);
+        var outer = topo.Rings.Single(r => r.Depth == 0);
+        var outerPath = paths[outer.Index];
+        var bounds = PreviewContourBounds.Measure(outerPath);
+        var length = paths.Sum(path => VirtualToolpath.Sample(path, 0.01, joinMm).LengthMm);
+        Assert(topo.IsValid && !topo.CanStartMachine && topo.Rings.Count == 17 &&
+               topo.Rings.Count(r => r.Depth == 1 && r.ParentIndex == outer.Index) == 16 &&
+               outerPath.Segments.Count(s => s is PreviewLine) == 6 &&
+               outerPath.Segments.Count(s => s is PreviewArc { RadiusMm: 6 }) == 6 &&
+               bounds is { IsValid: true, MinX: -90, MinY: -55, MaxX: 90, MaxY: 55 } &&
+               Math.Abs(topo.NetAreaMm2 - 19231.748720818676) < 1e-8 &&
+               Math.Abs(length - 839.7521842190822) < 1e-8,
+               "Ribbon Synth: 16 owned holes and analytic outer shape, area and length");
+        var export = PreviewDxfExporter.Export(paths, joinMm);
+        var roundtrip = PreviewDxfRoundTripVerifier.Verify(paths, export, joinMm);
+        var restored = PreviewContourTopology.Analyze(roundtrip, joinMm);
+        var newOuter = restored.Rings.Single(r => r.Depth == 0);
+        Assert(restored.IsValid && restored.Rings.Count == 17 &&
+               restored.Rings.Count(r => r.Depth == 1 && r.ParentIndex == newOuter.Index) == 16 &&
+               Math.Abs(restored.NetAreaMm2 - topo.NetAreaMm2) < 1e-8 &&
+               original.SequenceEqual(File.ReadAllBytes(ribbonPath)),
+               "Ribbon Synth: separate verified R2018 reopens, untouched source and hole owners");
+        if (joinMm == 0.0001 && Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } auditDir)
+        {
+            Directory.CreateDirectory(auditDir);
+            File.WriteAllText(Path.Combine(auditDir, "ribbon.roundtrip.dxf"), export);
+            File.WriteAllText(Path.Combine(auditDir, "ribbon.json"), JsonSerializer.Serialize(
+                new { topo.NetAreaMm2, topo.Rings, LengthMm = length }));
+        }
+    }
+    Console.WriteLine("Ribbon Synth original R2007 LINE/ARC PASS: 16 owned holes, separate R2018 reimport at two tolerances");
+}
+
 // Original civil electronics bracket with an exterior consisting of LINE and ARC.
 if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: > 0 } casePath)
 {

@@ -12,11 +12,19 @@ from external_corpus_audit import verify_external_native_saves
 from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
 from fetch_lattepanda_dxf import SHA256
 from fetch_turing_dxf import SHA256 as TURING_SHA256
+from fetch_ribbon_dxf import SHA256 as RIBBON_SHA256
 from windows_dxf_picker import choose_dxf
 
 
 def probe(executable, source, directory, fixture="lattepanda"):
-    if fixture == "turing":
+    if fixture == "ribbon":
+        name, version, expected_hash = "Ribbon Synth", "AC1021", RIBBON_SHA256
+        rings, area, hole_diameter = 17, "19231.749", "Ø 4 мм: 8 шт."
+        original_position = ("X -90…90; Y -55…55",)
+        moved_position = ("X 10…190; Y 5…115",)
+        dx, dy, depths = 100, 60, {0: 1, 1: 16}
+        label = "Ribbon Synth R2007 LINE/ARC"
+    elif fixture == "turing":
         name, version, expected_hash = "Turing Pi 2", "AC1032", TURING_SHA256
         rings, area, hole_diameter = 12, "15281.129", "Ø 3.2 мм: 8 шт."
         original_position = ("X 238.593…439.093; Y 142.326…239.026",)
@@ -50,7 +58,7 @@ def probe(executable, source, directory, fixture="lattepanda"):
                         if w.process_id() == proc.pid and w.is_visible()]
 
     def wait(check, label):
-        for _ in range(90 if fixture in ("keycool", "turing") else 45):
+        for _ in range(90 if fixture in ("keycool", "turing", "ribbon") else 45):
             result = check()
             if result:
                 return result
@@ -100,7 +108,7 @@ def probe(executable, source, directory, fixture="lattepanda"):
     try:
         main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                     "main window")
-        if fixture in ("keycool", "turing"):
+        if fixture in ("keycool", "turing", "ribbon"):
             set_offset("DxfToleranceBox", "0.0001")
         open_dxf(source, version, original_position)
         x = set_offset("ExportMoveXBox", dx)
@@ -141,8 +149,8 @@ def probe(executable, source, directory, fixture="lattepanda"):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     flags = sys.argv[3:]
-    if flags not in ([], ["--keycool"], ["--turing"]):
-        raise SystemExit("Expected executable source [--keycool | --turing]")
+    if flags not in ([], ["--keycool"], ["--turing"], ["--ribbon"]):
+        raise SystemExit("Expected executable source [--keycool | --turing | --ribbon]")
     fixture = flags[0][2:] if flags else "lattepanda"
     executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:3])
     directory = (Path.cwd() / "dist" / (fixture + "-native")).resolve()
