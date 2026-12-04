@@ -3101,6 +3101,18 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: 
         File.WriteAllText(Path.Combine(batchAudit, "external-free-rectangle-layout.json"),
             JsonSerializer.Serialize(new { arranged.NetAreaMm2, arranged.SheetMetrics, arranged.CopyLayout, arranged.Frames }));
     }
+    var successfulOption = DxfScreenLayoutReport.DescribeSheetOption("Текущий", bounds, arranged);
+    var rejectedOption = DxfScreenLayoutReport.DescribeSheetOption("Другой", new Sheet(760, 450), refused);
+    var tallerSheet = new Sheet(790, 460);
+    var taller = DxfVirtualContourPreview.BuildBatch(data, tallerSheet, joinMm);
+    var tallerOption = DxfScreenLayoutReport.DescribeSheetOption("Другой", tallerSheet, taller);
+    Assert(taller.IsReadyForDisplay && taller.Frames.Count == 40 &&
+           tallerOption.StartsWith("Другой лист 790 × 460 мм. Размещений: 3;") &&
+           successfulOption.Contains("Текущий лист 790 × 450 мм. Размещений: 3;") &&
+           successfulOption.Contains("доля листа: 76.66 %; экранные поля и зазоры: 5 мм.") &&
+           rejectedOption.StartsWith("Другой лист 760 × 450 мм. Раскладка отклонена.") &&
+           !rejectedOption.Contains("Размещений:"),
+           "Screen sheet comparison reports geometric metrics only for a complete placement");
     Console.WriteLine("External DXF free rectangles PASS: three original CAD revisions, 40 rings, narrow sheet refused");
 }
 

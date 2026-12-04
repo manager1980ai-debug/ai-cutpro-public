@@ -14,7 +14,8 @@ namespace AICutPro.App;
 /// <summary>One read-only screen snapshot; no controller or CAM integration.</summary>
 public sealed class DxfContourScreenWindow : Window
 {
-    public DxfContourScreenWindow(DxfVirtualContourResult preview, Sheet sheet)
+    public DxfContourScreenWindow(DxfVirtualContourResult preview, Sheet sheet,
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null)
     {
         Title = "AI CutPro | Экранные контуры DXF";
         Width = 850;
@@ -265,10 +266,98 @@ public sealed class DxfContourScreenWindow : Window
             };
             commands.Children.Add(snapshot);
         }
+        if (compareSheet is not null)
+        {
+            var compare = new Button { Content = "Сравнить размеры листа", Margin = close.Margin };
+            compare.Click += async (_, _) => await CompareSheetAsync(preview, sheet, compareSheet);
+            commands.Children.Add(compare);
+        }
         Grid.SetRow(commands, 2);
         body.Children.Add(commands);
         Refresh();
         Content = body;
+    }
+
+    private async System.Threading.Tasks.Task CompareSheetAsync(DxfVirtualContourResult original, Sheet sheet,
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>> evaluate)
+    {
+        var dialog = new Window
+        {
+            Title = "AI CutPro | Сравнение листов", Width = 590, Height = 455,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var body = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
+        var instruction = new TextBlock
+        {
+            Text = "Сравнение того же набора DXF. Количество копий, допуск и разрешения поворота не меняются. " +
+                "Это оценка экранной раскладки, не оптимальный раскрой. Проект не изменяется.",
+            TextWrapping = TextWrapping.Wrap
+        };
+        var current = new TextBlock { Text = DxfScreenLayoutReport.DescribeSheetOption("Текущий", sheet, original),
+            TextWrapping = TextWrapping.Wrap };
+        var width = new TextBox { Text = Fmt(sheet.WidthMm), MaxLength = 24 };
+        var height = new TextBox { Text = Fmt(sheet.HeightMm), MaxLength = 24 };
+        string Fmt(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+        Avalonia.Automation.AutomationProperties.SetAutomationId(width, "DxfCompareSheetWidth");
+        Avalonia.Automation.AutomationProperties.SetAutomationId(height, "DxfCompareSheetHeight");
+        Avalonia.Automation.AutomationProperties.SetName(width, "Ширина другого листа, мм");
+        Avalonia.Automation.AutomationProperties.SetName(height, "Высота другого листа, мм");
+
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var check = new Button { Content = "Проверить другой лист" };
+        var close = new Button { Content = "Закрыть сравнение" };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(check);
+        buttons.Children.Add(close);
+        bool dismissed = false;
+        dialog.Closed += (_, _) => dismissed = true;
+        close.Click += (_, _) => dialog.Close();
+
+        static bool Dimension(string? text, out double value)
+        {
+            const System.Globalization.NumberStyles style = System.Globalization.NumberStyles.Float;
+            return (double.TryParse(text, style, System.Globalization.CultureInfo.CurrentCulture, out value)
+                 || double.TryParse(text, style, System.Globalization.CultureInfo.InvariantCulture, out value))
+                && double.IsFinite(value) && value is > 0 and <= 100_000;
+        }
+        check.Click += async (_, _) =>
+        {
+            if (!check.IsEnabled) return;
+            if (!Dimension(width.Text, out var w) || !Dimension(height.Text, out var h))
+            {
+                summary.Text = "Введите два положительных размера в миллиметрах, не больше 100000.";
+                return;
+            }
+            check.IsEnabled = width.IsEnabled = height.IsEnabled = false;
+            summary.Text = "Проверяю другой размер листа.";
+            try
+            {
+                var alternative = new Sheet(w, h);
+                var result = alternative == sheet ? original : await evaluate(alternative);
+                if (!dismissed)
+                    summary.Text = DxfScreenLayoutReport.DescribeSheetOption("Другой", alternative, result);
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
+            {
+                if (!dismissed) summary.Text = "Не удалось сравнить листы: " + ex.Message;
+            }
+            finally
+            {
+                if (!dismissed) check.IsEnabled = width.IsEnabled = height.IsEnabled = true;
+            }
+        };
+        width.TextChanged += (_, _) => summary.Text = "";
+        height.TextChanged += (_, _) => summary.Text = "";
+        body.Children.Add(instruction);
+        body.Children.Add(current);
+        body.Children.Add(new TextBlock { Text = "Ширина другого листа, мм" });
+        body.Children.Add(width);
+        body.Children.Add(new TextBlock { Text = "Высота другого листа, мм" });
+        body.Children.Add(height);
+        body.Children.Add(summary);
+        body.Children.Add(buttons);
+        dialog.Content = new ScrollViewer { Content = body };
+        await dialog.ShowDialog(this);
     }
 
     private async System.Threading.Tasks.Task<int?> PickCopyAsync(DxfDisplayCopyLayout layout, int? current)

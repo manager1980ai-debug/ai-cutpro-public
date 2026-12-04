@@ -6,6 +6,15 @@ namespace AICutPro.Core;
 /// <summary>A text snapshot of a successful screen arrangement, never a manufacturing plan.</summary>
 public static class DxfScreenLayoutReport
 {
+    public static string DescribeSheetOption(string label, Sheet sheet, DxfVirtualContourResult preview)
+    {
+        var title = FormattableString.Invariant($"{label} лист {sheet.WidthMm:0.######} × {sheet.HeightMm:0.######} мм.");
+        if (!preview.IsReadyForDisplay || preview.CopyLayout is not { } layout || preview.SheetMetrics is not { } metrics)
+            return $"{title} Раскладка отклонена. {string.Join(" ", preview.Issues)}";
+        return title + FormattableString.Invariant(
+            $" Размещений: {layout.Copies.Count}; площадь деталей: {preview.NetAreaMm2:0.######} мм²; доля листа: {metrics.PartAreaPercent:0.00} %; экранные поля и зазоры: {layout.MarginAndGapMm:0.######} мм.");
+    }
+
     public static string Describe(DxfVirtualContourResult preview, Sheet sheet)
     {
         if (!preview.IsReadyForDisplay || preview.CopyLayout is not { } layout ||

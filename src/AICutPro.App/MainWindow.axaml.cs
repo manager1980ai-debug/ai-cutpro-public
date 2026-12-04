@@ -603,9 +603,10 @@ public partial class MainWindow : Window
     }
 
     private async System.Threading.Tasks.Task ShowGuardedDxfScreenAsync(
-        DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent)
+        DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent,
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null)
     {
-        var window = new DxfContourScreenWindow(result, sheet);
+        var window = new DxfContourScreenWindow(result, sheet, compareSheet);
         // A pending file operation may complete even when the owner is modal.
         var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         guard.Tick += (_, _) =>
@@ -633,11 +634,12 @@ public partial class MainWindow : Window
             StatusText.Text = "Экранная раскладка DXF: проверьте допуск стыковки.";
             return;
         }
-        var sheet = _workspace.MaterialSheet;
+        var workspace = _workspace;
+        var sheet = workspace.MaterialSheet;
         var allowQuarterTurn = DxfDisplayQuarterTurnBox.IsChecked == true;
         var project = _project;
         var activeDocument = _dxfPreview;
-        bool StillCurrent() => sheet == _workspace.MaterialSheet && ReferenceEquals(project, _project) &&
+        bool StillCurrent() => workspace == _workspace && ReferenceEquals(project, _project) &&
             ReferenceEquals(activeDocument, _dxfPreview) &&
             allowQuarterTurn == (DxfDisplayQuarterTurnBox.IsChecked == true) &&
             TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
@@ -704,7 +706,14 @@ public partial class MainWindow : Window
                 return;
             }
             StatusText.Text = "Экранная раскладка DXF построена. Активный чертёж и проект не изменены.";
-            await ShowGuardedDxfScreenAsync(result, sheet, StillCurrent);
+            var comparedInputs = inputs.ToArray();
+            await ShowGuardedDxfScreenAsync(result, sheet, StillCurrent, alternate =>
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (alternate.WidthMm > workspace.Table.WidthMm || alternate.HeightMm > workspace.Table.HeightMm)
+                        return new DxfVirtualContourResult([], 0, ["Лист выходит за границы текущего виртуального стола."]);
+                    return DxfVirtualContourPreview.BuildBatch(comparedInputs, alternate, tolerance, allowQuarterTurn);
+                }));
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
