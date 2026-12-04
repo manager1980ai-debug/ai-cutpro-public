@@ -63,7 +63,7 @@ def probe(executable, source, directory):
         click("Сохранить проверенные контуры DXF")
         choose_dxf(windows, wait, "Сохранить аналитические DXF-контуры", path,
                    "{ESC}" if cancel else "{ENTER}")
-        status("Сохранение DXF отменено." if cancel else "DXF сохранён: 11 контур(ов).")
+        status("Сохранение DXF отменено." if cancel else "DXF сохранён: 11 контур(ов), площадь")
         if not cancel:
             status("Файл: " + path.name + ".")
         if path.is_file() == cancel or source.read_bytes() != original:

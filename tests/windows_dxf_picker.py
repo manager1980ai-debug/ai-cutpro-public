@@ -40,22 +40,35 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
 
         wait(correct_text, f"exact native filename for {title}")
 
-    def action_button():
-        current = dialog_now()
-        if current is None:
-            return None
-        allowed_labels = ({"cancel", "отмена"} if cancel else
-                          ({"save", "сохранить"} if title.startswith("Сохранить") else {"open", "открыть"}))
-        buttons = [b for b in current.descendants(control_type="Button")
-                   if b.is_enabled() and b.is_visible()]
-        return next((b for b in buttons if b.window_text().replace("&", "").casefold() in allowed_labels),
-                    next((b for b in buttons if b.element_info.automation_id == ("2" if cancel else "1")), None))
+    # Open uses the same verified filename/Enter sequence as the original
+    # native CAD-N roundtrip. Its Open split button has a child DropDown,
+    # whose accessible text can be "Open" even though it only expands a menu.
+    if not cancel and not title.startswith("Сохранить"):
+        field = wait(lambda: filename(dialog_now()), "native filename before Open")
+        field.type_keys("{ENTER}", set_foreground=True)
+        action_id = "filename Enter"
+    else:
+        def action_button():
+            current = dialog_now()
+            if current is None:
+                return None
+            expected_id = "2" if cancel else "1"
+            allowed_labels = {"cancel", "отмена"} if cancel else {"save", "сохранить"}
+            buttons = [b for b in current.descendants()
+                       if b.element_info.control_type in ("Button", "SplitButton")
+                       and b.is_enabled() and b.is_visible()
+                       and b.element_info.automation_id != "DropDown"]
+            return next((b for b in buttons if b.element_info.automation_id == expected_id),
+                        next((b for b in buttons
+                              if b.window_text().replace("&", "").casefold() in allowed_labels), None))
 
-    action = wait(action_button, "native Cancel" if cancel else "native Open/Save button")
-    action.click_input()
+        action = wait(action_button, "native Cancel" if cancel else "native Save button")
+        action_id = action.element_info.automation_id
+        action.click_input()
+
     try:
         wait(lambda: dialog_now() is None, title + " closed")
     except RuntimeError as err:
         labels = [w.window_text() for w in windows()]
-        raise RuntimeError(f"Native dialog stayed open after {action.element_info.automation_id}; "
+        raise RuntimeError(f"Native dialog stayed open after {action_id}; "
                            f"requested {target.name}; remaining windows: {labels!r}") from err
