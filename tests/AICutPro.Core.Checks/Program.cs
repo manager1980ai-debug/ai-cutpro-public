@@ -293,6 +293,43 @@ var ambiguousPolyline = DxfReader.Parse(SafeEntityDxf(
 Assert(ambiguousPolyline.Shapes.Count == 0 &&
        ambiguousPolyline.Warnings.Any(w => w.Contains("Duplicate DXF integer group 90")),
        "Duplicate DXF vertex count must not create an editable polyline");
+string UnitMetadataDxf(params string[] headerFields) =>
+    string.Join("\n", new[] { "0", "SECTION", "2", "HEADER" }
+        .Concat(headerFields).Concat(new[] {
+            "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES",
+            "0", "LINE", "8", "NORMAL", "10", "0", "20", "0", "11", "100", "21", "50",
+            "0", "ENDSEC", "0", "EOF" }));
+foreach (var malformedUnits in new[]
+{
+    UnitMetadataDxf("9", "$INSUNITS", "70", "4", "9", "$insunits", "70", "4"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "4", "9", "$INSUNITS", "70", "1"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "4", "999", "comment", "70", "1"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "4", "1", "extra"),
+    UnitMetadataDxf("9", "$INSUNITS", "1", "4"),
+    UnitMetadataDxf("9", "$INSUNITS"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "4.0"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "-1"),
+    UnitMetadataDxf("9", "$INSUNITS", "70", "32768")
+})
+{
+    foreach (var reader in new Func<DxfImportResult>[] {
+        () => DxfReader.Parse(malformedUnits),
+        () => DxfFileReader.Read(System.Text.Encoding.ASCII.GetBytes(malformedUnits)).Document
+    })
+    {
+        DxfDiagnosticHelp? diagnostic = null;
+        try { _ = reader(); }
+        catch (FormatException error) { diagnostic = DxfDiagnosticCatalog.Classify(error); }
+        Assert(diagnostic?.Code == "DXF-2002", "Malformed or repeated unit scalar must have a typed refusal");
+    }
+}
+Assert(DxfReader.Parse(UnitMetadataDxf("9", "$INSUNITS", "999", "comment", "70", "4",
+                                      "999", "comment", "9", "$OTHER", "70", "1")).InsUnits == 4 &&
+       DxfReader.Parse(UnitMetadataDxf()).InsUnits is null &&
+       DxfReader.Parse(UnitMetadataDxf("9", "$INSUNITS", "70", "99")).InsUnits == 99,
+       "Commented scalar, absent metadata, and valid-but-unsupported unit are distinct");
+Console.WriteLine("DXF units metadata PASS: unique integer group 70; malformed declarations refused");
+
 bool conflictingUnitsRejected = false;
 try
 {

@@ -24,6 +24,8 @@ public sealed record DxfReadAudit(int PreviewEntities, int SkippedEntities, bool
         "Только диагностика. Редактирование, экспорт и резка запрещены.";
 }
 
+internal sealed class DxfUnitMetadataException(string message) : FormatException(message);
+
 /// <summary>
 /// Strict, read-only ASCII DXF entity preview parser. No CAM toolpaths, nesting, or machine commands.
 /// Accepts LINE, CIRCLE, ARC and straight LWPOLYLINE in ENTITIES only.
@@ -147,19 +149,22 @@ public static class DxfReader
             }
             if (section == "HEADER" && p.Code == 9 && p.Value.Equals("$INSUNITS", StringComparison.OrdinalIgnoreCase))
             {
-                if (i + 1 < pairs.Count && pairs[i + 1].Code == 70)
-                {
-                    // A malformed HEADER variable must not smuggle a second
-                    // unit value after the first one. Never silently choose.
-                    if (i + 2 < pairs.Count && pairs[i + 2].Code == 70)
-                        throw new FormatException("Duplicate DXF $INSUNITS value.");
-                    if (!int.TryParse(pairs[i + 1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n))
-                        throw new FormatException("Invalid $INSUNITS");
-                    if (units.HasValue && units.Value != n)
-                        throw new FormatException("Conflicting DXF $INSUNITS declarations.");
-                    units = n;
-                }
-                i++;
+                if (units.HasValue)
+                    throw new DxfUnitMetadataException("Duplicate DXF $INSUNITS declaration; the drawing scale cannot be verified.");
+                int valueIndex = i + 1;
+                while (valueIndex < pairs.Count && pairs[valueIndex].Code == 999)
+                    valueIndex++;
+                if (valueIndex >= pairs.Count || pairs[valueIndex].Code != 70 ||
+                    !short.TryParse(pairs[valueIndex].Value, NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out var unitValue) || unitValue < 0)
+                    throw new DxfUnitMetadataException("DXF $INSUNITS must contain exactly one nonnegative integer (group 70).");
+                int afterValue = valueIndex + 1;
+                while (afterValue < pairs.Count && pairs[afterValue].Code == 999)
+                    afterValue++;
+                if (afterValue < pairs.Count && pairs[afterValue].Code is not (0 or 9))
+                    throw new DxfUnitMetadataException("DXF $INSUNITS has an unexpected extra value or group.");
+                units = unitValue;
+                i = afterValue;
                 continue;
             }
             if (section != "ENTITIES" || p.Code != 0) { i++; continue; }

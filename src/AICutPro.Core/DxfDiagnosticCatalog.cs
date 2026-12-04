@@ -39,6 +39,11 @@ public static class DxfDiagnosticCatalog
             "The import displayed recognized objects. This entry does not certify completeness or fabrication readiness.",
             "Проверьте остальные записи, размер и единицы чертежа.",
             "Review the other findings, dimensions and drawing units.", false),
+        new("DXF-2002", "Некорректные единицы DXF", "Invalid DXF units declaration",
+            "Переменная $INSUNITS повторена или не содержит единственного целого числа в группе 70. Масштаб нельзя проверить.",
+            "$INSUNITS is repeated or does not contain one integer in group 70. The drawing scale cannot be verified.",
+            "Задайте единицы в исходной CAD-программе и экспортируйте DXF заново. Не выбирайте масштаб наугад.",
+            "Set the drawing units in the source CAD program and export again. Do not guess its scale.", false),
         new("GEO-3001", "Открытая геометрия: требуется назначение", "Open geometry: intent required",
             "Незамкнутая линия может быть намеренным сквозным резом, прерывистым резом, разрезом под отгиб или повреждённым контуром детали. Без назначения операция не определена.",
             "An open path may be an intentional cut, perforation, bend relief or a broken part outline. Its purpose must be assigned.",
@@ -92,6 +97,8 @@ public static class DxfDiagnosticCatalog
         ArgumentNullException.ThrowIfNull(error);
         if (error is DxfHeaderMetadataException)
             return ByCode("DXF-1006");
+        if (error is DxfUnitMetadataException)
+            return ByCode("DXF-2002");
         var message = error.Message;
         if (message.Contains("1..8000000 bytes", StringComparison.Ordinal) ||
             message.Contains("exceeds maximum supported size", StringComparison.Ordinal) ||
