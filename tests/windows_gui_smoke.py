@@ -453,6 +453,62 @@ def probe_malformed_dxf(executable):
 
 
 
+def probe_mixed_dxf_layout(executable):
+    """Use a real ezdxf export and require diagnostic-only behavior in the app."""
+    source = (pathlib.Path(__file__).resolve().parent / "fixtures" / "layout"
+              / "r2000-model-and-paper.dxf")
+    original = source.read_bytes()
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+
+    def await_value(check, label):
+        for _ in range(35):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Mixed DXF layout GUI: missing " + label)
+
+    def find_window(title):
+        return next((w for w in Desktop(backend="uia").windows()
+                     if w.process_id() == proc.pid and w.is_visible()
+                     and title in w.window_text()), None)
+
+    def labels(win):
+        return [t.window_text() for t in win.descendants(control_type="Text")]
+
+    try:
+        main = await_value(lambda: find_window("AI CutPro"), "main window")
+        await_value(lambda: any("Объектов для просмотра: 1; пропущено: 2." in t
+                                for t in labels(main)), "one model and two excluded entities")
+        next(b for b in main.descendants(control_type="Button")
+             if b.window_text() == "Диагностика DXF (все замечания)").iface_invoke.Invoke()
+        report = await_value(lambda: find_window("Диагностика DXF"), "diagnostic report")
+        item = await_value(lambda: next((row for row in report.descendants(control_type="ListItem")
+                           if "DXF-2003: Объект оформления листа исключён" in row.window_text()), None),
+                           "localized DXF-2003 record")
+        item.iface_selection_item.Select()
+        await_value(lambda: any("не к геометрии модели" in t and "вкладку «Модель»" in t
+                                for t in labels(report)), "plain-language reason and advice")
+        next(b for b in report.descendants(control_type="Button")
+             if b.window_text() == "Закрыть").iface_invoke.Invoke()
+        await_value(lambda: not find_window("Диагностика DXF"), "report closed")
+        next(b for b in main.descendants(control_type="Button")
+             if b.window_text() == "Добавить круглое отверстие (предпросмотр)").iface_invoke.Invoke()
+        await_value(lambda: any("Добавление отверстия отклонено" in t and "только для диагностики" in t
+                                for t in labels(main)), "original drawing refused for editing")
+        if source.read_bytes() != original:
+            raise RuntimeError("Mixed layout probe modified the source DXF")
+        print("GUI mixed DXF layout PASS: preview 1, skipped 2; DXF-2003, edit refused, original unchanged")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_open_contour_layer(executable):
     """A real open LINE in a known DXF layer must identify that layer."""
     path = pathlib.Path.cwd() / "dist" / "gui_open_contour_layer.dxf"
@@ -1409,6 +1465,7 @@ def main() -> None:
                     capture.save(screenshot)
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
+                    probe_mixed_dxf_layout(executable)
                     probe_ambiguous_dxf_header(executable)
                     probe_ambiguous_dxf_header(executable, units=True)
                     probe_exact_line_repair(executable)

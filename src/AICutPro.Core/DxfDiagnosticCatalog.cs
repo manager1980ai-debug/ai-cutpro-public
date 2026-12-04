@@ -44,6 +44,11 @@ public static class DxfDiagnosticCatalog
             "$INSUNITS is repeated or does not contain one integer in group 70. The drawing scale cannot be verified.",
             "Задайте единицы в исходной CAD-программе и экспортируйте DXF заново. Не выбирайте масштаб наугад.",
             "Set the drawing units in the source CAD program and export again. Do not guess its scale.", false),
+        new("DXF-2003", "Объект оформления листа исключён", "Paper-space entity excluded",
+            "Объект относится к оформлению листа, а не к геометрии модели. Он не добавлен в предпросмотр детали.",
+            "The object belongs to a paper layout, not to the model. It was not added to the part preview.",
+            "Проверьте вкладку «Модель» в исходном чертеже и выгрузите отдельный DXF только с нужной геометрией. Этот файл доступен только для диагностики.",
+            "Check the Model tab in the source drawing and export a separate DXF with the intended geometry only. This file is diagnostic-only.", false),
         new("GEO-3001", "Открытая геометрия: требуется назначение", "Open geometry: intent required",
             "Незамкнутая линия может быть намеренным сквозным резом, прерывистым резом, разрезом под отгиб или повреждённым контуром детали. Без назначения операция не определена.",
             "An open path may be an intentional cut, perforation, bend relief or a broken part outline. Its purpose must be assigned.",
@@ -134,6 +139,9 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp ClassifyGeometry(string issue)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(issue);
+        if (issue.StartsWith("DXF: Paper-space entity ", StringComparison.Ordinal) ||
+            issue.StartsWith("Paper-space entity ", StringComparison.Ordinal))
+            return ByCode("DXF-2003");
         // The contour assembler appends these fixed reasons after the layer
         // name. Classify them before scanning words that may occur in that name.
         if (issue.EndsWith("Branching segment graph.", StringComparison.Ordinal))

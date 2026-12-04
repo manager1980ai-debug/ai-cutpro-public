@@ -154,6 +154,7 @@ var geometryCases = new (string Issue, string Code)[]
     ("Layer CUT: Contour geometric intersection: crossing edges.", "GEO-3003"),
     ("Круглые отверстия пересекаются или касаются.", "GEO-3004"),
     ("Окружность не находится строго внутри одной детали.", "GEO-3004"),
+    ("DXF: Paper-space entity POLYLINE excluded from DXF model geometry.", "DXF-2003"),
     ("Непроверенные данные из нового типа объекта.", "GEO-3099")
 };
 foreach (var (issue, code) in geometryCases)
