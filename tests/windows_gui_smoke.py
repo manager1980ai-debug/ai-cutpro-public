@@ -633,6 +633,87 @@ def probe_exact_line_repair(executable):
             proc.kill()
 
 
+def probe_single_line_gap(executable):
+    target = (pathlib.Path.cwd() / "dist" / "line_gap.dxf").resolve()
+    pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
+             "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for x, y, xx, yy in [(10.2, 10, 190, 10), (190, 10, 190, 120),
+                           (190, 120, 10, 120), (10, 120, 10, 10)]:
+        pairs += ["0", "LINE", "8", "OUTER", "10", str(x), "20", str(y),
+                  "11", str(xx), "21", str(yy)]
+    pairs += ["0", "ENDSEC", "0", "EOF"]
+    target.write_text("\n".join(pairs) + "\n", encoding="ascii")
+    original = target.read_bytes()
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)],
+                            cwd=executable.parent)
+
+    def wait_for(check, label):
+        for _ in range(35):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Single LINE gap GUI: missing " + label)
+
+    def windows():
+        return [w for w in Desktop(backend="uia").windows()
+                if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(win, label):
+        wait_for(lambda: next((b for b in win.descendants(control_type="Button")
+                              if b.window_text() == label), None), label).iface_invoke.Invoke()
+
+    def status(win, fragment):
+        wait_for(lambda: any(fragment in t.window_text()
+                             for t in win.descendants(control_type="Text")), fragment)
+
+    try:
+        main = wait_for(lambda: next((w for w in windows()
+                                     if "AI CutPro" in w.window_text()), None), "main window")
+        status(main, "DXF:")
+        click(main, "Проверить один разрыв LINE")
+        status(main, "Введите предел разрыва в мм")
+        field = wait_for(lambda: next((e for e in main.descendants(control_type="Edit")
+                                       if e.element_info.automation_id == "GapRepairLimitBox"), None),
+                         "explicit maximum gap input")
+        field.iface_value.SetValue("0.3")
+        wait_for(lambda: field.iface_value.CurrentValue == "0.3", "maximum gap value")
+
+        def propose():
+            click(main, "Проверить один разрыв LINE")
+            dialog = wait_for(lambda: next((w for w in windows() + main.descendants(control_type="Window")
+                                            if w.is_visible() and "Один разрыв LINE" in w.window_text()), None),
+                              "gap confirmation")
+            status(dialog, "Разрыв: 0.2 мм. Слой OUTER.")
+            status(dialog, "Отрезков до: 4; после: 5.")
+            status(dialog, "Проверенная площадь после: 19800 мм².")
+            return dialog
+
+        click(propose(), "Оставить разрыв")
+        status(main, "Соединение отменено")
+        click(main, "Отменить изменение")
+        status(main, "Нет изменений DXF для отмены")
+        click(propose(), "Это внешний контур: соединить")
+        status(main, "Добавлен один соединительный LINE.")
+        click(main, "Отменить изменение")
+        status(main, "Изменение отменено")
+        click(main, "Повторить изменение")
+        status(main, "Изменение повторено")
+        click(main, "Проверить один разрыв LINE")
+        status(main, "Нужны ровно два свободных конца")
+        if target.read_bytes() != original:
+            raise RuntimeError("Single LINE gap repair modified the original")
+        print("GUI single LINE gap repair PASS: explicit intent, measured gap, cancel/apply/Undo/Redo")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_selected_dxf_line(executable):
     """Real DXF LINE from a specific layer becomes the preview input."""
     path = pathlib.Path.cwd() / "dist" / "gui_line_operation.dxf"
@@ -1274,6 +1355,7 @@ def main() -> None:
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
                     probe_exact_line_repair(executable)
+                    probe_single_line_gap(executable)
                     probe_open_contour_layer(executable)
                     probe_selected_dxf_line(executable)
                     probe_project_file(executable)

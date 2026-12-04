@@ -1815,6 +1815,69 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ReviewSingleLineGapClicked(object? sender,
+        Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        try
+        {
+            if (_dxfPreview is not { } source || _dxfHistory is not { } history ||
+                _project.DxfWorkspace is not null || _activeOperationsEditor is { IsVisible: true })
+                throw new FormatException("Откройте отдельный DXF и закройте редактор назначений.");
+            if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm) ||
+                !ProjectNumber(GapRepairLimitBox.Text, out var maximumGapMm))
+                throw new FormatException("Введите предел разрыва в мм и проверьте допуск стыковки.");
+            var repair = PreviewLineGapRepair.Propose(source, maximumGapMm, toleranceMm);
+            var line = repair.AddedLine;
+            var dialog = new Window
+            {
+                Title = "AI CutPro | Один разрыв LINE", Width = 620, Height = 290,
+                CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var content = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
+            content.Children.Add(new TextBlock
+            {
+                Text = FormattableString.Invariant(
+                    $"Разрыв: {repair.GapMm:0.#########} мм. Слой {line.Layer}. Добавить LINE ({line.Start.X:G17}; {line.Start.Y:G17}) → ({line.End.X:G17}; {line.End.Y:G17}) мм.") +
+                    "\n" + FormattableString.Invariant(
+                    $"Отрезков до: {source.Shapes.Count}; после: {repair.Document.Shapes.Count}. Проверенная площадь после: {repair.NetAreaMm2:0.######} мм².") +
+                    "\nПодтвердите только если это внешний контур, который нужно замкнуть. " +
+                    "Не соединяйте намеренный открытый разрез, сгиб или разметку. Исходный файл не изменится.",
+                TextWrapping = TextWrapping.Wrap
+            });
+            var cancel = new Button { Content = "Оставить разрыв" };
+            cancel.Click += (_, _) => dialog.Close(false);
+            var confirm = new Button { Content = "Это внешний контур: соединить" };
+            confirm.Click += (_, _) => dialog.Close(true);
+            content.Children.Add(cancel);
+            content.Children.Add(confirm);
+            dialog.Content = content;
+            if (!await dialog.ShowDialog<bool>(this))
+            {
+                StatusText.Text = "Соединение отменено. DXF не изменён.";
+                return;
+            }
+            if (!ReferenceEquals(_dxfPreview, source) || !ReferenceEquals(_dxfHistory, history) ||
+                !TryParseGeometryTolerance(DxfToleranceBox.Text, out var currentTolerance) ||
+                !ProjectNumber(GapRepairLimitBox.Text, out var currentMaximum) ||
+                toleranceMm != currentTolerance || maximumGapMm != currentMaximum)
+                throw new FormatException("Исходный DXF или параметры изменились; повторите проверку.");
+            if (!await CommitDxfPreview(repair.Document)) return;
+            _dxfDiagnostics = [];
+            _selectedDxfLine = null;
+            ResetView();
+            UpdatePartCard();
+            UpdateHoleSummary();
+            PanelTitle.Text = "DXF: один разрыв LINE соединён в предпросмотре";
+            StatusText.Text = "Добавлен один соединительный LINE. Исходные координаты и файл не изменены. " +
+                "Undo/Redo доступны. CAM и резка запрещены.";
+            RenderSheet();
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            StatusText.Text = "Соединение разрыва отклонено: " + ex.Message;
+        }
+    }
+
     private async void ReviewDuplicateLinesClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {

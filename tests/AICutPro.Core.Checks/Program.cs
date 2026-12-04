@@ -479,6 +479,45 @@ Assert(locatedFinding.LocationRu.Contains("(0; 0) → (100; 0) мм; LINE №1 �
        DxfDiagnosticReport.Format([locatedFinding]).Contains(locatedFinding.LocationRu),
        "Structured anchor provides identical exact location in UI and exported report");
 
+DxfImportResult GapFixture(params (Point2 Start, Point2 End)[] edges)
+{
+    var shapes = edges.Select(e => new DxfLine("OUTER", e.Start, e.End)).ToArray();
+    return new DxfImportResult(shapes, [], 4) { ReadAudit = new(shapes.Length, 0, false) };
+}
+var openOutline = GapFixture((new(10.2, 10), new(190, 10)), (new(190, 10), new(190, 120)),
+    (new(190, 120), new(10, 120)), (new(10, 120), new(10, 10)));
+var gapRepair = PreviewLineGapRepair.Propose(openOutline, 0.3, 0.01);
+Assert(gapRepair.Document.Shapes.Count == 5 && gapRepair.Document.Shapes.Take(4).SequenceEqual(openOutline.Shapes) &&
+       gapRepair.AddedLine == new DxfLine("OUTER", new(10, 10), new(10.2, 10)) &&
+       Math.Abs(gapRepair.GapMm - 0.2) < 1e-9 &&
+       Math.Abs(gapRepair.NetAreaMm2 - 19800) < 1e-8,
+       "Single-gap repair adds the exact connector without moving original vertices");
+bool GapRefuses(DxfImportResult candidate, double range)
+{
+    try { _ = PreviewLineGapRepair.Propose(candidate, range, 0.01); return false; }
+    catch (FormatException) { return true; }
+}
+DxfImportResult WithExtra(DxfImportResult source, params DxfLine[] extra) {
+    var shapes = source.Shapes.Concat(extra).ToArray();
+    return source with { Shapes = shapes, ReadAudit = new(shapes.Length, 0, false) };
+}
+var bowTieGap = GapFixture((new(0.2, 0), new(100, 100)), (new(100, 100), new(0, 100)),
+    (new(0, 100), new(100, 0)), (new(100, 0), new(0, 0)));
+var disjointGap = WithExtra(openOutline,
+    new("OUTER", new(200, 200), new(300, 200)), new("OUTER", new(300, 200), new(300, 300)),
+    new("OUTER", new(300, 300), new(200, 200)));
+Assert(GapRefuses(openOutline, 0.1) && GapRefuses(openOutline, 2) &&
+       GapRefuses(partialWithFilteredWarnings, 0.3) && GapRefuses(openOutline with { InsUnits = 1 }, 0.3) &&
+       GapRefuses(repairProposal.Document, 0.3) && GapRefuses(repairSource, 0.3) &&
+       GapRefuses(WithExtra(openOutline, new DxfLine("OUTER",new(190,120),new(187,121))), 0.3) &&
+       GapRefuses(disjointGap, 0.3) && GapRefuses(bowTieGap, 0.3),
+       "Rejects excessive gaps, partial inputs, closed shapes, duplicates, branches, multiple components and self-intersection");
+var gapHistory = new DxfPreviewHistory(openOutline);
+gapHistory.Push(gapRepair.Document);
+Assert(gapHistory.Undo().Shapes.SequenceEqual(openOutline.Shapes) &&
+       gapHistory.Redo().Shapes.Last() == gapRepair.AddedLine,
+       "One connector is committed as a single reversible history step");
+
 var reportEntries = new DxfDiagnosticFinding[]
 {
     new(DxfDiagnosticCatalog.ByCode("DXF-1005"), "Объект пропущен.", DxfDiagnosticSeverity.Error, "CUT"),
