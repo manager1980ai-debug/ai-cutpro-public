@@ -97,6 +97,8 @@ public sealed class DxfContourScreenWindow : Window
         var inspection = new TextBlock { Text = inspectPrompt, TextWrapping = TextWrapping.Wrap };
         var diameterDetails = new Button { Content = "Все диаметры", IsVisible = false };
         var centerDetails = new Button { Content = "Центры отверстий", IsVisible = false };
+        var focus = new Button { Content = "Показать только эту копию", IsVisible = preview.CopyLayout is not null,
+            IsEnabled = false };
         DxfDisplaySelection? inspectedPart = null;
         string DiameterLabel(DxfDisplayDiameterGroup group) =>
             $"Ø{group.DiameterMm:R} × {group.Count}";
@@ -116,6 +118,7 @@ public sealed class DxfContourScreenWindow : Window
             drawing.PartSelected += selected =>
             {
                 inspectedPart = selected;
+                focus.IsEnabled = selected is not null;
                 diameterDetails.IsVisible = selected is { RoundCutoutGroups.Count: > 0 };
                 centerDetails.IsVisible = selected is { RoundCutouts.Count: > 0 };
                 if (selected is not { } part)
@@ -145,8 +148,11 @@ public sealed class DxfContourScreenWindow : Window
         void Refresh()
         {
             drawing.ShowRings(playback.VisibleCount);
-            progress.Text = $"На экране: {playback.VisibleCount} из {playback.Total} колец. " +
-                (playback.IsPlaying ? "Воспроизведение экрана." : "Экран остановлен.");
+            focus.Content = drawing.FocusedCopy is null ? "Показать только эту копию" : "Вернуть всю раскладку";
+            progress.Text = drawing.FocusedCopy is { } copy && inspectedPart is { } part
+                ? $"Только размещение №{copy}: {part.MaterialBoundaries + part.Cutouts} из {playback.Total} колец на листе."
+                : $"На экране: {playback.VisibleCount} из {playback.Total} колец. " +
+                    (playback.IsPlaying ? "Воспроизведение экрана." : "Экран остановлен.");
             play.IsEnabled = playback.Total > 0 && !playback.IsPlaying;
             pause.IsEnabled = playback.IsPlaying;
             step.IsEnabled = playback.VisibleCount < playback.Total;
@@ -162,10 +168,11 @@ public sealed class DxfContourScreenWindow : Window
         pause.Click += (_, _) => { playback.Pause(); Refresh(); };
         reset.Click += (_, _) => { playback.Reset(); Refresh(); };
         step.Click += (_, _) => { playback.Step(); Refresh(); };
-        all.Click += (_, _) => { playback.ShowAll(); Refresh(); };
+        all.Click += (_, _) => { drawing.ClearFocus(); playback.ShowAll(); Refresh(); };
+        focus.Click += (_, _) => { drawing.ToggleFocus(); Refresh(); };
         Closed += (_, _) => { playback.Pause(); timer.Stop(); };
         var commands = new WrapPanel();
-        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails, centerDetails })
+        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails, centerDetails, focus })
         {
             button.Margin = new Thickness(0, 0, 8, 6);
             commands.Children.Add(button);
@@ -330,6 +337,22 @@ public sealed class DxfContourScreenWindow : Window
         private static readonly Pen SelectedPen = new(new SolidColorBrush(Color.FromRgb(255, 206, 105)), 2);
         private int _visibleCount;
         private DxfDisplaySelection? _selection;
+        public int? FocusedCopy { get; private set; }
+
+        public void ToggleFocus()
+        {
+            if (_visibleCount != preview.Frames.Count || _selection is not { } part) return;
+            if (FocusedCopy is not null) { ClearFocus(); return; }
+            FocusedCopy = part.Copy.Number;
+            InvalidateVisual();
+        }
+
+        public void ClearFocus()
+        {
+            if (FocusedCopy is null) return;
+            FocusedCopy = null;
+            InvalidateVisual();
+        }
         public event Action<DxfDisplaySelection?>? PartSelected;
 
         protected override AutomationPeer OnCreateAutomationPeer() => new DrawingPeer(this);
@@ -351,7 +374,7 @@ public sealed class DxfContourScreenWindow : Window
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
             base.OnPointerPressed(e);
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || preview.CopyLayout is null)
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || preview.CopyLayout is null || FocusedCopy is not null)
                 return;
             var (scale, left, top, height) = Viewport();
             if (scale <= 0) return;
@@ -372,7 +395,11 @@ public sealed class DxfContourScreenWindow : Window
         {
             if (_visibleCount == count) return;
             _visibleCount = count;
-            if (count != preview.Frames.Count) SetSelection(null);
+            if (count != preview.Frames.Count)
+            {
+                ClearFocus();
+                SetSelection(null);
+            }
             InvalidateVisual();
         }
 
@@ -390,13 +417,14 @@ public sealed class DxfContourScreenWindow : Window
             if (preview.CopyLayout is { } layout)
                 foreach (var box in layout.Copies)
                 {
+                    if (FocusedCopy is { } focused && box.Number != focused) continue;
                     var p = Project(new PreviewPoint(box.MinX, box.MaxY));
                     var q = Project(new PreviewPoint(box.MaxX, box.MinY));
                     context.DrawRectangle(null, _selection?.Copy.Number == box.Number ? SelectedPen : BorderPen, new Rect(p, q));
                 }
             foreach (var frame in preview.Frames.Take(_visibleCount))
             {
-                if (frame.Polyline.Count < 2)
+                if (frame.Polyline.Count < 2 || (FocusedCopy is { } focused && frame.CopyNumber != focused))
                     continue;
                 var geometry = new StreamGeometry();
                 using (var path = geometry.Open())
