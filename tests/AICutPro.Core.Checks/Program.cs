@@ -2130,6 +2130,62 @@ foreach (var (name, version, lines, arcs, circles, openPolylines, holes, area) i
     }
 }
 
+// A writer can emit optional +Z for the two planar types without changing
+// LINE's WCS endpoints or LWPOLYLINE's OCS vertices/arc bulges.
+{
+    string[] segment = ["0","LINE","8","MODEL","10","40","20","25","30","0",
+                        "11","70","21","80","31","-0"];
+    string[] identityPolyInput = ["0","LWPOLYLINE","8","MODEL","90","4","70","1","38","0","43","0",
+                          "10","15","20","10","10","95","20","10","10","95","20","60","10","15","20","60"];
+    string[] plusZ = ["210","-0","220","0","230","1"];
+    var line = DxfReader.Parse(SafeEntityDxf([..segment, ..plusZ]));
+    Assert(line.Warnings.Count == 0 &&
+           line.Shapes.Single() is DxfLine { Start: { X: 40, Y: 25 }, End: { X: 70, Y: 80 } },
+           "Explicit +Z LINE preserves exact WCS endpoints and source direction");
+    var planar = DxfReader.Parse(SafeEntityDxf([..identityPolyInput, ..plusZ,
+        "0","CIRCLE","8","MODEL","10","40","20","50","40","4"]));
+    var contours = PreviewDxfExporter.ValidateDocument(planar, 0.0001);
+    var top = PreviewContourTopology.Analyze(contours, 0.0001);
+    Assert(planar.Warnings.Count == 0 && top.IsValid && !top.CanStartMachine &&
+           top.Rings.Count(ring => ring.Depth == 1) == 1 &&
+           Math.Abs(top.NetAreaMm2 - (4000 - 16 * Math.PI)) < 1e-8,
+           "Explicit +Z LWPOLYLINE preserves a closed boundary and interior hole");
+    var curved = DxfReader.Parse(SafeEntityDxf(
+        ["0","LWPOLYLINE","90","3","70","1","10","30","20","40","42","0.5",
+         "10","70","20","40","10","50","20","70", ..plusZ]));
+    Assert(curved.Shapes.Single() is DxfBulgedPolyline { Closed: true } bulged &&
+           bulged.Bulges.SequenceEqual([0.5, 0, 0]), "Explicit +Z preserves exact bulge signs and order");
+
+    var rejected = new string[][] {
+        [..segment, ..plusZ, "39","1e-13"],
+        [..segment, ..plusZ, "30","0"],
+        [..segment, "210","0","220","0","230","-1"],
+        [..segment, "210","1e-14","220","0","230","1"],
+        [..segment, "210","0","230","1"],
+        [..identityPolyInput, ..plusZ, "39","2"],
+        [..identityPolyInput, ..plusZ, "43","0"],
+        [..identityPolyInput, ..plusZ, "40","1e-13"],
+        [..identityPolyInput, "210","0","220","0","230","2"],
+        [..identityPolyInput, ..plusZ, "210","0"],
+    };
+    foreach (var example in rejected)
+    {
+        var refusedIdentity = DxfReader.Parse(SafeEntityDxf(example));
+        Assert(refusedIdentity.Shapes.Count == 0 && refusedIdentity.ReadAudit is { DiagnosticOnly: true },
+               "Nonzero Z/width, incomplete, duplicate, or non-identity normal remains diagnostic-only");
+    }
+    var path = Path.Combine("tests", "fixtures", "ocs", "r2018-explicit-linear-plus-z.dxf");
+    var independent = DxfFileReader.Read(File.ReadAllBytes(path));
+    Assert(independent.AcadVersion == "AC1032" && independent.Document.InsUnits == 4 &&
+           independent.Document.Warnings.Count == 0 && independent.Document.Shapes.Count == 2 &&
+           independent.Document.Shapes.OfType<DxfPolyline>().Single() is { Closed: true } ring &&
+           ring.Vertices.SequenceEqual([new(15, 10), new(95, 10), new(95, 60), new(15, 60)]) &&
+           independent.Document.Shapes.OfType<DxfLine>().Single() is
+               { Start: { X: 40, Y: 25 }, End: { X: 70, Y: 80 } },
+           "Independent R2018 with explicit +Z preserves line direction, vertices and closure");
+    Console.WriteLine("DXF explicit +Z LINE/LWPOLYLINE PASS: exact coordinates, bulge and hole; strict losses refused");
+}
+
 // Some R14 exports write the identity object coordinate system explicitly.
 static DxfImportResult ExplicitCircleOcs(params string[] ocs) => DxfReader.Parse(SafeEntityDxf(
     ["0","CIRCLE","8","OCS","10","40","20","50","30","0","40","4", ..ocs]));

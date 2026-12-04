@@ -360,20 +360,24 @@ public static class DxfReader
                 // endpoint semantics and remains unsupported for -Z.
                 var hasExtrusion = fields.Any(x => x.Code is 210 or 220 or 230);
                 bool identityPlanarOcs = false, reflectedCircleOcs = false;
-                if (hasExtrusion && (type is "CIRCLE" or "ARC") &&
-                    Required(fields, 210) == 0 && Required(fields, 220) == 0)
+                if (hasExtrusion)
                 {
+                    var normalX = Required(fields, 210);
+                    var normalY = Required(fields, 220);
                     var normalZ = Required(fields, 230);
-                    identityPlanarOcs = normalZ == 1;
-                    reflectedCircleOcs = type == "CIRCLE" && normalZ == -1;
+                    identityPlanarOcs = normalX == 0 && normalY == 0 && normalZ == 1;
+                    reflectedCircleOcs = type == "CIRCLE" && normalX == 0 && normalY == 0 && normalZ == -1;
                 }
-                // Refuse even a tiny nonzero elevation/thickness for the new
-                // reflected case, rather than silently projecting it.
-                if (reflectedCircleOcs)
-                    foreach (var group in new[] { 30, 31, 38, 39 })
+                // A flat LINE already stores WCS endpoints; for a +Z
+                // LWPOLYLINE, OCS coordinates equal WCS. Admit these newly
+                // supported explicit forms only when they lose no Z or width.
+                var identityLineOrPolyline = identityPlanarOcs && (type is "LINE" or "LWPOLYLINE");
+                var strictPlanar = reflectedCircleOcs || identityLineOrPolyline;
+                if (strictPlanar)
+                    foreach (var group in new[] { 30, 31, 38, 39, 43 })
                         if (fields.Any(x => x.Code == group))
                             _ = Required(fields, group); // validate uniqueness before accepting
-                var spatialTolerance = reflectedCircleOcs ? 0 : 1e-12;
+                var spatialTolerance = strictPlanar ? 0 : 1e-12;
                 if (fields.Any(x => x.Code is 38 or 39 or 30 or 31 &&
                                      Math.Abs(Number(x)) > spatialTolerance) ||
                     (hasExtrusion && !identityPlanarOcs && !reflectedCircleOcs))
@@ -383,7 +387,7 @@ public static class DxfReader
                     continue;
                 }
                 if (type == "LWPOLYLINE" && fields.Any(x =>
-                    x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > 1e-12))
+                    x.Code is 40 or 41 or 43 && Math.Abs(Number(x)) > (identityLineOrPolyline ? 0 : 1e-12)))
                 {
                     WarnAboutReadIssue(DxfReadIssueKind.UnsupportedPolylineWidth,
                         "Entity LWPOLYLINE with nonzero width is unsupported", entityRecordLine);

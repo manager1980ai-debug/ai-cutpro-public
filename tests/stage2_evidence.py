@@ -25,6 +25,7 @@ CORE_MARKERS = (
     "DXF embedded assignment conflict PASS", "DXF mixed display intervals PASS", "LattePanda original R2013 PASS",
     "Framedeck original R14 PASS", "DXF display copies PASS", "Framedeck display copies PASS",
     "DXF display batch PASS", "External DXF display batch PASS", "DXF reflected flat CIRCLE OCS PASS",
+    "DXF explicit +Z LINE/LWPOLYLINE PASS",
 )
 
 
