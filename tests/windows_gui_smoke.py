@@ -848,7 +848,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
             proc.kill()
 
 
-def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False):
+def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False):
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -883,7 +883,17 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False)
                 "0","CIRCLE","8","MODEL","10","12","20","10","40","3"
             ] + ending), encoding="ascii")
             free_files.append(source)
-    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files)}
+    orientation_files = []
+    if orientations:
+        for name, width, height in (("tall", 60, 100), ("wide", 77, 25), ("short", 25, 18)):
+            source = directory / f"orientation-{name}.dxf"
+            source.write_text("\n".join(header + [
+                "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","0","20","0",
+                "10",str(width),"20","0","10",str(width),"20",str(height),"10","0","20",str(height),
+                "0","CIRCLE","8","MODEL","10","12","20","10","40","3"
+            ] + ending), encoding="ascii")
+            orientation_files.append(source)
+    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files, *orientation_files)}
     proc = subprocess.Popen([str(executable), "--open-dxf", str(a)], cwd=executable.parent)
 
     def windows():
@@ -918,6 +928,78 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False)
     try:
         main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
         status(main, "DXF:")
+        if orientations:
+            def by_id(window, kind, automation_id):
+                return wait(lambda: next((c for c in window.descendants(control_type=kind)
+                            if c.element_info.automation_id == automation_id), None), automation_id)
+
+            by_id(main, "Edit", "SheetWidthBox").iface_value.SetValue("105")
+            by_id(main, "Edit", "SheetHeightBox").iface_value.SetValue("110")
+            click(main, "Применить размеры")
+            status(main, "Раскрой листа 105 × 110 мм")
+            allow = by_id(main, "CheckBox", "DxfDisplayQuarterTurnBox")
+            if allow.iface_toggle.CurrentToggleState != 0:
+                raise RuntimeError("The batch must not start with the quarter-turn permission enabled")
+            allow.iface_toggle.Toggle()
+            wait(lambda: allow.iface_toggle.CurrentToggleState == 1, "batch quarter turns explicitly enabled")
+
+            def orientation_dialog():
+                pick(*orientation_files)
+                dialog = wait(lambda: next((w for w in windows()
+                              if "Ориентация файлов DXF" in w.window_text()), None), "DXF orientation dialog")
+                choices = {source: wait(lambda: next((c for c in dialog.descendants(control_type="CheckBox")
+                            if c.element_info.automation_id.startswith("DxfOrientationSource")
+                            and source.name in c.window_text()), None), source.name) for source in orientation_files}
+                if len({c.element_info.automation_id for c in choices.values()}) != len(orientation_files):
+                    raise RuntimeError("Orientation selections were not independent")
+                if any(c.iface_toggle.CurrentToggleState != 0 for c in choices.values()):
+                    raise RuntimeError("Unselected DXF must keep original orientation; permissions must not persist")
+                return dialog, choices
+
+            options, choices = orientation_dialog()
+            click(options, "Отменить раскладку")
+            status(main, "Экранная раскладка DXF отменена.")
+            if screen_now() is not None:
+                raise RuntimeError("Cancelling the orientation dialog opened a layout")
+            print("GUI DXF display source orientation: cancel produced no preview")
+
+            options, choices = orientation_dialog()
+            wide = choices[orientation_files[1]]
+            wide.iface_toggle.Toggle()
+            wait(lambda: wide.iface_toggle.CurrentToggleState == 1, "wide source individually allowed")
+            click(options, "Построить раскладку")
+            placed = wait(screen_now, "source-restricted layout")
+            status(placed, "Запасная раскладка по свободным прямоугольникам.")
+            status(placed, "Поворот 90°: 1.")
+            status(placed, "Материальные контуры: 3; вырезы: 3.")
+            click(placed, "Показать все")
+            from pywinauto import mouse
+            canvas = wait(lambda: next((c for c in placed.descendants()
+                          if c.element_info.automation_id == "DxfScreenDrawing"), None), "screen geometry")
+            bounds = canvas.rectangle()
+            scale = min((bounds.width() - 36) / 105, (bounds.height() - 36) / 110)
+            def point(x, y):
+                return (round((bounds.left + bounds.right) / 2 + (x - 52.5) * scale),
+                        round((bounds.top + bounds.bottom) / 2 + (55 - y) * scale))
+
+            mouse.click(coords=point(88, 35))
+            status(placed, "(orientation-wide.dxf).")
+            status(placed, "Габарит 25 × 77 мм. Контуры: 1; вырезы: 1; поворот 90°.")
+            mouse.click(coords=point(34, 45))
+            status(placed, "(orientation-tall.dxf).")
+            status(placed, "Габарит 60 × 100 мм. Контуры: 1; вырезы: 1; поворот 0°.")
+            click(placed, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "source-restricted layout closed")
+            print("GUI DXF display source orientation: wide rotated, tall kept its original orientation")
+
+            options, choices = orientation_dialog()
+            click(options, "Построить раскладку")
+            status(main, "Экранная раскладка DXF отклонена.")
+            status(main, "Для некоторых файлов поворот на 90° не разрешён.")
+            if screen_now() is not None or any(p.read_bytes() != content for p, content in originals.items()):
+                raise RuntimeError("Orientation refusal showed a partial layout or changed an input")
+            print("GUI DXF display source orientation PASS: cancel, explicit per-source 90°, atomic refusal, unchanged inputs")
+            return
         if free_rectangles:
             def set_sheet(w, h):
                 for automation_id, value in (("SheetWidthBox", str(w)), ("SheetHeightBox", str(h))):
@@ -2664,6 +2746,9 @@ def main() -> None:
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
         probe_dxf_contour_screen(executable, quarter_turn=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-source-orientation":
+        probe_dxf_batch_screen(executable, orientations=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-free-rectangles":
         probe_dxf_batch_screen(executable, free_rectangles=True)

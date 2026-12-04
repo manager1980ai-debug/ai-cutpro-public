@@ -671,12 +671,26 @@ public partial class MainWindow : Window
                 inputs.Add(new(file.Name, document));
             }
             sourceNumber = 0;
+            if (allowQuarterTurn)
+            {
+                var permissions = await ChooseDxfScreenOrientationsAsync(inputs);
+                if (!StillCurrent()) return;
+                if (permissions is null)
+                {
+                    StatusText.Text = "Экранная раскладка DXF отменена. Активный чертёж и проект не изменены.";
+                    return;
+                }
+                for (var i = 0; i < inputs.Count; i++)
+                    inputs[i] = inputs[i] with { KeepSourceOrientation = !permissions[i] };
+            }
             var result = await System.Threading.Tasks.Task.Run(() =>
                 DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance, allowQuarterTurn));
             if (!StillCurrent()) return;
             if (!result.IsReadyForDisplay)
             {
-                StatusText.Text = "Экранная раскладка DXF отклонена. " + string.Join("; ", result.Issues);
+                StatusText.Text = "Экранная раскладка DXF отклонена. " + string.Join("; ", result.Issues) +
+                    (allowQuarterTurn && inputs.Any(input => input.KeepSourceOrientation)
+                        ? " Для некоторых файлов поворот на 90° не разрешён." : "");
                 return;
             }
             StatusText.Text = "Экранная раскладка DXF построена. Активный чертёж и проект не изменены.";
@@ -690,6 +704,58 @@ public partial class MainWindow : Window
                     (sourceNumber > 0 ? $"Файл №{sourceNumber}: " : "") + ex.Message;
         }
         finally { _dxfContourScreenBusy = false; }
+    }
+
+    private async System.Threading.Tasks.Task<bool[]?> ChooseDxfScreenOrientationsAsync(
+        IReadOnlyList<DxfDisplayInput> inputs)
+    {
+        var dialog = new Window
+        {
+            Title = "AI CutPro | Ориентация файлов DXF",
+            Width = 580,
+            SizeToContent = SizeToContent.Height,
+            MaxHeight = 560,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var body = new StackPanel { Margin = new Thickness(18), Spacing = 12 };
+        body.Children.Add(new TextBlock
+        {
+            Text = "Отметьте файлы, которые можно поворачивать на 90°. Остальные сохранят исходную " +
+                   "ориентацию. Это влияет только на экранную раскладку.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var options = new StackPanel { Spacing = 5 };
+        var choices = new List<CheckBox>(inputs.Count);
+        for (var i = 0; i < inputs.Count; i++)
+        {
+            var name = new string(inputs[i].Name.Where(c => !char.IsControl(c) && !char.IsSurrogate(c) &&
+                char.GetUnicodeCategory(c) != UnicodeCategory.Format).Take(120).ToArray()).Trim();
+            if (name.Length == 0) name = "DXF";
+            var label = $"№{i + 1}: {name}";
+            var choice = new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap } };
+            Avalonia.Automation.AutomationProperties.SetName(choice, label);
+            Avalonia.Automation.AutomationProperties.SetAutomationId(choice, $"DxfOrientationSource{i + 1}");
+            choices.Add(choice);
+            options.Children.Add(choice);
+        }
+        body.Children.Add(new ScrollViewer { MaxHeight = 340, Content = options });
+        var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 10 };
+        var cancel = new Button { Content = "Отменить раскладку" };
+        cancel.Click += (_, _) => dialog.Close(null);
+        var apply = new Button { Content = "Построить раскладку" };
+        apply.Click += (_, _) => dialog.Close(choices.Select(choice => choice.IsChecked == true).ToArray());
+        actions.Children.Add(cancel);
+        actions.Children.Add(apply);
+        body.Children.Add(actions);
+        dialog.Content = body;
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            dialog.Close(null);
+        };
+        return await dialog.ShowDialog<bool[]?>(this);
     }
 
     private async void ImportDxfClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
