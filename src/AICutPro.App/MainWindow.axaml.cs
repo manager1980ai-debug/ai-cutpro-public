@@ -2847,14 +2847,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async System.Threading.Tasks.Task<bool> ConfirmReplaceActiveDxfProjectAsync()
+    private async System.Threading.Tasks.Task<bool> ConfirmReplaceActiveDxfProjectAsync(bool alwaysConfirm = false)
     {
         if (_activeOperationsEditor is { IsVisible: true })
         {
             StatusText.Text = "Закройте редактор назначений DXF перед сменой проекта.";
             return false;
         }
-        if (_dxfPreview is null)
+        if (!alwaysConfirm && _dxfPreview is null)
             return true;
         var dialog = new Window
         {
@@ -2867,7 +2867,7 @@ public partial class MainWindow : Window
         var content = new StackPanel { Spacing = 12, Margin = new Thickness(18) };
         content.Children.Add(new TextBlock
         {
-            Text = "Текущий DXF-проект может содержать несохранённые назначения. " +
+            Text = "Текущий проект может содержать несохранённые изменения. " +
                    "Продолжить без сохранения текущих изменений?",
             TextWrapping = TextWrapping.Wrap
         });
@@ -3034,13 +3034,95 @@ public partial class MainWindow : Window
         }
     }
 
-    private void SaveClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private bool _archiveBusy;
+
+    private static CutProjectArchive LocalArchive()
     {
-        // Save simple job metadata only. Do not claim DXF or machine programs.
-        var file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AI-CutPro-demo.txt");
-        File.WriteAllText(file, $"Лист: {_result.Sheet.WidthMm} × {_result.Sheet.HeightMm} мм{Environment.NewLine}Размещено деталей: {_result.Placements.Count}{Environment.NewLine}Использование: {_result.UtilizationPercent:F2}%");
-        StatusText.Text = $"Демонстрационное задание сохранено: {file}";
+        var location = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(location))
+            throw new IOException("Локальная папка данных приложения недоступна.");
+        return new CutProjectArchive(System.IO.Path.Combine(location, "AI CutPro", "ProjectArchive"));
     }
+
+    private async void SaveClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_archiveBusy) return;
+        _archiveBusy = true;
+        try
+        {
+            if (_activeOperationsEditor is { IsVisible: true })
+                throw new FormatException("Закройте редактор назначений перед сохранением проекта.");
+            if (_dxfPreview is not null && _project.DxfWorkspace is null)
+                throw new FormatException("Импортированный DXF ещё не включён в проект. Сохранение остановлено во избежание потери чертежа.");
+            var candidate = ReadProjectFields();
+            var archive = LocalArchive();
+            var saved = await System.Threading.Tasks.Task.Run(() => archive.Save(candidate));
+            StatusText.Text = $"Снимок проекта «{saved.Name}» сохранён в локальном архиве. " +
+                "Предыдущие снимки не заменены. Команд станку нет.";
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
+                                   or UnauthorizedAccessException or NotSupportedException)
+        {
+            StatusText.Text = "Сохранение в архив отклонено: " + ex.Message;
+        }
+        finally { _archiveBusy = false; }
+    }
+
+    private async void ArchiveClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_archiveBusy) return;
+        _archiveBusy = true;
+        try
+        {
+            var snapshot = CaptureProjectOperation();
+            var archive = LocalArchive();
+            var recent = await System.Threading.Tasks.Task.Run(archive.ListRecent);
+            var dialog = new Window
+            {
+                Title = "AI CutPro | Локальный архив проектов", Width = 620, Height = 410,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            var list = new ListBox { Height = 250, ItemsSource = recent.Entries.Select(item =>
+                $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray() };
+            var open = new Button { Content = "Открыть копию проекта", IsEnabled = false };
+            list.SelectionChanged += (_, _) => open.IsEnabled = list.SelectedIndex >= 0;
+            open.Click += (_, _) =>
+            {
+                if (list.SelectedIndex >= 0)
+                    dialog.Close(recent.Entries[list.SelectedIndex]);
+            };
+            var close = new Button { Content = "Закрыть архив" };
+            close.Click += (_, _) => dialog.Close(null);
+            var content = new StackPanel { Spacing = 8, Margin = new Thickness(14) };
+            content.Children.Add(new TextBlock
+            {
+                Text = (recent.Entries.Count == 0 ? "Нет читаемых снимков." : "Последние сохранённые снимки проектов.") +
+                    (recent.Unreadable > 0 ? $" Не удалось прочитать: {recent.Unreadable}." : ""),
+                TextWrapping = TextWrapping.Wrap
+            });
+            content.Children.Add(list);
+            var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            actions.Children.Add(open); actions.Children.Add(close);
+            content.Children.Add(actions);
+            dialog.Content = content;
+            var selected = await dialog.ShowDialog<CutProjectArchiveEntry?>(this);
+            if (selected is null) return;
+            var loaded = await System.Threading.Tasks.Task.Run(() => archive.Open(selected.Id));
+            RequireCurrentProjectOperation(snapshot);
+            if (!await ConfirmReplaceActiveDxfProjectAsync(alwaysConfirm: true)) return;
+            RequireCurrentProjectOperation(snapshot);
+            _selectedProjectPart = 0;
+            AdoptProject(loaded);
+            StatusText.Text = $"Открыта копия проекта «{loaded.Name}». Архивный снимок не изменён.";
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
+                                   or UnauthorizedAccessException or NotSupportedException)
+        {
+            StatusText.Text = "Открытие из архива отклонено: " + ex.Message;
+        }
+        finally { _archiveBusy = false; }
+    }
+
     private void TabClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         var tab = (sender as Button)?.Tag?.ToString() ?? "Раскрой";

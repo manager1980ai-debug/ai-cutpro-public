@@ -6716,6 +6716,46 @@ try
         "Failed destination replacement cannot remove existing directory data");
     Assert(!Directory.EnumerateFiles(persistenceDirectory, ".aicutpro-*.tmp").Any(),
         "Successful and refused local saves leave no temporary project files");
+
+    var archivePath = Path.Combine(persistenceDirectory, "archive");
+    var archive = new CutProjectArchive(archivePath);
+    Assert(archive.ListRecent().Entries.Count == 0 && !Directory.Exists(archivePath),
+        "Reading an empty archive does not create it");
+    var firstSnapshot = archive.Save(projectWithDxf);
+    var firstArchiveFile = Path.Combine(archivePath, firstSnapshot.Id + ".json");
+    var firstArchiveBytes = File.ReadAllBytes(firstArchiveFile);
+    var secondSnapshot = archive.Save(renamedProject);
+    var laterArchive = new CutProjectArchive(archivePath);
+    var recent = laterArchive.ListRecent();
+    Assert(firstSnapshot.Id != secondSnapshot.Id && recent.Unreadable == 0 && recent.Entries.Count == 2 &&
+           recent.Entries[0].Name == renamedProject.Name &&
+           laterArchive.Open(firstSnapshot.Id).DxfWorkspace == projectWithDxf.DxfWorkspace &&
+           laterArchive.Open(secondSnapshot.Id).DxfWorkspace == projectWithDxf.DxfWorkspace &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
+        "Two local archive versions reopen with owned DXF and mappings; saving a second leaves prior bytes intact");
+    try
+    {
+        archive.Save(projectWithDxf with { ThicknessMm = double.NaN });
+        throw new Exception("Invalid archive save accepted");
+    }
+    catch (FormatException) { }
+    var corruptPath = Path.Combine(archivePath, secondSnapshot.Id + ".json");
+    File.WriteAllBytes(corruptPath, [0xff, 0xff, 0x80]);
+    var damaged = laterArchive.ListRecent();
+    Assert(damaged.Entries.Single().Id == firstSnapshot.Id && damaged.Unreadable == 1 &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)) &&
+           File.ReadAllBytes(corruptPath).SequenceEqual(new byte[] {0xff, 0xff, 0x80}),
+        "Unreadable archive snapshot is reported without replacing or recovering it silently");
+    try
+    {
+        archive.Open("../project");
+        throw new Exception("Unrecognized archive ID was accepted");
+    }
+    catch (FormatException) { }
+    Assert(!Directory.EnumerateFiles(archivePath, ".aicutpro-*.tmp").Any(),
+        "Archive has no staging files after successful or refused saves");
+    Console.WriteLine("Local project archive PASS: independent snapshots, DXF and assignments, invalid entries retained");
+
 }
 finally
 {

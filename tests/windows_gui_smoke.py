@@ -2480,6 +2480,85 @@ def probe_embedded_direct_edit(executable):
             proc.kill()
 
 
+def probe_local_project_archive(executable):
+    """The main Save button creates snapshots, and Archive opens an older copy."""
+    import uuid
+
+    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    base = "archive-smoke-" + uuid.uuid4().hex[:8]
+    first, second = base + "-first", base + "-second"
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows()
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def wait(check, expected):
+        for _ in range(60):
+            found = check()
+            if found:
+                return found
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError(f"Local project archive GUI: expected {expected}; "
+                           f"windows={[w.window_text() for w in windows()]!r}")
+
+    def click(window, name):
+        button = wait(lambda: next((b for b in window.descendants(control_type="Button")
+                                    if b.window_text() == name and b.is_enabled()), None), name)
+        button.iface_invoke.Invoke()
+
+    def status(window, fragment):
+        wait(lambda: any(fragment in t.window_text()
+                         for t in window.descendants(control_type="Text")), fragment)
+
+    def archive_now():
+        return next((w for w in windows() if "Локальный архив проектов" in w.window_text()), None)
+
+    try:
+        main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")),
+                                 None), "main window")
+        def name_field():
+            return next((f for f in main.descendants(control_type="Edit")
+                         if f.element_info.automation_id == "ProjectNameBox"), None)
+        for label in (first, second):
+            field = wait(name_field, "project name")
+            field.iface_value.SetValue(label)
+            wait(lambda: field.iface_value.CurrentValue == label, label)
+            click(main, "Сохранить")
+            status(main, f"Снимок проекта «{label}» сохранён в локальном архиве.")
+        click(main, "Архив")
+        archive = wait(archive_now, "archive window")
+        def item(label):
+            return next((row for row in archive.descendants(control_type="ListItem")
+                         if label in row.window_text() or
+                         any(label in t.window_text() for t in row.descendants(control_type="Text"))), None)
+        wait(lambda: item(second), second)
+        older = wait(lambda: item(first), first)
+        older.click_input()
+        click(archive, "Открыть копию проекта")
+        confirmation = wait(lambda: next((w for w in windows()
+                                          if "Подтверждение смены проекта" in w.window_text()), None),
+                            "confirmation before replacing current work")
+        click(confirmation, "Продолжить без сохранения")
+        status(main, f"Открыта копия проекта «{first}». Архивный снимок не изменён.")
+        wait(lambda: name_field().iface_value.CurrentValue == first, "original name restored")
+        click(main, "Архив")
+        archive = wait(archive_now, "archive reopen")
+        wait(lambda: item(first) and item(second), "both snapshots remain")
+        click(archive, "Закрыть архив")
+        print("GUI local project archive PASS: Save twice, open older copy, both versions retained")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 def main() -> None:
     # GitHub-hosted Windows consoles can default to a legacy codepage; the
     # Russian title is valid UI data and must not make logging fail.
@@ -2491,6 +2570,9 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--local-project-archive":
+        probe_local_project_archive(executable)
+        return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
         probe_dxf_contour_screen(executable, quarter_turn=True)
         return

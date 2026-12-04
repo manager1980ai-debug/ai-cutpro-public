@@ -1,0 +1,83 @@
+using System.Globalization;
+using System.Text;
+
+namespace AICutPro.Core;
+
+public sealed record CutProjectArchiveEntry(string Id, DateTimeOffset SavedAtUtc, string Name, string Material);
+public sealed record CutProjectArchiveRecent(IReadOnlyList<CutProjectArchiveEntry> Entries, int Unreadable);
+
+/// <summary>Local independent snapshots of verified project data. No machine state.</summary>
+public sealed class CutProjectArchive(string directory)
+{
+    private const string TimestampPattern = "yyyyMMdd'T'HHmmssfffffff'Z'";
+    private const int MaxBytes = 20_000_000;
+    public const int RecentLimit = 30;
+    private readonly string _directory = Path.GetFullPath(directory);
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    public CutProjectArchiveEntry Save(CutProject project)
+    {
+        var json = CutProjectSerializer.Serialize(project);
+        if (Utf8.GetByteCount(json) > MaxBytes)
+            throw new FormatException("Снимок проекта слишком большой для архива.");
+        var now = DateTimeOffset.UtcNow;
+        var id = now.ToString(TimestampPattern, CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(_directory);
+        CutProjectFile.WriteSnapshot(Path.Combine(_directory, id + ".json"), json, overwrite: false);
+        return new(id, now, project.Name, project.Material);
+    }
+
+    private static bool TryParseId(string id, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        var separator = id.LastIndexOf('-');
+        return separator > 0 && id.Length - separator == 33 &&
+            Guid.TryParseExact(id[(separator + 1)..], "N", out _) &&
+            DateTimeOffset.TryParseExact(id[..separator], TimestampPattern, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out timestamp);
+    }
+
+    public CutProject Open(string id)
+    {
+        if (!TryParseId(id, out _))
+            throw new FormatException("Неизвестный идентификатор архивного проекта.");
+        var path = Path.Combine(_directory, id + ".json");
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new FormatException("Ссылка не является архивным снимком.");
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (input.Length is < 1 or > MaxBytes)
+            throw new FormatException("Недопустимый размер архивного проекта.");
+        var bytes = new byte[checked((int)input.Length)];
+        input.ReadExactly(bytes);
+        if (input.ReadByte() != -1)
+            throw new FormatException("Размер архивного снимка изменился при чтении.");
+        return CutProjectSerializer.Deserialize(Utf8.GetString(bytes));
+    }
+
+    public CutProjectArchiveRecent ListRecent()
+    {
+        if (!Directory.Exists(_directory))
+            return new([], 0);
+        var known = Directory.EnumerateFiles(_directory, "*.json")
+            .Select(Path.GetFileNameWithoutExtension).Where(id => id is not null)
+            .Select(id => (Id: id!, Time: TryParseId(id!, out var time) ? time : (DateTimeOffset?)null))
+            .Where(item => item.Time is not null)
+            .OrderByDescending(item => item.Time).ThenByDescending(item => item.Id, StringComparer.Ordinal)
+            .Take(RecentLimit);
+        var entries = new List<CutProjectArchiveEntry>();
+        int unreadable = 0;
+        foreach (var item in known)
+        {
+            try
+            {
+                var project = Open(item.Id);
+                entries.Add(new(item.Id, item.Time!.Value, project.Name, project.Material));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+            {
+                unreadable++;
+            }
+        }
+        return new(entries.AsReadOnly(), unreadable);
+    }
+}

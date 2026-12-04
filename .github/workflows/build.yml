@@ -70,6 +70,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         timeout-minutes: 5
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png
+      - name: Windows local project archive saves versions and opens an older copy
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 2
+        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --local-project-archive
       - name: Windows native Open, editing and Save on original R2013 DXF
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2

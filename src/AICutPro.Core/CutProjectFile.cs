@@ -12,7 +12,11 @@ public static class CutProjectFile
     public static void Save(string path, CutProject project)
     {
         // Validation precedes any filesystem modification.
-        var json = CutProjectSerializer.Serialize(project);
+        WriteSnapshot(path, CutProjectSerializer.Serialize(project), overwrite: true);
+    }
+
+    internal static void WriteSnapshot(string path, string json, bool overwrite)
+    {
         var fullPath = Path.GetFullPath(path);
         var folder = Path.GetDirectoryName(fullPath)
             ?? throw new ArgumentException("Project destination requires a directory.", nameof(path));
@@ -37,7 +41,7 @@ public static class CutProjectFile
             // Same-directory rename avoids cross-volume copy/truncation.
             // If the filesystem refuses replacement, do not retry by deleting
             // or truncating the existing destination.
-            File.Move(temporaryPath, fullPath, overwrite: true);
+            File.Move(temporaryPath, fullPath, overwrite);
             ownsTemporaryFile = false;
         }
         finally
