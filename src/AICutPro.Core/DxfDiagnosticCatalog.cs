@@ -39,6 +39,16 @@ public static class DxfDiagnosticCatalog
             "DXF text has invalid bytes or an unsupported code page.",
             "Проверьте сведения о кодировке файла. Автоматический подбор неподтверждённой кодировки запрещён, чтобы не повредить данные.",
             "Check the file's encoding declaration. Guessing an unverified encoding is disabled to protect data.", false),
+        new("DXF-1008", "Объявленная и фактическая кодировки не совпадают", "Declared and actual encodings differ",
+            "Байты прочитаны по метке BOM или правилам версии, но объявление кодировки в заголовке DXF противоречит этому чтению. Отображение не означает, что исходный текст подтверждён.",
+            "The bytes were decoded using the BOM or the revision rules, but the DXF encoding declaration conflicts with that decoding. Preview does not verify the source text.",
+            "Сохраните исходник. Получите отдельный текстовый DXF с согласованным заголовком и кодировкой, затем повторно откройте его. Не переименовывайте и не перекодируйте оригинал наугад.",
+            "Keep the original. Obtain a separate text DXF with matching header and encoding, then reopen it. Do not rename or recode the original by guessing.", false),
+        new("DXF-2007", "Версия DXF не подтверждена", "DXF version not verified",
+            "Номер $ACADVER не входит в перечень распознаваемых версий. Читаемая геометрия показана только для диагностики.",
+            "The $ACADVER value is not a recognized revision. Readable geometry is available for diagnostics only.",
+            "Получите отдельный текстовый DXF из исходной CAD-программы в проверенной версии. Не заменяйте номер $ACADVER вручную.",
+            "Obtain a separate text DXF in a verified revision from the source CAD program. Do not change the $ACADVER stamp by hand.", false),
         new("DXF-2001", "Сведения о предпросмотре", "Preview information",
             "Импорт показал распознанные объекты. Эта запись не подтверждает полноту или пригодность для резки.",
             "The import displayed recognized objects. This entry does not certify completeness or fabrication readiness.",
@@ -226,6 +236,17 @@ public static class DxfDiagnosticCatalog
         string issue, DxfDiagnosticSeverity severity)
     {
         ArgumentNullException.ThrowIfNull(document);
+        if (issue.StartsWith("DXF: ", StringComparison.Ordinal) &&
+            document.MetadataIssues?.TryGetValue(issue[5..], out var metadata) == true)
+        {
+            var code = metadata switch
+            {
+                DxfMetadataIssue.UnknownRevision => "DXF-2007",
+                DxfMetadataIssue.EncodingDeclarationMismatch => "DXF-1008",
+                _ => throw new ArgumentOutOfRangeException(nameof(metadata))
+            };
+            return new(ByCode(code), issue, severity);
+        }
         if (issue.StartsWith("DXF: ", StringComparison.Ordinal) &&
             document.ReadIssues?.TryGetValue(issue[5..], out var readIssue) == true)
         {

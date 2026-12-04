@@ -464,8 +464,8 @@ public partial class MainWindow : Window
         }
         try
         {
-            if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true })
-                throw new FormatException("Неполный DXF доступен только для диагностики.");
+            if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true } readAudit)
+                throw new FormatException(readAudit.DiagnosticBlockRu);
             var editor = new SheetOperationsWindow(
                 _dxfPreview, _workspace.MaterialSheet, _selectedDxfLine,
                 _project.DxfWorkspace);
@@ -987,7 +987,9 @@ public partial class MainWindow : Window
             UpdateHoleSummary();
             PanelTitle.Text = diagnosticPrefix
                 ? "Повреждённый DXF: диагностика, не редактируется"
-                : "DXF: только просмотр контуров, не для резки";
+                : partialAudit is { MetadataReviewRequired: true, HasGeometryOmissions: false }
+                    ? "Метаданные DXF: диагностика, не редактируется"
+                    : "DXF: только просмотр контуров, не для резки";
             var encodingNote = $"DXF: {loaded.EncodingName}; версия: {loaded.AcadVersion ?? "не указана"}. Допуск {toleranceMm:0.####} мм." + conversionNote + " ";
             var issues = gate.BlockingIssues.Take(2).ToArray();
             StatusText.Text = encodingNote + (gate.Status == GeometryPreflightStatus.Rejected
@@ -1010,7 +1012,7 @@ public partial class MainWindow : Window
                     DxfDiagnosticCatalog.ByCode("GEO-3003"),
                     "Single proper interior crossing between source LINE entities; no repair applied.",
                     DxfDiagnosticSeverity.Error, crossing.Layer, LineCrossing: crossing));
-            if (partialAudit is not null)
+            if (partialAudit is { HasGeometryOmissions: true })
                 findings.Insert(0, new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
                     DxfDiagnosticSeverity.Error, SourcePairStop: partialAudit.PairStop));
@@ -1062,8 +1064,8 @@ public partial class MainWindow : Window
     {
         if (_activeOperationsEditor is { IsVisible: true })
             throw new FormatException("Закройте редактор назначений перед изменением DXF.");
-        if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true })
-            throw new FormatException("Неполный DXF доступен только для диагностики.");
+        if (_dxfPreview?.ReadAudit is { DiagnosticOnly: true } readAudit)
+            throw new FormatException(readAudit.DiagnosticBlockRu);
         if (_dxfHistory is null)
             throw new InvalidOperationException("No active DXF editing session.");
         var rules=_dxfHistory.CurrentAxisRules;
@@ -2221,8 +2223,8 @@ public partial class MainWindow : Window
         {
             if (_dxfPreview is null)
                 throw new FormatException("Сначала откройте DXF или создайте эскиз.");
-            if (_dxfPreview.ReadAudit is { DiagnosticOnly: true })
-                throw new FormatException("Неполный DXF доступен только для диагностики.");
+            if (_dxfPreview.ReadAudit is { DiagnosticOnly: true } readAudit)
+                throw new FormatException(readAudit.DiagnosticBlockRu);
             if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
                 throw new FormatException("Некорректный допуск DXF.");
             static bool Coordinate(string? raw, out double value) =>

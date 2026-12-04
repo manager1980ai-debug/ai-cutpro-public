@@ -12,24 +12,33 @@ internal enum DxfReadIssueKind { UnsupportedEntity, InvalidNumericGroup, Unsuppo
 
 internal sealed record DxfReadIssue(DxfReadIssueKind Kind, int FirstEntityRecordLine);
 
+internal enum DxfMetadataIssue { UnknownRevision, EncodingDeclarationMismatch }
+
 public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyList<string> Warnings, int? InsUnits)
 {
     public DxfReadAudit? ReadAudit { get; init; }
     // Typed provenance keyed by the exact parser warning, not by substrings
     // of layer names or file-controlled values. Read-only across snapshots.
     internal IReadOnlyDictionary<string, DxfReadIssue>? ReadIssues { get; init; }
+    internal IReadOnlyDictionary<string, DxfMetadataIssue>? MetadataIssues { get; init; }
 }
 
 /// <summary>Counts observed in the scanned portion only; no repair or inferred entities.</summary>
 public sealed record DxfReadAudit(int PreviewEntities, int SkippedEntities, bool StructureUncertain)
 {
     public DxfPairStop? PairStop { get; init; }
-    public bool DiagnosticOnly => SkippedEntities > 0 || StructureUncertain || PairStop is not null;
+    public bool MetadataReviewRequired { get; init; }
+    public bool HasGeometryOmissions => SkippedEntities > 0 || StructureUncertain || PairStop is not null;
+    public bool DiagnosticOnly => HasGeometryOmissions || MetadataReviewRequired;
+    public string DiagnosticBlockRu => MetadataReviewRequired && !HasGeometryOmissions
+        ? "Метаданные DXF не подтверждены; доступна только диагностика."
+        : "Неполный DXF доступен только для диагностики.";
 
     public string DescribeRu() =>
         $"Объектов для просмотра: {PreviewEntities}; пропущено: {SkippedEntities}. " +
         (StructureUncertain ? "Структура файла не подтверждена; число отсутствующих объектов неизвестно. " : "") +
         (PairStop is null ? "" : PairStop.DescribeRu() + " ") +
+        (MetadataReviewRequired ? "Версия или кодировка DXF требует подтверждения исходным файлом. " : "") +
         "Только диагностика. Редактирование, экспорт и резка запрещены.";
 }
 

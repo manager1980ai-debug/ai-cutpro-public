@@ -1085,7 +1085,7 @@ def probe_open_contour_layer(executable):
 
 
 
-def probe_foreign_dxf_file(executable):
+def probe_foreign_dxf_file(executable, metadata=False):
     """The native DXF picker must refuse a renamed file based on its content."""
     from windows_dxf_picker import choose_dxf
 
@@ -1093,6 +1093,13 @@ def probe_foreign_dxf_file(executable):
     directory.mkdir(parents=True, exist_ok=True)
     source = directory / "renamed-pdf.dxf"
     payload = b"%PDF-1.7\n% not a DXF\n"
+    if metadata:
+        source = directory / "metadata-review.dxf"
+        lines = ["0","SECTION","2","HEADER","9","$ACADVER","1","AC9999",
+                 "9","$DWGCODEPAGE","3","ANSI_1251","9","$INSUNITS","70","4","0","ENDSEC",
+                 "0","SECTION","2","ENTITIES","0","CIRCLE","8","Деталь","10","100","20","100",
+                 "40","20","0","ENDSEC","0","EOF",""]
+        payload = ("\ufeff" + "\n".join(lines)).encode("utf-16-le")
     source.write_bytes(payload)
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
 
@@ -1126,6 +1133,29 @@ def probe_foreign_dxf_file(executable):
                                       if w.window_text().startswith("AI CutPro")), None), "main window")
         click(main, "Открыть DXF (предпросмотр)")
         choose_dxf(windows, wait_for, "Открыть DXF для просмотра", source)
+        if metadata:
+            status(main, "Метаданные DXF: диагностика, не редактируется")
+            status(main, "Объектов для просмотра: 1; пропущено: 0.")
+            click(main, "Добавить круглое отверстие (предпросмотр)")
+            status(main, "Добавление отверстия отклонено:", "Метаданные DXF не подтверждены")
+            click(main, "Сохранить проверенные контуры DXF")
+            status(main, "Сохранение DXF отклонено:", "Метаданные DXF не подтверждены")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            click(main, "Диагностика DXF (все замечания)")
+            report = wait_for(lambda: next((w for w in windows()
+                                          if "Диагностика DXF" in w.window_text()), None), "metadata report")
+            for code, values in (("DXF-1008", ("ANSI_1251", "UTF-16 LE BOM")),
+                                 ("DXF-2007", ("AC9999", "$ACADVER"))):
+                item = wait_for(lambda: next((row for row in report.descendants(control_type="ListItem")
+                                             if row.window_text().startswith(code + ":")), None), code)
+                item.iface_selection_item.Select()
+                status(report, code, *values, "Координаты проблемы: не определены")
+            if any(row.window_text().startswith(("DXF-1005:", "GEO-3099:"))
+                   for row in report.descendants(control_type="ListItem")) or source.read_bytes() != payload:
+                raise RuntimeError("Metadata review reported missing geometry or changed the source")
+            print("GUI native DXF metadata review PASS: two typed issues, no false loss, edits and export blocked")
+            return
         status(main, "Не удалось прочитать DXF.", "DXF-1007", "PDF")
         click(main, "Сохранить проверенные контуры DXF")
         status(main, "Сохранение DXF отклонено:")
@@ -2289,6 +2319,9 @@ def main() -> None:
     if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_single_line_gap(executable, native_roundtrip=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--metadata-native":
+        probe_foreign_dxf_file(executable, metadata=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--foreign-format-native":
         probe_foreign_dxf_file(executable)

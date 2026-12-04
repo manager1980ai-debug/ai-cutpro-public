@@ -16,7 +16,7 @@ PINNED = {
     "AI_CUTPRO_FRAMEDECK_DXF": "8e72f681e41135822d6205796ee2198ca961098832675ad400cbaab7cd255eb9",
 }
 CORE_MARKERS = (
-    "DXF units metadata PASS", "DXF foreign signature PASS", "DXF confirmed prefix PASS",
+    "DXF metadata review PASS", "DXF units metadata PASS", "DXF foreign signature PASS", "DXF confirmed prefix PASS",
     "DXF omitted entity location PASS", "DXF diagnostic search PASS",
     "DXF bilingual diagnostic help PASS", "DXF single LINE crossing location PASS",
     "DXF duplicate repair export PASS", "DXF circular edit diagnostics PASS",

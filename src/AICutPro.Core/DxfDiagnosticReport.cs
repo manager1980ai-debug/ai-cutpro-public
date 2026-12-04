@@ -39,6 +39,7 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
     {
         "DXF-1003" => "Только диагностический просмотр при обрыве пары; утраченные данные не восстанавливаются.",
         "DXF-1005" => "Редактирование и DXF-экспорт неполного чертежа недоступны.",
+        "DXF-1008" or "DXF-2007" => "Только диагностика. Правки, подстановка заголовка и DXF-экспорт недоступны.",
         "DXF-1007" => "Восстановление DXF не применяется к другому формату.",
         "GEO-3001" => "Проверка одного разрыва возможна только для однозначного внешнего контура и с подтверждением.",
         "GEO-3002" when LinePair is not null =>
@@ -53,6 +54,7 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
     {
         "DXF-1003" => "Read-only diagnostics for broken pairs; missing data is not reconstructed.",
         "DXF-1005" => "Editing and DXF export are unavailable for a partial drawing.",
+        "DXF-1008" or "DXF-2007" => "Diagnostics only. Editing, replacing header values and DXF export are unavailable.",
         "DXF-1007" => "DXF recovery does not apply to other file formats.",
         "GEO-3001" => "Only an unambiguous outer outline is eligible for the single-gap check; confirmation is required.",
         "GEO-3002" when LinePair is not null =>

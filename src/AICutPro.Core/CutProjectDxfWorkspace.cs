@@ -249,7 +249,7 @@ public static class CutProjectDxfWorkspaceCodec
         DxfImportResult parsed;
         try
         {
-            DxfFileReader.RequireUnambiguousHeader(source);
+            DxfFileReader.RequireEditableEmbeddedHeader(source);
             parsed = DxfReader.Parse(source);
         }
         catch (ArgumentException ex)

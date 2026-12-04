@@ -114,9 +114,10 @@ public static class DxfFileReader
         if (asciiMetadata is { } scanned &&
             (scanned != new HeaderMetadata(version, declaredPage) || asciiStop != prefix?.Stop))
             throw new DxfHeaderMetadataException("DXF HEADER metadata differs after decoding.");
-        var metadataWarnings = new List<string>();
+        var metadataWarnings = new Dictionary<string, DxfMetadataIssue>(StringComparer.Ordinal);
         if (version is not null && !KnownVersions.Contains(version.ToUpperInvariant()))
-            metadataWarnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.");
+            metadataWarnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.",
+                DxfMetadataIssue.UnknownRevision);
         if (declaredPage is not null && (used.Contains("BOM", StringComparison.Ordinal) ||
             used.StartsWith("UTF-8 (", StringComparison.Ordinal)))
         {
@@ -126,7 +127,8 @@ public static class DxfFileReader
             // A BOM remains authoritative; mismatched headers outside the
             // standard modern+legacy-metadata case still block verified export.
             if (!isStandardMetadata && !CodePageMatchesUnicode(declaredPage, used))
-                metadataWarnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.");
+                metadataWarnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.",
+                    DxfMetadataIssue.EncodingDeclarationMismatch);
         }
         var parsed = DxfReader.Parse(parserInput);
         if (prefix is not null)
@@ -141,7 +143,18 @@ public static class DxfFileReader
                 Warnings = [.. parsed.Warnings, "DXF pair stream stopped in ENTITIES; remaining geometry is unknown."]
             };
         }
-        return new(parsed with { Warnings = [.. parsed.Warnings, .. metadataWarnings] }, used, version);
+        if (metadataWarnings.Count != 0)
+        {
+            parsed = parsed with
+            {
+                Warnings = [.. parsed.Warnings, .. metadataWarnings.Keys],
+                MetadataIssues = new System.Collections.ObjectModel.ReadOnlyDictionary<string, DxfMetadataIssue>(metadataWarnings),
+                ReadAudit = parsed.ReadAudit is { } audit
+                    ? audit with { MetadataReviewRequired = true }
+                    : new(parsed.Shapes.Count, 0, true) { MetadataReviewRequired = true }
+            };
+        }
+        return new(parsed, used, version);
     }
 
     private static bool IsModernUtf8Version(string? version) =>
@@ -177,7 +190,14 @@ public static class DxfFileReader
 
     private readonly record struct HeaderMetadata(string? Version, string? CodePage);
 
-    internal static void RequireUnambiguousHeader(string text) => _ = ReadHeaderMetadata(text);
+    internal static void RequireEditableEmbeddedHeader(string text)
+    {
+        var metadata = ReadHeaderMetadata(text);
+        // Embedded text has already lost its byte encoding marker. Refuse an
+        // unsupported revision rather than treating JSON embedding as repair.
+        if (metadata.Version is { } version && !KnownVersions.Contains(version.ToUpperInvariant()))
+            throw new FormatException("Embedded DXF revision is not verified: " + version);
+    }
 
     private static HeaderMetadata ReadHeaderMetadata(string text)
     {

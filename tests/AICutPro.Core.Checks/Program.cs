@@ -1671,6 +1671,38 @@ Assert(unknownRevision.Document.Warnings.Any(w => w.Contains("Unknown $ACADVER")
 Assert(GeometryPreflight.Inspect(unknownRevision.Document, new Sheet(500,500)).Status == GeometryPreflightStatus.Rejected,
        "Unverified DXF revision never passes preflight");
 
+var mixedMetadataBytes = new byte[] { 0xff, 0xfe }.Concat(
+    System.Text.Encoding.Unicode.GetBytes(utf8Version.Replace("AC1032", "AC9999").Replace("UTF-8", "ANSI_1251"))).ToArray();
+var mixedMetadata = DxfFileReader.Read(mixedMetadataBytes).Document;
+var metadataReport = GeometryPreflight.Inspect(mixedMetadata, new Sheet(500,500)).BlockingIssues
+    .Select(issue => DxfDiagnosticCatalog.CreateDocumentFinding(mixedMetadata, issue, DxfDiagnosticSeverity.Error))
+    .ToArray();
+Assert(mixedMetadata.Shapes.Single() is DxfLine { Layer: "Деталь" } &&
+       mixedMetadata.ReadAudit is { DiagnosticOnly: true, MetadataReviewRequired: true, HasGeometryOmissions: false } &&
+       metadataReport.Any(f => f.Help.Code == "DXF-1008" && f.TechnicalMessage.Contains("UTF-16 LE BOM") &&
+           f.TechnicalMessage.Contains("ANSI_1251") && f.LocationEn.Contains("unknown")) &&
+       metadataReport.Any(f => f.Help.Code == "DXF-2007" && f.TechnicalMessage.Contains("AC9999")) &&
+       metadataReport.All(f => f.Help.Code is not ("GEO-3099" or "DXF-1005")),
+       "Readable bytes with inconsistent metadata report two typed issues without false geometry loss");
+var hiddenMetadataWarnings = mixedMetadata with { Warnings = [] };
+bool RefusesMetadata(Action action)
+{
+    try { action(); return false; }
+    catch (FormatException) { return true; }
+}
+Assert(RefusesMetadata(() => PreviewDxfExporter.ValidateDocument(hiddenMetadataWarnings)) &&
+       RefusesMetadata(() => CutProjectDxfWorkspaceCodec.SerializeEditedDocument(hiddenMetadataWarnings)) &&
+       RefusesMetadata(() => CutProjectDxfWorkspaceCodec.Create(
+           utf8Version.Replace("AC1032", "AC9999").Replace("Деталь", "DETAIL"),
+           new Sheet(500,500), new SheetLineAssignmentRegister(), new SheetUShapeAssignmentRegister(),
+           new SheetChainAssignmentRegister(), new SheetMixedChainAssignmentRegister())) &&
+       RefusesMetadata(() => new DxfPreviewHistory(hiddenMetadataWarnings).Push(decoded1251.Document)) &&
+       GeometryPreflight.Inspect(hiddenMetadataWarnings, new Sheet(500,500)).Status == GeometryPreflightStatus.Rejected &&
+       !DxfVirtualContourPreview.Build(hiddenMetadataWarnings, new Sheet(500,500)).IsReadyForDisplay &&
+       decodedUtf8.Document.ReadAudit is { DiagnosticOnly: false },
+       "Read-only metadata classification survives hidden warnings and never blocks matching evidence");
+Console.WriteLine("DXF metadata review PASS: typed revision and encoding conflict, read-only even with warnings hidden");
+
 static bool RejectDxfBytes(byte[] file)
 {
     try { DxfFileReader.Read(file); return false; }

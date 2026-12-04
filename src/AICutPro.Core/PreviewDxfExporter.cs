@@ -24,8 +24,8 @@ public static class PreviewDxfExporter
         ValidateDocumentWithTopology(DxfImportResult document, double toleranceMm)
     {
         ArgumentNullException.ThrowIfNull(document);
-        if (document.ReadAudit is { DiagnosticOnly: true })
-            throw new FormatException("Неполный DXF доступен только для диагностики.");
+        if (document.ReadAudit is { DiagnosticOnly: true } readAudit)
+            throw new FormatException(readAudit.DiagnosticBlockRu);
         if(document.InsUnits!=4)
             throw new FormatException("DXF units must be confirmed as millimetres.");
         if(document.Warnings.Any(w=> w is not
