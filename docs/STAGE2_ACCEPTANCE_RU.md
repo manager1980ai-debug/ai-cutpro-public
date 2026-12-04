@@ -32,6 +32,23 @@
 4. Сверить пункты выше с TASKS. Отдельно записать непринятые ограничения,
    ожидаемые безопасные отказы и случаи, где не выполнена ручная приёмка.
 
+### Единый локальный прогон ядра и независимой геометрии
+
+Подготовить оба оригинала командами `tests/fetch_lattepanda_dxf.py` и
+`tests/fetch_framedeck_dxf.py` (или взять уже проверенные копии). Установить
+.NET 8, Python, `ezdxf>=1.3,<2` и `shapely>=2,<3`. В чистом кандидате:
+
+```sh
+python tests/stage2_evidence.py --lattepanda /path/lattepanda.dxf --framedeck /path/framedeck.dxf --out /path/new-stage2-evidence
+```
+
+Сценарий записывает SHA, версии инструментов, суммы обоих оригиналов,
+логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Ubuntu CI сохраняет только
+JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headless-Evidence. Отсутствие
+обязательного сигнала, несовпадение оригинала, изменение ревизии или сбой шага
+считаются ошибкой. `passed-headless` не заменяет нативные тесты Windows и
+ручную приёмку; результаты связываются с той же ревизией.
+
 ## Недостающий корпус B3 и сквозные проверки
 
 - Первое пополнение: оригинал [LattePanda `stand.dxf`](https://github.com/LattePandaTeam/LattePanda-3D-Models/blob/c93874329a17156a4c1616c4c20d4cc66350439c/stand.dxf),

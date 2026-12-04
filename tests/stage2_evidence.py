@@ -1,0 +1,109 @@
+"""Reproduce headless DXF gates on one revision; never grants Stage 2 acceptance."""
+import argparse
+import hashlib
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+PINNED = {
+    "AI_CUTPRO_LATTEPANDA_DXF": "fd5be4252689db2af6fb8b34a0626426630f46ece09aece11ed3f6e71120cf12",
+    "AI_CUTPRO_FRAMEDECK_DXF": "8e72f681e41135822d6205796ee2198ca961098832675ad400cbaab7cd255eb9",
+}
+CORE_MARKERS = (
+    "DXF units metadata PASS", "DXF foreign signature PASS", "DXF confirmed prefix PASS",
+    "DXF omitted entity location PASS", "DXF diagnostic search PASS",
+    "DXF duplicate repair export PASS", "DXF circular edit diagnostics PASS",
+    "DXF embedded assignment conflict PASS", "LattePanda original R2013 PASS",
+    "Framedeck original R14 PASS",
+)
+
+
+def capture(*cmd):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True, encoding="utf-8").strip()
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def revision():
+    if capture("git", "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("Tracked files differ from the candidate revision")
+    return capture("git", "rev-parse", "HEAD")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lattepanda", required=True, type=Path)
+    parser.add_argument("--framedeck", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path, help="New directory outside the checkout")
+    parser.add_argument("--dotnet", default="dotnet")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    if out == ROOT or ROOT in out.parents:
+        parser.error("--out must be outside the checkout")
+    dotnet = shutil.which(args.dotnet)
+    if not dotnet:
+        parser.error(".NET SDK executable not found")
+    dotnet = str(Path(dotnet).resolve())
+    sources = dict(zip(PINNED, (args.lattepanda.resolve(), args.framedeck.resolve())))
+    out.mkdir(parents=True, exist_ok=False)
+    report = {"schema": 1, "scope": "headless only; no native Windows, manual or equipment acceptance",
+              "result": "failed", "steps": {}}
+    fixtures = str(out / "generated")
+    env = dict(os.environ, AI_CUTPRO_CI_DXF_DIR=fixtures, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+    env.update({key: str(path) for key, path in sources.items()})
+
+    def run(label, cmd, markers=()):
+        log = out / (label + ".log")
+        with log.open("wb") as stream:
+            result = subprocess.run(cmd, cwd=ROOT, env=env, stdout=stream, stderr=subprocess.STDOUT)
+        output = log.read_text(encoding="utf-8", errors="replace")
+        missing = [marker for marker in markers if marker not in output]
+        report["steps"][label] = {"exit_code": result.returncode, "log": log.name,
+                                  "sha256": sha256(log), "missing_markers": missing}
+        if result.returncode or missing:
+            raise ValueError(f"{label} failed; see {log} (missing markers: {missing})")
+        print(f"{label}: PASS", flush=True)
+
+    try:
+        report["sha"] = revision()
+        report["environment"] = {"platform": platform.platform(), "python": platform.python_version(),
+                                 "dotnet": capture(dotnet, "--version"), "ezdxf": version("ezdxf"),
+                                 "shapely": version("shapely")}
+        report["original_sha256"] = before = {key: sha256(path) for key, path in sources.items()}
+        if before != PINNED:
+            raise ValueError("External originals do not match the pinned SHA-256")
+        run("release", [dotnet, "build", "src/AICutPro.App/AICutPro.App.csproj", "-c", "Release"])
+        run("core", [dotnet, "run", "--project", "tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj",
+                     "-c", "Release"], CORE_MARKERS)
+        external = [sys.executable, "tests/external_dxf_check.py", fixtures]
+        run("external-default", external, ("independent ezdxf PASS",))
+        run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
+                                              "0.0000002", "--containment-mm", "0.00002"], ("independent ezdxf PASS",))
+        run("external-geos", [sys.executable, "tests/external_geos_check.py", fixtures],
+            ("GEOS/Shapely independent preview PASS",))
+        run("external-corpus", [sys.executable, "tests/external_corpus_audit.py"],
+            ("LattePanda independent topology PASS", "Framedeck independent topology PASS"))
+        if revision() != report["sha"]:
+            raise ValueError("Candidate revision changed during verification")
+        report["originals_unchanged"] = before == {key: sha256(path) for key, path in sources.items()}
+        if not report["originals_unchanged"]:
+            raise ValueError("An external original changed during verification")
+        report["result"] = "passed-headless"
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        report["error"] = str(error)
+        print(error, file=sys.stderr)
+    finally:
+        (out / "evidence.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return 0 if report["result"] == "passed-headless" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
