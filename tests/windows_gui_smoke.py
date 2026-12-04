@@ -2131,6 +2131,54 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
                 choose_dxf(project_windows, wait_for, action + " рабочий проект AI CutPro",
                            path, "{ESC}" if cancel else "{ENTER}")
 
+            wait_for(lambda: named(window, "Технологические линии (предпросмотр)"),
+                     "open editor for explicit mixed interval assignment").iface_invoke.Invoke()
+            assignment_editor = wait_for(lambda: next((w for w in project_windows()
+                if "Технологические линии" in w.window_text()), None), "assignment editor")
+            wait_for(lambda: named(assignment_editor, "Выбрать первую импортированную DXF-кривую"),
+                     "select ARC").iface_invoke.Invoke()
+            wait_for(lambda: named(assignment_editor, "Снять назначение смешанной цепочки"),
+                     "remove previous annotation").iface_invoke.Invoke()
+            wait_for(lambda: any("Смешанных цепочек осталось: 0" in t.window_text()
+                                 for t in assignment_editor.descendants(control_type="Text")),
+                     "existing stripe removed")
+            wait_for(lambda: named(assignment_editor, "Настроить экранные интервалы смешанной цепочки"),
+                     "open stripe ruler").iface_invoke.Invoke()
+            stripe = wait_for(lambda: next((w for w in project_windows() +
+                assignment_editor.descendants(control_type="Window")
+                if w.window_text() == "AI CutPro | Экранные интервалы DXF" and w.is_visible()), None), "native stripe controls")
+            def stripe_edit(automation_id, value):
+                box = wait_for(lambda: next((e for e in stripe.descendants(control_type="Edit")
+                    if e.element_info.automation_id == automation_id), None), automation_id)
+                box.iface_value.SetValue(value)
+                wait_for(lambda: box.iface_value.CurrentValue == value, automation_id + " updated")
+
+            stripe_edit("DxfStripeMarkMm", "0")
+            wait_for(lambda: any("Настройка отклонена:" in t.window_text()
+                                 for t in stripe.descendants(control_type="Text")), "invalid zero length")
+            if wait_for(lambda: named(stripe, "Применить экранную аннотацию"),
+                        "disabled apply control").is_enabled():
+                raise RuntimeError("Zero-mark pattern incorrectly enabled user acceptance")
+            stripe_edit("DxfStripeMarkMm", "17")
+            stripe_edit("DxfStripeBlankMm", "11")
+            checkbox = wait_for(lambda: next((c for c in stripe.descendants(control_type="CheckBox")
+                if c.element_info.automation_id == "DxfStripeBeginBlank"), None), "blank-first phase")
+            checkbox.iface_toggle.Toggle()
+            wait_for(lambda: any("Экранные интервалы: 9." in t.window_text() and "Сначала пауза." in t.window_text()
+                                 for t in stripe.descendants(control_type="Text")), "nine displayed intervals")
+            def both_stripe_colors():
+                colors = stripe.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000) or []
+                counts = {rgb: count for count, rgb in colors}
+                return min(counts.get((50, 203, 172), 0), counts.get((180, 187, 199), 0)) >= 60
+            wait_for(both_stripe_colors, "both visible colors on the ruler")
+            wait_for(lambda: named(stripe, "Применить экранную аннотацию"), "apply valid intervals").iface_invoke.Invoke()
+            wait_for(lambda: any("Назначена смешанная цепочка. Всего: 1." in t.window_text() and
+                                 "Экранные интервалы: 9" in t.window_text()
+                                 for t in assignment_editor.descendants(control_type="Text")), "explicit assignment")
+            assignment_editor.close()
+            status("Назначения DXF сохранены в текущем проекте")
+            print("GUI mixed DXF stripe ruler PASS: invalid lengths blocked, two colors, explicit assignment")
+
             use_project_picker(save=True, cancel=True)
             if target.exists():
                 raise RuntimeError("Cancel produced an embedded project file")

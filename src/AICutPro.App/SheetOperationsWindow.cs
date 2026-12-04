@@ -264,6 +264,9 @@ public sealed class SheetOperationsWindow : Window
         var assignMixed = new Button { Content = "Назначить смешанную цепочку (предпросмотр)" };
         assignMixed.Click += (_, _) => AssignMixedChain();
         root.Children.Add(assignMixed);
+        var editMixedPattern = new Button { Content = "Настроить экранные интервалы смешанной цепочки" };
+        editMixedPattern.Click += async (_, _) => await ConfigureMixedPatternAsync();
+        root.Children.Add(editMixedPattern);
         var removeMixed = new Button { Content = "Снять назначение смешанной цепочки" };
         removeMixed.Click += (_, _) => RemoveMixedChain();
         root.Children.Add(removeMixed);
@@ -809,6 +812,12 @@ public sealed class SheetOperationsWindow : Window
             pattern = new(mark, blank, _chainFirstPhase.SelectedIndex == 1);
         }
         var annotation = new SheetMixedChainAnnotation(index, kind, processing, pattern);
+        CommitMixedAnnotation(annotation);
+    }
+
+    private void CommitMixedAnnotation(SheetMixedChainAnnotation annotation)
+    {
+        var pattern = annotation.DisplayPattern;
         var result = SheetMixedChainAssignmentRegister.Validate(
             annotation, _allDxfShapes, _sheet);
         if (result.IsValid && result.SourceIndices.Any(sourceIndex =>
@@ -839,6 +848,37 @@ public sealed class SheetOperationsWindow : Window
               "Это только аннотация предпросмотра без CAM." +
               (pattern is null ? "" : " " + DescribeMixedPattern(pattern, result.LengthMm))
             : "Смешанная цепочка отклонена: " + string.Join("; ", result.Issues);
+    }
+
+    private async Task ConfigureMixedPatternAsync()
+    {
+        var selected = SelectedCurveShapeIndex();
+        if (selected < 0)
+        {
+            _status.Text = "Выберите исходную DXF-кривую.";
+            return;
+        }
+        var preview = MixedOpenChainAssembler.Assemble(_allDxfShapes, selected, _sheet);
+        if (!preview.IsValid)
+        {
+            _status.Text = "Смешанная цепочка отклонена: " + string.Join("; ", preview.Issues);
+            return;
+        }
+        _mixedAssignments.TryGet(selected, out var saved);
+        var modal = new DxfDisplayStripeWindow(preview.LengthMm, saved?.DisplayPattern);
+        var pattern = await modal.ShowDialog<DxfDisplayStripePattern?>(this);
+        if (pattern is null)
+        {
+            _status.Text = "Настройка экранных интервалов отменена.";
+            return;
+        }
+        if (selected != SelectedCurveShapeIndex())
+        {
+            _status.Text = "Источник изменился. Откройте настройки заново.";
+            return;
+        }
+        CommitMixedAnnotation(new(selected, SheetOperationKind.PerforatedCut,
+            SheetLineProcessingMode.PerforatedThroughCut, pattern));
     }
 
     private void RemoveMixedChain()
