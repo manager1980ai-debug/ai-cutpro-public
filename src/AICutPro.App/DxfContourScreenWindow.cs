@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Automation.Peers;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -254,24 +255,62 @@ public sealed class DxfContourScreenWindow : Window
             Array.FindIndex(copies, copy => copy.Number == current.Value), Margin = new Thickness(0, 8) };
         Avalonia.Automation.AutomationProperties.SetAutomationId(list, "DxfPlacementList");
         Avalonia.Automation.AutomationProperties.SetName(list, "Размещения на экранном листе");
-        var choose = new Button { Content = "Выбрать копию", IsEnabled = list.SelectedIndex >= 0 };
+        var selectedLabel = new TextBlock { Margin = new Thickness(0, 0, 0, 8) };
+        var choose = new Button { Content = "Выбрать копию" };
         var cancel = new Button { Content = "Отмена" };
+        var footer = new StackPanel();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        footer.Children.Add(selectedLabel);
+        footer.Children.Add(buttons);
         buttons.Children.Add(choose);
         buttons.Children.Add(cancel);
-        list.SelectionChanged += (_, _) => choose.IsEnabled = list.SelectedIndex >= 0;
-        choose.Click += (_, _) =>
+
+        void RefreshChoice()
         {
-            if (list.SelectedIndex is var index && index >= 0 && index < copies.Length)
-                dialog.Close(copies[index].Number);
-        };
-        cancel.Click += (_, _) => dialog.Close();
-        dialog.Opened += (_, _) => list.Focus();
+            var index = list.SelectedIndex;
+            choose.IsEnabled = index >= 0 && index < copies.Length;
+            selectedLabel.Text = choose.IsEnabled ? $"Выбрано размещение №{copies[index].Number}." : "Копия не выбрана.";
+        }
+        void Confirm()
+        {
+            var index = list.SelectedIndex;
+            if (index >= 0 && index < copies.Length) dialog.Close(copies[index].Number);
+        }
+        list.SelectionChanged += (_, _) => RefreshChoice();
+        choose.Click += (_, _) => Confirm();
+        cancel.Click += (_, _) => dialog.Close(0);
+        // Keep navigation explicit even when the native window gives initial
+        // focus to a dialog button instead of a generated ListBox item.
+        dialog.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                dialog.Close(0);
+                return;
+            }
+            if (copies.Length == 0) return;
+            var index = e.Key switch
+            {
+                Key.Home => 0,
+                Key.End => copies.Length - 1,
+                Key.Down => Math.Min(list.SelectedIndex + 1, copies.Length - 1),
+                Key.Up => Math.Max(list.SelectedIndex - 1, 0),
+                _ => -1
+            };
+            if (index < 0) return;
+            e.Handled = true;
+            list.SelectedIndex = index;
+            list.ScrollIntoView(index);
+        }, RoutingStrategies.Tunnel);
+        dialog.Opened += (_, _) => Dispatcher.UIThread.Post(() => list.Focus(), DispatcherPriority.Input);
         Grid.SetRow(list, 1);
-        Grid.SetRow(buttons, 2);
-        foreach (var control in new Control[] { hint, list, buttons }) body.Children.Add(control);
+        Grid.SetRow(footer, 2);
+        foreach (var control in new Control[] { hint, list, footer }) body.Children.Add(control);
         dialog.Content = body;
-        return await dialog.ShowDialog<int?>(this);
+        RefreshChoice();
+        var selected = await dialog.ShowDialog<int>(this);
+        return selected > 0 ? selected : null;
     }
 
     private async System.Threading.Tasks.Task ShowDiameterDetailsAsync(

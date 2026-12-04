@@ -1148,7 +1148,9 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                         listing = wait(lambda: next((c for c in picker.descendants()
                                        if c.element_info.automation_id == "DxfPlacementList"), None),
                                        "keyboard placement list")
-                        listing.type_keys("{HOME}{DOWN}", set_foreground=True)
+                        status(picker, "Выбрано размещение №1.")
+                        listing.type_keys("{HOME}{DOWN}", pause=0.15, set_foreground=True)
+                        status(picker, "Выбрано размещение №2.")
                         click(picker, "Выбрать копию")
                     else:
                         mouse.click(coords=(round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
