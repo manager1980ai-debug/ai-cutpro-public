@@ -94,6 +94,22 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --metadata-native
+      - name: Prepare manual Stage 2 kit for this Windows candidate
+        if: matrix.os == 'windows-latest'
+        run: >-
+          python tests/stage2_manual_kit.py
+          --candidate "${{ github.sha }}"
+          --fixtures external-dxf-fixtures
+          --preview-exe dist/AI-CutPro-Windows-Preview/AICutPro.App.exe
+          --out dist/AI-CutPro-Stage2-Manual-Kit
+      - name: Upload Stage 2 manual kit without external originals
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: AI-CutPro-Stage2-Manual-Kit
+          path: dist/AI-CutPro-Stage2-Manual-Kit/
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload GUI smoke screenshot if available
         if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4

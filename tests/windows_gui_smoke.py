@@ -1094,12 +1094,9 @@ def probe_foreign_dxf_file(executable, metadata=False):
     source = directory / "renamed-pdf.dxf"
     payload = b"%PDF-1.7\n% not a DXF\n"
     if metadata:
+        from stage2_manual_kit import metadata_bytes
         source = directory / "metadata-review.dxf"
-        lines = ["0","SECTION","2","HEADER","9","$ACADVER","1","AC9999",
-                 "9","$DWGCODEPAGE","3","ANSI_1251","9","$INSUNITS","70","4","0","ENDSEC",
-                 "0","SECTION","2","ENTITIES","0","CIRCLE","8","Деталь","10","100","20","100",
-                 "40","20","0","ENDSEC","0","EOF",""]
-        payload = ("\ufeff" + "\n".join(lines)).encode("utf-16-le")
+        payload = metadata_bytes()
     source.write_bytes(payload)
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
 
