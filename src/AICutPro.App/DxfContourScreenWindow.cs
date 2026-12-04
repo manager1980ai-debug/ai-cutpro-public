@@ -227,6 +227,43 @@ public sealed class DxfContourScreenWindow : Window
                 }
             };
             commands.Children.Add(export);
+            var snapshot = new Button { Content = "Сохранить снимок PNG", Margin = close.Margin };
+            snapshot.Click += async (_, _) =>
+            {
+                if (!snapshot.IsEnabled) return;
+                snapshot.IsEnabled = false;
+                exportStatus.IsVisible = false;
+                try
+                {
+                    var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                    {
+                        Title = "Сохранить снимок экранной раскладки",
+                        SuggestedFileName = "AICutPro-screen-layout.png",
+                        DefaultExtension = "png",
+                        FileTypeChoices = [new FilePickerFileType("Изображение PNG") { Patterns = ["*.png"] }]
+                    });
+                    if (target is null)
+                    {
+                        exportStatus.Text = "Сохранение снимка отменено.";
+                        return;
+                    }
+                    var path = target.TryGetLocalPath() ??
+                        throw new System.IO.IOException("Выберите локальный файл .png.");
+                    await System.Threading.Tasks.Task.Run(() => DxfScreenLayoutPng.SaveNew(path, preview, sheet));
+                    exportStatus.Text = "Снимок раскладки сохранён: " + System.IO.Path.GetFileName(path);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                    or ArgumentException or NotSupportedException)
+                {
+                    exportStatus.Text = "Снимок не сохранён. Выберите новое имя .png. " + ex.Message;
+                }
+                finally
+                {
+                    exportStatus.IsVisible = true;
+                    snapshot.IsEnabled = true;
+                }
+            };
+            commands.Children.Add(snapshot);
         }
         Grid.SetRow(commands, 2);
         body.Children.Add(commands);

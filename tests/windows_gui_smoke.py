@@ -1159,7 +1159,44 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                     if number == 2:
                         print("GUI original DXF copy keyboard PASS: cancel preserves old selection and keyboard selects copy 2")
                     click(screen, "Показать только эту копию")
-                    status(screen, f"Только размещение №{number}: {rings} из 40 колец на листе.")
+                    focus_status = f"Только размещение №{number}: {rings} из 40 колец на листе."
+                    status(screen, focus_status)
+                    if number == 1:
+                        from PIL import Image
+
+                        snapshot = directory / "three-dxf-layout-view.png"
+                        if snapshot.exists():
+                            raise RuntimeError("Unexpected pre-existing GUI image destination")
+                        title = "Сохранить снимок экранной раскладки"
+                        click(screen, "Сохранить снимок PNG")
+                        choose_dxf(windows, wait, title, snapshot, key="{ESC}")
+                        status(screen, "Сохранение снимка отменено.")
+                        if snapshot.exists():
+                            raise RuntimeError("Cancelling the image created a file")
+                        click(screen, "Сохранить снимок PNG")
+                        choose_dxf(windows, wait, title, snapshot)
+                        status(screen, "Снимок раскладки сохранён:")
+                        status(screen, focus_status)
+                        if list(directory.glob(".aicutpro-screen-*.tmp")):
+                            raise RuntimeError("Saving PNG left a temporary file")
+                        with Image.open(snapshot) as image:
+                            if image.format != "PNG" or image.size != (1200, 820):
+                                raise RuntimeError("Screen snapshot is not the expected bounded PNG")
+                            rgb = image.convert("RGB")
+                            scale_png = min(1088 / 790, 600 / 450)
+                            left_png = (1200 - 790 * scale_png) / 2
+                            top_png = 137 + (600 - 450 * scale_png) / 2
+                            for copy in audit["CopyLayout"]["Copies"]:
+                                crop = rgb.crop((round(left_png + copy["MinX"] * scale_png) - 2,
+                                                 round(top_png + (450 - copy["MaxY"]) * scale_png) - 2,
+                                                 round(left_png + copy["MaxX"] * scale_png) + 2,
+                                                 round(top_png + (450 - copy["MinY"]) * scale_png) + 2))
+                                pixels = list(crop.getdata())
+                                if not any(r < 130 and g > 170 and b > 195 for r, g, b in pixels):
+                                    raise RuntimeError(f"No material ring in PNG for copy {copy['Number']}")
+                                if not any(r > 185 and 90 < g < 185 and b > 145 for r, g, b in pixels):
+                                    raise RuntimeError(f"No cutout in PNG for copy {copy['Number']}")
+                        print("GUI original DXF layout PNG PASS: cancel, whole sheet while focused, three material and cutout regions")
                     click(screen, "Вернуть всю раскладку")
                     status(screen, "На экране: 40 из 40 колец.")
                 click(screen, "Закрыть контуры")
