@@ -514,6 +514,33 @@ def verify_identity_arc_ocs():
     print(f"{name}: independent explicit ARC OCS PASS; closed semicircle, area delta {delta:.8f} mm²")
 
 
+def verify_dxf_layout_separation():
+    from ezdxf.lldxf.tagger import ascii_tags_loader
+
+    audit_dir = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    for version in ("r12", "r2000", "r2018"):
+        name = f"{version}-model-and-paper.dxf"
+        path = ROOT / "layout" / name
+        drawing = ezdxf.readfile(path)
+        model, = drawing.modelspace()
+        paper = tuple(drawing.layout())
+        assert model.dxftype() == "CIRCLE"
+        assert sorted(entity.dxftype() for entity in paper) == ["CIRCLE", "POLYLINE"]
+        with path.open(encoding="ascii") as source:
+            tags = list(ascii_tags_loader(source))
+        start = next(i for i, t in enumerate(tags) if t.code == 2 and t.value == "ENTITIES")
+        end = next(i for i in range(start, len(tags)) if tags[i].code == 0 and tags[i].value == "ENDSEC")
+        starts = [i for i in range(start, end) if tags[i].code == 0] + [end]
+        flags = [(tags[i].value, [int(t.value) for t in tags[i:j] if t.code == 67])
+                 for i, j in zip(starts, starts[1:]) if tags[i].value not in ("VERTEX", "SEQEND")]
+        assert flags == [("CIRCLE", []), ("CIRCLE", [1]), ("POLYLINE", [1])]
+        observed = json.loads((audit_dir / (name + ".layout.json")).read_text(encoding="utf-8-sig"))
+        assert observed["Circle"] == [model.dxf.center.x, model.dxf.center.y, model.dxf.radius]
+        assert observed["PreviewEntities"] == 1 and observed["SkippedEntities"] == len(paper)
+        assert observed["DiagnosticOnly"]
+        print(f"{name}: independent DXF layout PASS; 1 model entity, 2 paper entities omitted")
+
+
 if __name__ == "__main__":
     verify_external_examples()
     verify_manufacturing_examples()
@@ -524,3 +551,4 @@ if __name__ == "__main__":
     verify_multilingual_modern_exports()
     verify_independent_unit_profiles()
     verify_identity_arc_ocs()
+    verify_dxf_layout_separation()

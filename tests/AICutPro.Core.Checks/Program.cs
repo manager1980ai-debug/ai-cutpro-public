@@ -1769,6 +1769,57 @@ foreach (var nonIdentityOcs in new string[][]
     }
 }
 
+// Independent exports must not mix a layout's circle/polyline with the part.
+foreach (var (version, units) in new (string, int?)[]
+{
+    ("r12", null), ("r2000", 4), ("r2018", 4)
+})
+{
+    var name = version + "-model-and-paper.dxf";
+    var layoutDoc = DxfFileReader.Read(File.ReadAllBytes(Path.Combine("tests", "fixtures", "layout", name))).Document;
+    var circle = layoutDoc.Shapes.OfType<DxfCircle>().Single();
+    Assert(layoutDoc.InsUnits == units && layoutDoc.Shapes.Count == 1 &&
+           circle is { Center: { X: 20, Y: 20 }, Radius: 10 } &&
+           layoutDoc.ReadAudit is { PreviewEntities: 1, SkippedEntities: 2, StructureUncertain: false, DiagnosticOnly: true } &&
+           layoutDoc.Warnings.Count(w => w.Contains("Paper-space entity")) == 2 &&
+           GeometryPreflight.Inspect(layoutDoc, new Sheet(100, 100)).Status == GeometryPreflightStatus.Rejected,
+           $"{name}: paper-space circle and whole polyline omitted and counted; mixed file remains diagnostic");
+    var auditDir = Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR");
+    if (!string.IsNullOrWhiteSpace(auditDir))
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, name + ".layout.json"), JsonSerializer.Serialize(
+            new { Circle = new[] { circle.Center.X, circle.Center.Y, circle.Radius },
+                  layoutDoc.ReadAudit!.PreviewEntities, layoutDoc.ReadAudit.SkippedEntities,
+                  layoutDoc.ReadAudit.DiagnosticOnly }));
+    }
+}
+foreach (var (groups, expectedModel, uncertain) in new (string[], bool, bool)[]
+{
+    ([], true, false), (["67","0"], true, false), (["410","Model"], true, false),
+    (["67","0","410","Model"], true, false),
+    (["67","1"], false, false), (["410","Sheet A"], false, false),
+    (["67","1","410","Sheet A"], false, false),
+    (["67","0","410","Sheet A"], false, true), (["67","1","410","Model"], false, true),
+    (["67","0","67","0"], false, true), (["410","Model","410","Model"], false, true),
+    (["67","2"], false, true), (["67","-1"], false, true), (["67","0.0"], false, true),
+    (["410",""], false, true)
+})
+{
+    var observed = DxfReader.Parse(SafeEntityDxf(
+        ["0","CIRCLE","8","MODEL","10","20","20","20","40","10", ..groups]));
+    Assert(observed.Shapes.Count == (expectedModel ? 1 : 0) &&
+           observed.ReadAudit is { } layoutAudit && layoutAudit.StructureUncertain == uncertain &&
+           layoutAudit.SkippedEntities == (expectedModel ? 0 : 1),
+           $"DXF layout classification: {string.Join(" ", groups)}");
+}
+var conflictingLayoutVertex = DxfReader.Parse(SafeEntityDxf(
+    ["0","POLYLINE","8","MODEL","70","1","0","VERTEX","8","MODEL","10","5","20","5",
+     "0","VERTEX","8","MODEL","67","1","10","5","20","10","0","SEQEND"]));
+Assert(conflictingLayoutVertex.Shapes.Count == 0 &&
+       conflictingLayoutVertex.Warnings.Any(w => w.Contains("paper-space VERTEX")),
+       "A model-space legacy POLYLINE cannot take vertices from paper space");
+
 // Original R14 manufacturing files with signed bulges and explicit +Z circles.
 foreach (var (name, circles, curved, straight, parts, holes, expected) in new[]
 {

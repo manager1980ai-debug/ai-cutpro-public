@@ -73,6 +73,30 @@ public static class DxfReader
         return result;
     }
 
+    // DXF group 67: omitted/0 means model space; 1 means paper space.
+    // 410, when present, names the layout. Refuse conflicting or duplicate
+    // metadata rather than interpreting paper geometry as a model part.
+    private static bool IsPaperSpace(IReadOnlyList<Pair> fields)
+    {
+        var flag = Integer(fields, 67, -1);
+        var hasFlag = fields.Any(p => p.Code == 67);
+        if (hasFlag && flag is not (0 or 1))
+            throw new FormatException("Invalid DXF layout flag (group 67).");
+        string? layout = null;
+        foreach (var p in fields)
+        {
+            if (p.Code != 410) continue;
+            if (layout is not null || p.Value.Length == 0)
+                throw new FormatException("Duplicate or empty DXF layout name (group 410).");
+            layout = p.Value;
+        }
+        if (layout is null) return flag == 1;
+        var paper = !layout.Equals("Model", StringComparison.OrdinalIgnoreCase);
+        if (hasFlag && paper != (flag == 1))
+            throw new FormatException("Conflicting DXF layout metadata (groups 67 and 410).");
+        return paper;
+    }
+
     public static DxfImportResult Parse(string asciiDxf)
     {
         ArgumentNullException.ThrowIfNull(asciiDxf);
@@ -185,6 +209,38 @@ public static class DxfReader
                 continue;
             }
             encounteredEntities++;
+            bool excludeFromModel;
+            try
+            {
+                excludeFromModel = IsPaperSpace(fields);
+                if (excludeFromModel && warnings.Count < 100)
+                    warnings.Add($"Paper-space entity {type} excluded from DXF model geometry.");
+            }
+            catch (FormatException ex)
+            {
+                excludeFromModel = true;
+                StructureWarning($"Entity {type} skipped: {ex.Message}");
+            }
+            if (excludeFromModel)
+            {
+                // Consume paper-space POLYLINE children as part of the one
+                // skipped parent, never expose them as model-space vertices.
+                if (type == "POLYLINE")
+                {
+                    bool ended = false;
+                    while (i < pairs.Count && pairs[i].Code == 0)
+                    {
+                        var child = pairs[i].Value.ToUpperInvariant();
+                        if (child is not ("VERTEX" or "SEQEND")) break;
+                        i++;
+                        while (i < pairs.Count && pairs[i].Code != 0) i++;
+                        if (child == "SEQEND") { ended = true; break; }
+                    }
+                    if (!ended)
+                        StructureWarning("Excluded DXF POLYLINE has no SEQEND terminator.");
+                }
+                continue;
+            }
             // Legacy R12 POLYLINE consists of a header followed by VERTEX
             // entities and a mandatory SEQEND terminator. Fail closed on
             // 3D, fitted, mesh and polyface variants.
@@ -208,7 +264,11 @@ public static class DxfReader
                         if (itemType=="SEQEND")
                         {
                             i++;
-                            while(i<pairs.Count && pairs[i].Code!=0)i++;
+                            var terminatorFields = new List<Pair>();
+                            while(i<pairs.Count && pairs[i].Code!=0)
+                                terminatorFields.Add(pairs[i++]);
+                            if (IsPaperSpace(terminatorFields))
+                                throw new FormatException("Model-space POLYLINE has a paper-space SEQEND.");
                             terminated=true;
                             break;
                         }
@@ -217,6 +277,8 @@ public static class DxfReader
                         var vertexFields=new List<Pair>();
                         while(i<pairs.Count && pairs[i].Code!=0)
                             vertexFields.Add(pairs[i++]);
+                        if (IsPaperSpace(vertexFields))
+                            throw new FormatException("Model-space POLYLINE has a paper-space VERTEX.");
                         if (vertexFields.Any(x=>x.Code is 30 or 39 or 40 or 41 &&
                                                 Math.Abs(Number(x))>1e-12) ||
                             vertexFields.Any(x=>x.Code is 210 or 220 or 230) ||
