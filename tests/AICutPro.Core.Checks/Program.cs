@@ -1144,6 +1144,40 @@ Assert(!VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), double.E
 
 Console.WriteLine("DXF virtual contour preview PASS: complete read, separate rings, analytic lengths and fail-closed bounds");
 
+var fourCopies = DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 4);
+Assert(fourCopies.IsReadyForDisplay && !fourCopies.CanStartMachine &&
+       fourCopies.CopyLayout is { MarginAndGapMm: 5 } copyGrid &&
+       copyGrid.Copies.SequenceEqual(new DxfDisplayCopy[]
+       {
+           new(1, 5, 5, 85, 65), new(2, 90, 5, 170, 65),
+           new(3, 5, 70, 85, 130), new(4, 90, 70, 170, 130)
+       }) &&
+       fourCopies.Frames.Count == 8 &&
+       Math.Abs(fourCopies.NetAreaMm2 - 4 * screenPreview.NetAreaMm2) < 1e-8,
+       "Four source copies fit in two rows with verified analytic envelopes and gaps");
+foreach (var box in fourCopies.CopyLayout!.Copies)
+{
+    var rings = fourCopies.Frames.Where(f => f.CopyNumber == box.Number).ToArray();
+    Assert(rings is [var hole, var shell] && hole.Depth == 1 && hole.ParentIndex == shell.RingIndex &&
+           shell.Depth == 0 &&
+           rings.Zip(screenPreview.Frames).All(pair => pair.First.LengthMm == pair.Second.LengthMm &&
+               pair.First.Polyline.Zip(pair.Second.Polyline).All(points =>
+                   Math.Abs(points.First.X - (points.Second.X - 10 + box.MinX)) < 1e-9 &&
+                   Math.Abs(points.First.Y - (points.Second.Y - 10 + box.MinY)) < 1e-9)),
+           "Each copy keeps its own parent/hole identity and exact relative screen geometry");
+}
+var refusedLayouts = new[]
+{
+    DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 5),
+    DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(89.99, 135), 1),
+    DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 26),
+    DxfVirtualContourPreview.BuildCopies(badScreenSources[0], new Sheet(175, 135), 2),
+    DxfVirtualContourPreview.BuildCopies(explicitArcScreenDoc, new Sheet(19.99, 100), 1),
+};
+Assert(refusedLayouts.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.CopyLayout is null),
+       "No partial arrangement on count, incomplete input, oversized proposal or analytic ARC overflow");
+Console.WriteLine("DXF display copies PASS: analytic envelope, separate hole ownership, two rows and all-or-nothing refusal");
+
 var virtualArc = VirtualToolpath.Sample(new PreviewPath([quarterCircle], false), 0.01);
 Assert(virtualArc.IsValidForPreview && virtualArc.Points.Count > 2, "Arc preview samples created");
 Assert(Math.Abs(virtualArc.LengthMm - Math.PI * 5) < 1e-8, "Arc uses true circular length");
@@ -2414,6 +2448,17 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: >
         File.WriteAllText(Path.Combine(auditDir, "framedeck-case-j2.json"), JsonSerializer.Serialize(
             new { topo.NetAreaMm2, topo.Rings, DrawingBounds = drawingBounds, TotalLength = totalLength }));
     }
+    var copies = DxfVirtualContourPreview.BuildCopies(doc, new Sheet(85, 67), 4, joinMm);
+    Assert(copies.IsReadyForDisplay && copies.CopyLayout?.Copies.Count == 4 &&
+           copies.Frames.GroupBy(f => f.CopyNumber).All(group =>
+           {
+               var outer = group.Single(f => f.Depth == 0);
+               return group.Count() == 3 && group.Where(f => f.Depth == 1).All(f => f.ParentIndex == outer.RingIndex);
+           }) && Math.Abs(copies.NetAreaMm2 - 4 * topo.NetAreaMm2) < 1e-8 &&
+           !DxfVirtualContourPreview.BuildCopies(doc, new Sheet(85, 67), 5, joinMm).IsReadyForDisplay &&
+           File.ReadAllBytes(casePath).SequenceEqual(original),
+           "Framedeck original: four isolated copies with two owned holes each, fifth refused, unchanged source");
+    Console.WriteLine("Framedeck display copies PASS: mixed LINE/ARC outer rings and two CIRCLE holes per copy");
     Console.WriteLine("Framedeck original R14 PASS: 6 LINE, 2 ARC, 2 CIRCLE; 1 outer ring and 2 holes");
 }
 

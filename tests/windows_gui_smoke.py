@@ -777,6 +777,21 @@ def probe_dxf_contour_screen(executable):
         print("GUI DXF display playback PASS: visible step, completion and no commands")
         click(screen, "Закрыть контуры")
         await_value(lambda: not find_window("Экранные контуры DXF"), "snapshot closed")
+        click(main, "Разместить копии DXF (экран)")
+        screen = await_value(lambda: find_window("Экранные контуры DXF"), "copy layout window")
+        status(screen, "Копий чертежа: 2. Поля и зазоры 5 мм.")
+        status(screen, "Материальные контуры: 2; вырезы: 2.")
+        status(screen, "На экране: 4 из 4 колец.")
+        def drawn_copy_holes():
+            shot = screen.capture_as_image().convert("RGB")
+            midpoint = shot.width // 2
+            def has_ring(left, right):
+                colors = shot.crop((left, 0, right, shot.height)).getcolors(maxcolors=2_000_000) or []
+                return any(rgb == (247, 126, 187) and count >= 20 for count, rgb in colors)
+            return has_ring(0, midpoint) and has_ring(midpoint, shot.width)
+        await_value(drawn_copy_holes, "pink hole rendered in each copy")
+        click(screen, "Закрыть контуры")
+        await_value(lambda: not find_window("Экранные контуры DXF"), "copy layout closed")
         width = await_value(lambda: next((box for box in main.descendants(control_type="Edit")
                                          if box.element_info.automation_id == "SheetWidthBox"), None),
                             "sheet width")
@@ -788,6 +803,11 @@ def probe_dxf_contour_screen(executable):
         status(main, "выходит за границы листа")
         if find_window("Экранные контуры DXF") or target.read_bytes() != original:
             raise RuntimeError("Refused preview reused old geometry or changed source DXF")
+        click(main, "Разместить копии DXF (экран)")
+        status(main, "Габариты чертежа с полями не помещаются на листе.")
+        if find_window("Экранные контуры DXF") or target.read_bytes() != original:
+            raise RuntimeError("Copy layout refusal reused a screen or changed the source")
+        print("GUI DXF display copies PASS: two drawn holes, smaller sheet refused, unchanged source")
         print("GUI DXF contour screen PASS: two drawn colors, no commands, smaller sheet refused")
     finally:
         proc.terminate()

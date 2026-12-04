@@ -43,6 +43,13 @@ public sealed class DxfContourScreenWindow : Window
             Text = "Порядок и скорость появления колец относятся только к экрану, не к резке.",
             TextWrapping = TextWrapping.Wrap
         });
+        if (preview.CopyLayout is { } layout)
+            header.Children.Add(new TextBlock
+            {
+                Text = $"Экранная раскладка. Копий чертежа: {layout.Copies.Count}. Поля и зазоры {layout.MarginAndGapMm:0} мм. " +
+                    "Без поворота и оптимизации; это не технологические параметры.",
+                TextWrapping = TextWrapping.Wrap
+            });
         var progress = new TextBlock { TextWrapping = TextWrapping.Wrap };
         header.Children.Add(progress);
         var close = new Button { Content = "Закрыть контуры" };
@@ -126,6 +133,13 @@ public sealed class DxfContourScreenWindow : Window
             context.DrawRectangle(SheetBrush, BorderPen, new Rect(left, top, width, height));
 
             Point Project(PreviewPoint p) => new(left + p.X * scale, top + height - p.Y * scale);
+            if (preview.CopyLayout is { } layout)
+                foreach (var box in layout.Copies)
+                {
+                    var p = Project(new PreviewPoint(box.MinX, box.MaxY));
+                    var q = Project(new PreviewPoint(box.MaxX, box.MinY));
+                    context.DrawRectangle(null, BorderPen, new Rect(p, q));
+                }
             foreach (var frame in preview.Frames.Take(_visibleCount))
             {
                 if (frame.Polyline.Count < 2)

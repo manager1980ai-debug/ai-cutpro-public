@@ -539,7 +539,21 @@ public partial class MainWindow : Window
         StatusText.Text = $"Открыта диагностика DXF: {_dxfDiagnostics.Count} замечаний. CAM и резка запрещены.";
     }
 
-    private async void ShowDxfContourScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private async void ShowDxfContourScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await ShowDxfContourScreenAsync(null);
+
+    private async void ShowDxfCopiesScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (!int.TryParse(DxfDisplayCopiesBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var copies) ||
+            copies is < 1 or > DxfVirtualContourPreview.MaxDisplayCopies)
+        {
+            StatusText.Text = $"Экранная раскладка: укажите число копий от 1 до {DxfVirtualContourPreview.MaxDisplayCopies}.";
+            return;
+        }
+        await ShowDxfContourScreenAsync(copies);
+    }
+
+    private async System.Threading.Tasks.Task ShowDxfContourScreenAsync(int? copies)
     {
         if (_dxfContourScreenBusy)
             return;
@@ -557,13 +571,17 @@ public partial class MainWindow : Window
         var sheet = _workspace.MaterialSheet;
         bool StillCurrent() => ReferenceEquals(document, _dxfPreview) &&
             !ReferenceEquals(document, _dxfContourScreenRejectedDocument) && sheet == _workspace.MaterialSheet &&
-            TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
+            TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance &&
+            (copies is null || (int.TryParse(DxfDisplayCopiesBox.Text, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var activeCopies) && activeCopies == copies));
 
         _dxfContourScreenBusy = true;
         try
         {
             StatusText.Text = "Проверяю экранные контуры DXF.";
-            var result = await System.Threading.Tasks.Task.Run(() => DxfVirtualContourPreview.Build(document, sheet, tolerance));
+            var result = await System.Threading.Tasks.Task.Run(() => copies is { } count
+                ? DxfVirtualContourPreview.BuildCopies(document, sheet, count, tolerance)
+                : DxfVirtualContourPreview.Build(document, sheet, tolerance));
             if (!StillCurrent())
                 return;
             if (!result.IsReadyForDisplay)

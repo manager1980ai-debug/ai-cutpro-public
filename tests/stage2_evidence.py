@@ -21,7 +21,7 @@ CORE_MARKERS = (
     "DXF bilingual diagnostic help PASS", "DXF single LINE crossing location PASS",
     "DXF duplicate repair export PASS", "DXF circular edit diagnostics PASS",
     "DXF embedded assignment conflict PASS", "LattePanda original R2013 PASS",
-    "Framedeck original R14 PASS",
+    "Framedeck original R14 PASS", "DXF display copies PASS", "Framedeck display copies PASS",
 )
 
 
