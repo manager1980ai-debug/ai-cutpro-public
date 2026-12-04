@@ -12,7 +12,7 @@ public sealed record DxfDiagnosticHelp(
 
 public static class DxfDiagnosticCatalog
 {
-    private static readonly IReadOnlyList<DxfDiagnosticHelp> Entries =
+    private static readonly IReadOnlyList<DxfDiagnosticHelp> Entries = Array.AsReadOnly<DxfDiagnosticHelp>(
     [
         new("DXF-1001", "Файл пуст или слишком велик", "Empty or oversized file",
             "Допустимый размер DXF для предпросмотра: от 1 байта до 8 МБ.",
@@ -124,7 +124,7 @@ public static class DxfDiagnosticCatalog
             "An import error does not yet have a more specific diagnostic code.",
             "Сохраните исходный файл и техническое сообщение. Не используйте этот чертёж для резки до проверки.",
             "Keep the original and technical message; do not use the drawing for cutting until verified.", false)
-    ];
+    ]);
 
     public static IReadOnlyList<DxfDiagnosticHelp> All => Entries;
 
@@ -260,7 +260,19 @@ public static class DxfDiagnosticCatalog
             };
             return new(ByCode(code), issue, severity, FirstEntityRecordLine: readIssue.FirstEntityRecordLine);
         }
-        return new(ClassifyGeometry(issue), issue, severity, KnownIssueLayer(issue, document.Shapes));
+        // A user-supplied layer name is evidence about location, not the
+        // geometry message. For example, "Open chain" in the layer label
+        // must never turn an unknown failure into actionable gap guidance.
+        var layer = KnownIssueLayer(issue, document.Shapes);
+        if (layer is not null)
+        {
+            var reason = issue[("Layer ".Length + layer.Length + ": ".Length)..];
+            var help = string.IsNullOrWhiteSpace(reason) ? ByCode("GEO-3099") : ClassifyGeometry(reason);
+            return new(help, issue, severity, layer);
+        }
+        if (issue.StartsWith("Layer ", StringComparison.Ordinal))
+            return new(ByCode("GEO-3099"), issue, severity);
+        return new(ClassifyGeometry(issue), issue, severity);
     }
 
     public static string ExplainGeometryRu(string issue, DxfImportResult? document = null)

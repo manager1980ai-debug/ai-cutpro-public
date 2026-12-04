@@ -80,8 +80,17 @@ Assert(!SheetOperationPlanner.InspectOpenLine(
 // B1.1: the offline diagnostic knowledge base is stable, localised and
 // provides honest in-app guidance without claiming unavailable repair tools.
 var diagnosticCodes = DxfDiagnosticCatalog.All.Select(e => e.Code).ToArray();
+string[] knownDiagnosticCodes =
+[
+    "DXF-1001", "DXF-1002", "DXF-1003", "DXF-1004", "DXF-1005", "DXF-1006",
+    "DXF-1007", "DXF-1008", "DXF-1099", "DXF-2001", "DXF-2002", "DXF-2003",
+    "DXF-2004", "DXF-2005", "DXF-2006", "DXF-2007",
+    "GEO-3001", "GEO-3002", "GEO-3003", "GEO-3004", "GEO-3005", "GEO-3099"
+];
 Assert(diagnosticCodes.Distinct(StringComparer.Ordinal).Count() == diagnosticCodes.Length &&
-       diagnosticCodes.Length >= 5, "DXF diagnostic identifiers unique");
+       knownDiagnosticCodes.All(code => diagnosticCodes.Contains(code, StringComparer.Ordinal)) &&
+       DxfDiagnosticCatalog.All is ICollection<DxfDiagnosticHelp> { IsReadOnly: true },
+       "DXF identifiers unique, existing codes retained and catalogue immutable");
 foreach (var entry in DxfDiagnosticCatalog.All)
     Assert(!string.IsNullOrWhiteSpace(entry.TitleRu) &&
            !string.IsNullOrWhiteSpace(entry.TitleEn) &&
@@ -830,6 +839,57 @@ Assert(brokenPairHelp.Help.AdviceRu.Contains("Диагностика повре�
            .Any(f => f.Help.RepairAvailable),
        "Guidance separates read-only diagnostics and conditional checks from certified repair");
 Console.WriteLine("DXF repair guidance PASS: current diagnostic options, confirmation, and no false repair");
+
+// Whole catalog: end-user RU/EN output must contain the local help, not a
+// generic fallback or words read from an arbitrary layer or group value.
+foreach (var entry in DxfDiagnosticCatalog.All)
+{
+    var finding = new DxfDiagnosticFinding(entry, "UNCLASSIFIED_LOCAL_DETAIL",
+        DxfDiagnosticSeverity.Error);
+    foreach (var english in new[] { false, true })
+    {
+        var report = DxfDiagnosticReport.Format([finding], DxfDiagnosticSeverity.Error, entry.Code, english);
+        Assert(report.Contains(entry.Code, StringComparison.Ordinal) &&
+               report.Contains(english ? entry.TitleEn : entry.TitleRu, StringComparison.Ordinal) &&
+               report.Contains(english ? entry.ExplanationEn : entry.ExplanationRu, StringComparison.Ordinal) &&
+               report.Contains(english ? entry.AdviceEn : entry.AdviceRu, StringComparison.Ordinal) &&
+               report.Contains(english ? finding.RepairGuidanceEn : finding.RepairGuidanceRu, StringComparison.Ordinal) &&
+               report.Contains("UNCLASSIFIED_LOCAL_DETAIL", StringComparison.Ordinal) &&
+               DxfDiagnosticReport.Select([finding], null, "DXF-9999").Length == 0,
+               "Offline UX exposes exact local catalogue guidance: " + entry.Code);
+    }
+}
+foreach (var (reason, code) in new[]
+{
+    ("Unclassified topology problem.", "GEO-3099"),
+    ("Intersection of boundaries.", "GEO-3003"),
+    ("", "GEO-3099"),
+    ("Repeated segment.", "GEO-3002"),
+    ("Open chain in segment graph.", "GEO-3001")
+})
+{
+    var rawIssue = "Layer Duplicate: Open chain: " + reason;
+    var finding = DxfDiagnosticCatalog.CreateDocumentFinding(branchDrawing, rawIssue, DxfDiagnosticSeverity.Error);
+    Assert(finding.Help.Code == code && finding.Layer == "Duplicate: Open chain" &&
+           finding.TechnicalMessage == rawIssue && finding.LocationEn == "Problem coordinates: unknown" &&
+           !finding.Help.RepairAvailable && finding.LinePair is null && finding.LineCrossing is null,
+           "DXF layer is a location only; actual reason determines the stable finding: " + reason);
+}
+var unverifiedLayer = DxfDiagnosticCatalog.CreateDocumentFinding(branchDrawing,
+    "Layer Other open chain: Unclassified topology problem.", DxfDiagnosticSeverity.Error);
+Assert(unverifiedLayer.Help.Code == "GEO-3099" && unverifiedLayer.Layer is null &&
+       unverifiedLayer.RepairGuidanceEn == "Automatic repair is not available." && !branchHistory.CanUndo,
+       "Unverified diagnostic cannot acquire an invented layer, coordinates or repair");
+var degenerateNamedOpen = DxfReader.Parse(SafeEntityDxf(
+    "0", "LINE", "8", "Open chain: Duplicate", "10", "15", "20", "15", "11", "15", "21", "15"));
+var degenerateInspection = MixedContourAssembler.Assemble(degenerateNamedOpen.Shapes);
+var realUnknown = DxfDiagnosticCatalog.CreateDocumentFinding(degenerateNamedOpen,
+    degenerateInspection.Warnings.Single(), DxfDiagnosticSeverity.Error);
+Assert(!degenerateInspection.Complete && realUnknown.Help.Code == "GEO-3099" &&
+       realUnknown.Layer == "Open chain: Duplicate" && !realUnknown.Help.RepairAvailable,
+       "An actual zero-length DXF LINE must not get close-the-gap advice from its layer name");
+Console.WriteLine("DXF offline catalogue contract PASS: stable IDs, RU/EN report and fail-closed guidance");
+
 
 var fullDiagnosticText = DxfDiagnosticReport.Format(reportEntries);
 var filteredDiagnosticText = DxfDiagnosticReport.Format(reportEntries, DxfDiagnosticSeverity.Error);
