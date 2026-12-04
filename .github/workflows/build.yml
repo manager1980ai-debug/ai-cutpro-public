@@ -31,7 +31,7 @@ jobs:
           AI_CUTPRO_LATTEPANDA_DXF: external-dxf-fixtures/input/lattepanda-stand.dxf
           AI_CUTPRO_FRAMEDECK_DXF: external-dxf-fixtures/input/framedeck-case-j2.dxf
       - name: Fetch and verify the external plate-z diagnostic example
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os != 'macos-latest'
         run: python tests/fetch_platez_dxf.py external-dxf-fixtures/input/platez-front.dxf
       - name: Install independent DXF parser
         if: matrix.os == 'ubuntu-latest'
@@ -98,6 +98,13 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --metadata-native
+      - name: Windows native plate-z Open refuses editing and export
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
+        timeout-minutes: 2
+        run: >-
+          python -u tests/windows_gui_smoke.py
+          dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png
+          --platez-native external-dxf-fixtures/input/platez-front.dxf
       - name: Prepare manual Stage 2 kit for this Windows candidate
         if: matrix.os == 'windows-latest'
         run: >-

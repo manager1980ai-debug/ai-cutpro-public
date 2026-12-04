@@ -1085,8 +1085,8 @@ def probe_open_contour_layer(executable):
 
 
 
-def probe_foreign_dxf_file(executable, metadata=False):
-    """The native DXF picker must refuse a renamed file based on its content."""
+def probe_native_dxf_refusal(executable, metadata=False, platez_source=None):
+    """Exercise native DXF Open and the applicable read-only/invalid checks."""
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -1097,7 +1097,16 @@ def probe_foreign_dxf_file(executable, metadata=False):
         from stage2_manual_kit import metadata_bytes
         source = directory / "metadata-review.dxf"
         payload = metadata_bytes()
-    source.write_bytes(payload)
+    if platez_source is not None:
+        from hashlib import sha256
+        from fetch_platez_dxf import SHA256
+
+        source = pathlib.Path(platez_source).resolve()
+        payload = source.read_bytes()
+        if sha256(payload).hexdigest() != SHA256:
+            raise RuntimeError("The plate-z native check requires the pinned original bytes")
+    else:
+        source.write_bytes(payload)
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
 
     def wait_for(check, title):
@@ -1108,7 +1117,7 @@ def probe_foreign_dxf_file(executable, metadata=False):
             if proc.poll() is not None:
                 break
             time.sleep(0.2)
-        raise RuntimeError("Renamed file DXF: " + title)
+        raise RuntimeError("Native DXF refusal check: " + title)
 
     def windows():
         roots = [w for w in Desktop(backend="uia").windows()
@@ -1130,6 +1139,28 @@ def probe_foreign_dxf_file(executable, metadata=False):
                                       if w.window_text().startswith("AI CutPro")), None), "main window")
         click(main, "Открыть DXF (предпросмотр)")
         choose_dxf(windows, wait_for, "Открыть DXF для просмотра", source)
+        if platez_source is not None:
+            status(main, "Объектов для просмотра: 1; пропущено: 6.")
+            click(main, "Добавить круглое отверстие (предпросмотр)")
+            status(main, "Добавление отверстия отклонено:", "только для диагностики")
+            click(main, "Сохранить проверенные контуры DXF")
+            status(main, "Сохранение DXF отклонено:", "Неполный DXF", "только для диагностики")
+            if any(w.window_text() == "Сохранить аналитические DXF-контуры" for w in windows()):
+                raise RuntimeError("plate-z opened a Save picker after refusing export")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            click(main, "Диагностика DXF (все замечания)")
+            report = wait_for(lambda: next((w for w in windows()
+                                          if "Диагностика DXF" in w.window_text()), None), "plate-z report")
+            item = wait_for(lambda: next((row for row in report.descendants(control_type="ListItem")
+                                         if row.window_text().startswith("DXF-2005:")), None), "DXF-2005")
+            item.iface_selection_item.Select()
+            status(report, "Координаты проблемы: не определены",
+                   "проекция на XY не выполнялась")
+            if source.read_bytes() != payload:
+                raise RuntimeError("The plate-z native check changed the pinned input")
+            print("GUI native plate-z diagnostic PASS: preview 1, skipped 6; no edit, Save picker, or Undo")
+            return
         if metadata:
             status(main, "Метаданные DXF: диагностика, не редактируется")
             status(main, "Объектов для просмотра: 1; пропущено: 0.")
@@ -2385,10 +2416,13 @@ def main() -> None:
         probe_single_line_gap(executable, native_roundtrip=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--metadata-native":
-        probe_foreign_dxf_file(executable, metadata=True)
+        probe_native_dxf_refusal(executable, metadata=True)
+        return
+    if len(sys.argv) == 5 and sys.argv[3] == "--platez-native":
+        probe_native_dxf_refusal(executable, platez_source=sys.argv[4])
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--foreign-format-native":
-        probe_foreign_dxf_file(executable)
+        probe_native_dxf_refusal(executable)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--duplicate-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
