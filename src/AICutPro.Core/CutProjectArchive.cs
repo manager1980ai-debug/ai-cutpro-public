@@ -4,7 +4,18 @@ using System.Text;
 namespace AICutPro.Core;
 
 public sealed record CutProjectArchiveEntry(string Id, DateTimeOffset SavedAtUtc, string Name, string Material);
-public sealed record CutProjectArchiveRecent(IReadOnlyList<CutProjectArchiveEntry> Entries, int Unreadable);
+public sealed record CutProjectArchiveRecent(IReadOnlyList<CutProjectArchiveEntry> Entries, int Unreadable)
+{
+    public IReadOnlyList<CutProjectArchiveEntry> Find(string? query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return Entries;
+        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return Entries.Where(entry => terms.All(term =>
+            entry.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+            entry.Material.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+    }
+}
 
 /// <summary>Local independent snapshots of verified project data. No machine state.</summary>
 public sealed class CutProjectArchive(string directory)

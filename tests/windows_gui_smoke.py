@@ -2538,6 +2538,18 @@ def probe_local_project_archive(executable):
         wait(lambda: item(second), second)
         older = wait(lambda: item(first), first)
         older.click_input()
+        search = wait(lambda: next((f for f in archive.descendants(control_type="Edit")
+                                    if f.element_info.automation_id == "ArchiveSearchBox"), None),
+                      "archive search")
+        search.iface_value.SetValue(second.upper())
+        wait(lambda: item(second) and not item(first), "only the second matching project")
+        wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
+                             if b.window_text() == "Открыть копию проекта"), "stale selection disabled")
+        search.iface_value.SetValue("archive-smoke-no-match-" + base)
+        status(archive, "Нет совпадений среди недавних снимков.")
+        search.iface_value.SetValue(first.upper())
+        wait(lambda: item(first) and not item(second), "only the older matching project")
+        item(first).click_input()
         click(archive, "Открыть копию проекта")
         confirmation = wait(lambda: next((w for w in windows()
                                           if "Подтверждение смены проекта" in w.window_text()), None),
@@ -2550,6 +2562,7 @@ def probe_local_project_archive(executable):
         wait(lambda: item(first) and item(second), "both snapshots remain")
         click(archive, "Закрыть архив")
         print("GUI local project archive PASS: Save twice, open older copy, both versions retained")
+        print("GUI local project archive search PASS: case-insensitive, stale selection cleared, no-match and exact copy")
     finally:
         if proc.poll() is None:
             proc.terminate()

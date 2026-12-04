@@ -3079,27 +3079,46 @@ public partial class MainWindow : Window
             var recent = await System.Threading.Tasks.Task.Run(archive.ListRecent);
             var dialog = new Window
             {
-                Title = "AI CutPro | Локальный архив проектов", Width = 620, Height = 410,
+                Title = "AI CutPro | Локальный архив проектов", Width = 620, Height = 470,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
-            var list = new ListBox { Height = 250, ItemsSource = recent.Entries.Select(item =>
-                $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray() };
+            var search = new TextBox { Name = "ArchiveSearchBox", MaxLength = 200,
+                Watermark = "Поиск по названию или материалу" };
+            Avalonia.Automation.AutomationProperties.SetName(search, "Поиск по названию или материалу");
+            Avalonia.Automation.AutomationProperties.SetAutomationId(search, "ArchiveSearchBox");
+            var list = new ListBox { Height = 250 };
+            var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var open = new Button { Content = "Открыть копию проекта", IsEnabled = false };
-            list.SelectionChanged += (_, _) => open.IsEnabled = list.SelectedIndex >= 0;
+            IReadOnlyList<CutProjectArchiveEntry> visible = [];
+            void Refresh()
+            {
+                list.SelectedIndex = -1;
+                open.IsEnabled = false;
+                visible = recent.Find(search.Text);
+                list.ItemsSource = visible.Select(item =>
+                    $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray();
+                var result = recent.Entries.Count == 0 ? "Нет читаемых снимков." :
+                    visible.Count == 0 ? "Нет совпадений среди недавних снимков." :
+                    $"Показано снимков: {visible.Count} из {recent.Entries.Count}.";
+                summary.Text = result + (recent.Unreadable > 0
+                    ? $" Не удалось прочитать: {recent.Unreadable}." : "");
+            }
+            search.TextChanged += (_, _) => Refresh();
+            list.SelectionChanged += (_, _) =>
+                open.IsEnabled = list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
             open.Click += (_, _) =>
             {
-                if (list.SelectedIndex >= 0)
-                    dialog.Close(recent.Entries[list.SelectedIndex]);
+                var index = list.SelectedIndex;
+                if (index >= 0 && index < visible.Count)
+                    dialog.Close(visible[index]);
             };
+            Refresh();
             var close = new Button { Content = "Закрыть архив" };
             close.Click += (_, _) => dialog.Close(null);
             var content = new StackPanel { Spacing = 8, Margin = new Thickness(14) };
-            content.Children.Add(new TextBlock
-            {
-                Text = (recent.Entries.Count == 0 ? "Нет читаемых снимков." : "Последние сохранённые снимки проектов.") +
-                    (recent.Unreadable > 0 ? $" Не удалось прочитать: {recent.Unreadable}." : ""),
-                TextWrapping = TextWrapping.Wrap
-            });
+            content.Children.Add(new TextBlock { Text = "Поиск среди 30 недавних снимков." });
+            content.Children.Add(search);
+            content.Children.Add(summary);
             content.Children.Add(list);
             var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
             actions.Children.Add(open); actions.Children.Add(close);

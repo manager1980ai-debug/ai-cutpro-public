@@ -6724,7 +6724,7 @@ try
     var firstSnapshot = archive.Save(projectWithDxf);
     var firstArchiveFile = Path.Combine(archivePath, firstSnapshot.Id + ".json");
     var firstArchiveBytes = File.ReadAllBytes(firstArchiveFile);
-    var secondSnapshot = archive.Save(renamedProject);
+    var secondSnapshot = archive.Save(renamedProject with { Material = "Тестовый Титан" });
     var laterArchive = new CutProjectArchive(archivePath);
     var recent = laterArchive.ListRecent();
     Assert(firstSnapshot.Id != secondSnapshot.Id && recent.Unreadable == 0 && recent.Entries.Count == 2 &&
@@ -6733,6 +6733,11 @@ try
            laterArchive.Open(secondSnapshot.Id).DxfWorkspace == projectWithDxf.DxfWorkspace &&
            firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
         "Two local archive versions reopen with owned DXF and mappings; saving a second leaves prior bytes intact");
+    Assert(recent.Find("   ").SequenceEqual(recent.Entries) &&
+           recent.Find("тЕсТоВыЙ ТИТАН").Single().Id == secondSnapshot.Id &&
+           recent.Find(renamedProject.Name + "   ТИТАН").Single().Id == secondSnapshot.Id &&
+           recent.Find(secondSnapshot.Id).Count == 0 && recent.Find("нет-совпадений").Count == 0,
+        "Archive search is case-insensitive, matches name and material only, and retains exact snapshot identity");
     try
     {
         archive.Save(projectWithDxf with { ThicknessMm = double.NaN });
