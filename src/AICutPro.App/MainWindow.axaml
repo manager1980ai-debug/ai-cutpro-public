@@ -48,7 +48,7 @@
           </StackPanel>
           <Button Content="Открыть проект (.json)" Click="OpenProjectClicked"/>
           <Button Content="Сохранить проект (.json)" Click="SaveProjectClicked"/>
-          <TextBlock Text="Проект сохраняет параметры деталей и листа. При активном DXF сохранение из этого блока не допускается до интеграции назначений и редактора." Foreground="#9CB3C9" TextWrapping="Wrap"/>
+          <TextBlock Text="JSON хранит параметры проекта. Для совместимого DXF исходник и проверенные назначения сохраняются вместе. Перед сохранением закройте редактор назначений." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <TextBlock Text="Размер стола станка, мм" Foreground="#E8F4FF" FontWeight="Bold"/>
           <TextBox x:Name="TableWidthBox" AutomationProperties.AutomationId="TableWidthBox" Text="4000" Watermark="Ширина стола"/>
           <TextBox x:Name="TableHeightBox" AutomationProperties.AutomationId="TableHeightBox" Text="2000" Watermark="Высота стола"/>

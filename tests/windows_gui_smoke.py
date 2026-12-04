@@ -1537,11 +1537,12 @@ def probe_project_file(executable):
             proc.kill()
 
 
-def probe_embedded_project_file(executable):
+def probe_embedded_project_file(executable, native_roundtrip=False):
     """Real project JSON with native DXF and technology is reopened by Avalonia."""
     fixture = pathlib.Path.cwd() / "external-dxf-fixtures" / "embedded_gui_project.json"
     if not fixture.is_file():
         raise RuntimeError("Verified core project/embedded-DXF fixture was not generated")
+    fixture_bytes = fixture.read_bytes()
     proc = subprocess.Popen([str(executable), "--open-project", str(fixture)],
                             cwd=executable.parent)
     try:
@@ -1714,6 +1715,69 @@ def probe_embedded_project_file(executable):
         status("Назначения DXF сохранены в текущем проекте")
         print("GUI native DXF replacement PASS: picker cancel, reset cancel, confirm, geometry and annotation Undo")
 
+        if native_roundtrip:
+            import json
+            from windows_dxf_picker import choose_dxf
+
+            target = (pathlib.Path.cwd() / "dist" / "b2-mixed-after-undo.json").resolve()
+            target.unlink(missing_ok=True)
+
+            def project_windows():
+                roots = [w for w in Desktop(backend="uia").windows()
+                         if w.process_id() == proc.pid and w.is_visible()]
+                return roots + [w for w in window.descendants(control_type="Window")
+                                if w.process_id() == proc.pid and w.is_visible()]
+
+            def use_project_picker(save, cancel=False):
+                action = "Сохранить" if save else "Открыть"
+                wait_for(lambda: named(window, action + " проект (.json)"), action).iface_invoke.Invoke()
+                choose_dxf(project_windows, wait_for, action + " рабочий проект AI CutPro",
+                           target, "{ESC}" if cancel else "{ENTER}")
+
+            use_project_picker(save=True, cancel=True)
+            if target.exists():
+                raise RuntimeError("Cancel produced an embedded project file")
+            use_project_picker(save=True)
+            status("Проект, исходный DXF и назначения сохранены в одном JSON. Команд станку нет.")
+            if not target.is_file():
+                raise RuntimeError("Native Save produced no bundle at the requested path")
+            frozen_snapshot = target.read_bytes()
+            baseline = json.loads(fixture_bytes)
+            actual = json.loads(frozen_snapshot)
+            expected_bundle = baseline["DxfWorkspace"]
+            actual_bundle = actual["DxfWorkspace"]
+            if (actual["Name"] != baseline["Name"] or actual["Sheet"] != baseline["Sheet"]
+                    or actual_bundle["SourceAsciiDxf"] != expected_bundle["SourceAsciiDxf"]
+                    or json.loads(actual_bundle["MixedAnnotationsJson"]) !=
+                       json.loads(expected_bundle["MixedAnnotationsJson"])
+                    or json.loads(actual_bundle["LineAnnotationsJson"]) !=
+                       json.loads(expected_bundle["LineAnnotationsJson"])):
+                raise RuntimeError("Native Save modified source geometry or restored DXF assignment payload")
+            # Switch to a project without DXF to prove the reopened annotation
+            # comes from disk, rather than a still-live Undo snapshot.
+            wait_for(lambda: named(window, "Создать новый проект"), "new project").iface_invoke.Invoke()
+            wait_for(lambda: named(window, "Подтвердить новый проект без сохранения"),
+                     "confirm new project").iface_invoke.Invoke()
+            status("Создан новый редактируемый проект.")
+            wait_for(lambda: not any("DXF: щёлкните по прямой LINE" in t.window_text()
+                                     for t in window.descendants(control_type="Text")),
+                     "DXF cleared by new project")
+            use_project_picker(save=False)
+            status("Проект «DXF technology project» открыт:")
+            status("Круговых элементов нет.")
+            wait_for(lambda: named(window, "Технологические линии (предпросмотр)"),
+                     "reopened project editor").iface_invoke.Invoke()
+            reopened_editor = wait_for(lambda: next((w for w in project_windows()
+                if "Технологические линии" in w.window_text()), None), "reopened embedded DXF editor")
+            wait_for(lambda: any("смешанных 1" in t.window_text() and "Из проекта восстановлено" in t.window_text()
+                                 for t in reopened_editor.descendants(control_type="Text")),
+                     "saved mixed ARC assignment restored from disk")
+            reopened_editor.close()
+            status("Назначения DXF сохранены в текущем проекте")
+            if target.read_bytes() != frozen_snapshot or fixture.read_bytes() != fixture_bytes:
+                raise RuntimeError("The original fixture or saved snapshot was modified")
+            print("GUI native embedded DXF project Save/Open PASS: exact mixed ARC assignment after Undo")
+
     finally:
         proc.terminate()
         try:
@@ -1829,6 +1893,10 @@ def main() -> None:
     if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_single_line_gap(executable, native_roundtrip=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--embedded-native":
+        screenshot.parent.mkdir(parents=True, exist_ok=True)
+        probe_embedded_project_file(executable, native_roundtrip=True)
         return
     process = subprocess.Popen([str(executable)], cwd=executable.parent)
     try:
