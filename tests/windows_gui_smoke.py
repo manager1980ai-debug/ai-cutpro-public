@@ -2713,10 +2713,17 @@ def probe_embedded_direct_edit(executable):
             proc.kill()
 
 
-def probe_local_project_archive(executable):
+def probe_local_project_archive(executable, restart_executable=None):
     """The main Save button creates snapshots, and Archive opens an older copy."""
+    import hashlib
+    import os
     import uuid
 
+    if restart_executable is not None:
+        if restart_executable.parent == executable.parent or not restart_executable.is_file():
+            raise RuntimeError("The archive restart must use a separate program directory")
+        archive_path = pathlib.Path(os.environ["LOCALAPPDATA"]) / "AI CutPro" / "ProjectArchive"
+        prior_names = {p.name for p in archive_path.glob("*.json")}
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
     base = "archive-smoke-" + uuid.uuid4().hex[:8]
     first, second = base + "-first", base + "-second"
@@ -2762,6 +2769,22 @@ def probe_local_project_archive(executable):
             wait(lambda: field.iface_value.CurrentValue == label, label)
             click(main, "Сохранить")
             status(main, f"Снимок проекта «{label}» сохранён в локальном архиве.")
+        if restart_executable is not None:
+            snapshots = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in archive_path.glob("*.json")
+                         if p.name not in prior_names}
+            if len(snapshots) != 2:
+                raise RuntimeError("Expected two independent snapshots in the user archive")
+            main.set_focus()
+            main.type_keys("%{F4}")
+            if proc.wait(timeout=12) != 0:
+                raise RuntimeError("The first run did not close normally")
+            proc = subprocess.Popen([str(restart_executable)], cwd=restart_executable.parent)
+            main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
+                        "main window on second launch")
+            replacement_name = wait(name_field, "project name on second launch").iface_value.CurrentValue
+            if replacement_name in (first, second):
+                raise RuntimeError("The old working document remained active instead of a fresh launch")
+            print("GUI local project archive restart: closed first process and opened the other program directory")
         click(main, "Архив")
         archive = wait(archive_now, "archive window")
         def item(label):
@@ -2796,6 +2819,11 @@ def probe_local_project_archive(executable):
         click(archive, "Закрыть архив")
         print("GUI local project archive PASS: Save twice, open older copy, both versions retained")
         print("GUI local project archive search PASS: case-insensitive, stale selection cleared, no-match and exact copy")
+        if restart_executable is not None:
+            if any(not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != digest
+                   for p, digest in snapshots.items()):
+                raise RuntimeError("Opening the old saved project changed or lost an archive file")
+            print("GUI local project archive restart PASS: two versions persisted across processes and directories")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -2817,7 +2845,8 @@ def main() -> None:
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
     if len(sys.argv) > 3 and sys.argv[3] == "--local-project-archive":
-        probe_local_project_archive(executable)
+        restart = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
+        probe_local_project_archive(executable, restart_executable=restart)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-quarter-turn":
         probe_dxf_contour_screen(executable, quarter_turn=True)

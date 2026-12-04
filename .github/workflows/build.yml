@@ -94,10 +94,12 @@ jobs:
           $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:RUNNER_TEMP 'AI CutPro fresh bundle'
           New-Item -ItemType Directory -Path $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -ErrorAction Stop | Out-Null
           python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png
-      - name: Windows local project archive saves versions and opens an older copy
+      - name: Windows archive survives restart from a separate portable directory
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2
-        run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --local-project-archive
+        run: |
+          $unpack = Join-Path $env:RUNNER_TEMP 'AI CutPro - первый запуск'
+          python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png --local-project-archive dist/AI-CutPro-Windows-Preview/AICutPro.App.exe
       - name: Windows native Open, editing and Save on original R2013 DXF
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2
