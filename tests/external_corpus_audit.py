@@ -635,7 +635,7 @@ def verify_cad_n_reference_examples():
         print(f"{name}: independent CAD-N original DXF PASS; {len(rings)} rings, net area delta {delta:.8f} mm²")
 
 
-def latte_panda_rings(entities):
+def latte_panda_rings(entities, depth_counts=None):
     from shapely.geometry import LineString, Polygon
     from shapely.ops import polygonize_full
     edges, lengths = [], []
@@ -659,7 +659,7 @@ def latte_panda_rings(entities):
     assert all(a.boundary.disjoint(b.boundary) for i, a in enumerate(rings) for b in rings[i + 1:])
     parents = [{j for j, outer in enumerate(rings) if i != j and outer.contains(ring)}
                for i, ring in enumerate(rings)]
-    assert collections.Counter(map(len, parents)) == {0: 1, 1: 1, 2: 9}
+    assert collections.Counter(map(len, parents)) == (depth_counts or {0: 1, 1: 1, 2: 9})
     area = math.fsum(ring.area * (-1)**len(parents[i]) for i, ring in enumerate(rings))
     return rings, parents, area, math.fsum(lengths), faces.bounds
 
@@ -717,6 +717,48 @@ def verify_lattepanda_original():
           f"max symmetric area delta {max_delta:.8f} mm²")
 
 
+def verify_framedeck_original():
+    from ezdxf.lldxf.validator import dxf_info
+    from shapely.geometry import LineString
+
+    filename = os.environ.get("AI_CUTPRO_FRAMEDECK_DXF")
+    if not filename:
+        return
+    source = pathlib.Path(filename)
+    expected_hash = "8e72f681e41135822d6205796ee2198ca961098832675ad400cbaab7cd255eb9"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == expected_hash
+    with source.open(encoding="utf-8") as file:
+        assert dxf_info(file).version == "AC1014"  # ezdxf exposes its own upgraded version on the document.
+    original = ezdxf.readfile(source)
+    model = tuple(original.modelspace())
+    assert original.units == 4
+    assert sum(len(layout) for layout in original.layouts if layout.name != "Model") == 0
+    assert collections.Counter(e.dxftype() for e in model) == {"LINE": 6, "ARC": 2, "CIRCLE": 2}
+
+    audit = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    core = json.loads((audit / "framedeck-case-j2.json").read_text(encoding="utf-8-sig"))
+    other = ezdxf.readfile(audit / "framedeck-case-j2.roundtrip.dxf")
+    assert other.dxfversion == "AC1032" and other.units == 4
+    want = {0: 1, 1: 2}
+    assert collections.Counter(r["Depth"] for r in core["Rings"]) == want
+    a, parents_a, area_a, length_a, bounds_a = latte_panda_rings(model, want)
+    b, parents_b, area_b, length_b, bounds_b = latte_panda_rings(other.modelspace(), want)
+    outer = next(ring.boundary for ring, parents in zip(a, parents_a) if not parents)
+    for e in model:
+        points = ([e.dxf.start, e.dxf.end] if e.dxftype() == "LINE" else list(e.flattening(0.0000005)))
+        line = LineString([(round(v.x, 8), round(v.y, 8)) for v in points])
+        assert outer.covers(line) if e.dxftype() in ("ARC", "LINE") else outer.disjoint(line)
+    for actual in [core["DrawingBounds"], bounds_b]:
+        assert max(abs(x - y) for x, y in zip(actual, bounds_a)) < 1e-6
+    assert abs(core["TotalLength"] - length_a) < 1e-8 and abs(length_b - length_a) < 1e-8
+    for actual in [core["NetAreaMm2"], area_b]:
+        assert abs(actual - area_a) < 0.0003, (actual, area_a)
+    max_delta = compare_lattepanda_rings(a, parents_a, b, parents_b)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == expected_hash
+    print(f"Framedeck independent topology PASS: mixed exterior, two owned holes; "
+          f"net delta {abs(core['NetAreaMm2'] - area_a):.8f} mm², max ring delta {max_delta:.8f} mm²")
+
+
 def verify_lattepanda_native_saves(source, undone, redone, dx, dy):
     """Independently test both snapshots written by native Windows Save As."""
     from shapely.affinity import translate
@@ -748,3 +790,4 @@ if __name__ == "__main__":
     verify_dxf_layout_separation()
     verify_cad_n_reference_examples()
     verify_lattepanda_original()
+    verify_framedeck_original()

@@ -2269,6 +2269,52 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_LATTEPANDA_DXF") is { Length: 
     Console.WriteLine("LattePanda original R2013 PASS: 21 entities, 11 nested rings, separate R2018 reimport");
 }
 
+// Original civil electronics bracket with an exterior consisting of LINE and ARC.
+if (Environment.GetEnvironmentVariable("AI_CUTPRO_FRAMEDECK_DXF") is { Length: > 0 } casePath)
+{
+    var original = File.ReadAllBytes(casePath);
+    Assert(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original))
+               .Equals("8e72f681e41135822d6205796ee2198ca961098832675ad400cbaab7cd255eb9",
+                   StringComparison.OrdinalIgnoreCase), "Framedeck original bytes");
+    var read = DxfFileReader.Read(original);
+    var doc = read.Document;
+    Assert(read.AcadVersion == "AC1014" && doc.InsUnits == 4 && doc.Warnings.Count == 0 &&
+           doc.ReadAudit is { DiagnosticOnly: false, PreviewEntities: 10, SkippedEntities: 0 } &&
+           doc.Shapes.Count(s => s is DxfLine) == 6 &&
+           doc.Shapes.Count(s => s is DxfArc) == 2 &&
+           doc.Shapes.Count(s => s is DxfCircle) == 2,
+           "Framedeck original R14: native millimetres and all model entities");
+    const double joinMm = 0.0001;
+    var paths = PreviewDxfExporter.ValidateDocument(doc, joinMm);
+    var topo = PreviewContourTopology.Analyze(paths, joinMm);
+    var bounds = paths.Select(PreviewContourBounds.Measure).ToArray();
+    var drawingBounds = new[] { bounds.Min(b => b.MinX), bounds.Min(b => b.MinY),
+                                bounds.Max(b => b.MaxX), bounds.Max(b => b.MaxY) };
+    var totalLength = paths.Sum(path => PreviewContourMetrics.Measure(path, joinMm).PerimeterMm);
+    Assert(topo.IsValid && !topo.CanStartMachine &&
+           topo.Rings.Count(r => r.Depth == 0) == 1 && topo.Rings.Count(r => r.Depth == 1) == 2 &&
+           topo.Rings.Count == 3 &&
+           drawingBounds.Zip(new[] { 102.52233397138504d, 105.50002477007095d, 137d, 130d })
+               .All(p => Math.Abs(p.First - p.Second) < 1e-8) &&
+           Math.Abs(totalLength - 134.79595220529163) < 1e-8 &&
+           Math.Abs(topo.NetAreaMm2 - 367.97696266708755) < 0.0003,
+           "Framedeck: exact perimeter and bounds, nested geometry cross-checked against GEOS area");
+    var exported = PreviewDxfExporter.Export(paths, joinMm);
+    var second = PreviewContourTopology.Analyze(PreviewDxfRoundTripVerifier.Verify(paths, exported, joinMm), joinMm);
+    Assert(second.IsValid && !second.CanStartMachine &&
+           Math.Abs(second.NetAreaMm2 - topo.NetAreaMm2) < 1e-8 &&
+           File.ReadAllBytes(casePath).SequenceEqual(original),
+           "Framedeck: verified separate R2018 drawing, unchanged original");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } auditDir)
+    {
+        Directory.CreateDirectory(auditDir);
+        File.WriteAllText(Path.Combine(auditDir, "framedeck-case-j2.roundtrip.dxf"), exported);
+        File.WriteAllText(Path.Combine(auditDir, "framedeck-case-j2.json"), JsonSerializer.Serialize(
+            new { topo.NetAreaMm2, topo.Rings, DrawingBounds = drawingBounds, TotalLength = totalLength }));
+    }
+    Console.WriteLine("Framedeck original R14 PASS: 6 LINE, 2 ARC, 2 CIRCLE; 1 outer ring and 2 holes");
+}
+
 // Independent R2000 exporter produced equal designs in feet, cm and metres.
 const double unitsJoin = 0.0001;
 foreach (var (suffix, unit, factor) in new[]
