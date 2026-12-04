@@ -961,12 +961,13 @@ def probe_ambiguous_dxf_header(executable, units=False):
             proc.kill()
 
 
-def probe_exact_line_repair(executable):
+def probe_exact_line_repair(executable, native_roundtrip=False):
     target = (pathlib.Path.cwd() / "dist" / "exact_line_repair.dxf").resolve()
     pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
              "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
-    for x, y, xx, yy in [(10, 10, 190, 10), (190, 10, 190, 120),
-                           (190, 120, 10, 120), (10, 120, 10, 10), (190, 10, 10, 10)]:
+    edges = [(10, 10, 190, 10), (190, 10, 190, 120),
+             (190, 120, 10, 120), (10, 120, 10, 10)]
+    for x, y, xx, yy in edges + [(190, 10, 10, 10)]:
         pairs += ["0", "LINE", "8", "CUT", "10", str(x), "20", str(y),
                   "11", str(xx), "21", str(yy)]
     pairs += ["0", "ENDSEC", "0", "EOF"]
@@ -1047,6 +1048,12 @@ def probe_exact_line_repair(executable):
         status(main, "Удалено точных дублей LINE: 1")
         click(main, "Отменить изменение")
         status(main, "Изменение отменено")
+        if native_roundtrip:
+            click(main, "Сохранить проверенные контуры DXF")
+            status(main, "Сохранение DXF отклонено:")
+            if any(w.window_text() == "Сохранить аналитические DXF-контуры"
+                   for w in windows() + main.descendants(control_type="Window")):
+                raise RuntimeError("The restored duplicate unexpectedly opened a Save picker")
         click(main, "Повторить изменение")
         status(main, "Изменение повторено")
         click(main, "Проверить точные дубли LINE")
@@ -1055,6 +1062,44 @@ def probe_exact_line_repair(executable):
             raise RuntimeError("Exact LINE repair modified the original")
         print("GUI exact LINE repair PASS: cancel/apply/Undo/Redo and original unchanged")
         print("GUI LINE repair impact PASS: exact coordinates, identities and before/after counts")
+        if native_roundtrip:
+            import ezdxf
+            from windows_dxf_picker import choose_dxf
+
+            output = target.with_name("exact-line-repair-output.dxf")
+            output.unlink(missing_ok=True)
+
+            def owned_windows():
+                roots = windows()
+                return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                                if w.process_id() == proc.pid and w.is_visible()]
+
+            click(main, "Сохранить проверенные контуры DXF")
+            choose_dxf(owned_windows, wait_for, "Сохранить аналитические DXF-контуры", output, "{ESC}")
+            status(main, "Сохранение DXF отменено")
+            if output.exists():
+                raise RuntimeError("Cancel created a repaired DXF")
+            click(main, "Сохранить проверенные контуры DXF")
+            choose_dxf(owned_windows, wait_for, "Сохранить аналитические DXF-контуры", output)
+            status(main, "DXF сохранён: 1 контур(ов), площадь 19800 мм².")
+            status(main, "Файл: " + output.name + ".")
+            readback = ezdxf.readfile(output)
+            model = tuple(readback.modelspace())
+            if (readback.dxfversion != "AC1032" or readback.units != 4 or len(model) != len(edges)
+                    or any(e.dxftype() != "LINE" for e in model)):
+                raise RuntimeError("Expected exactly four LINE in a separate millimetre R2018 drawing")
+            expected = {tuple(sorted(((x, y, 0), (xx, yy, 0)))) for x, y, xx, yy in edges}
+            actual = {tuple(sorted((tuple(e.dxf.start), tuple(e.dxf.end)))) for e in model}
+            if actual != expected:
+                raise RuntimeError("Duplicate repair did not preserve the exact four source boundaries")
+            click(main, "Открыть DXF (предпросмотр)")
+            choose_dxf(owned_windows, wait_for, "Открыть DXF для просмотра", output)
+            status(main, "Аналитическая вложенность: 1 контур(ов), площадь с учётом внутренних контуров 19800 мм².")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            if target.read_bytes() != original:
+                raise RuntimeError("Native Save or Open modified the duplicate-bearing source")
+            print("GUI native duplicate LINE repair PASS: exact four edges, Undo refusal, Save and reopen")
     finally:
         proc.terminate()
         try:
@@ -1893,6 +1938,10 @@ def main() -> None:
     if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_single_line_gap(executable, native_roundtrip=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--duplicate-native":
+        screenshot.parent.mkdir(parents=True, exist_ok=True)
+        probe_exact_line_repair(executable, native_roundtrip=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--embedded-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)

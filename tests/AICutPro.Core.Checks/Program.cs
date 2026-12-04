@@ -627,6 +627,16 @@ Assert(repairHistory.Undo().ReadAudit == repairSource.ReadAudit &&
        repairHistory.Redo().ReadAudit == repairProposal.Document.ReadAudit &&
        repairHistory.Current.Shapes.Count == 4,
        "Deduplication is one reversible document edit");
+var duplicateUndo = repairHistory.Undo();
+Assert(RefusesDxf(() => PreviewDxfExporter.ValidateDocument(duplicateUndo, 0.01)),
+       "Undo restores the duplicate-bearing snapshot and refuses safe DXF export");
+var duplicateRedoPaths = PreviewDxfExporter.ValidateDocument(repairHistory.Redo(), 0.01);
+var duplicateReopenedPaths = PreviewDxfRoundTripVerifier.Verify(duplicateRedoPaths,
+    PreviewDxfExporter.Export(duplicateRedoPaths, 0.01), 0.01);
+Assert(duplicateReopenedPaths.Count == 1 &&
+       Math.Abs(PreviewContourTopology.Analyze(duplicateReopenedPaths, 0.01).NetAreaMm2 - 7000) < 1e-8,
+       "Redo allows export and verified reimport of the exact document without duplicates");
+Console.WriteLine("DXF duplicate repair export PASS: rejected after Undo, verified after Redo");
 bool RefusesRepair(DxfImportResult doc)
 {
     try { _ = PreviewDuplicateLineRepair.Propose(doc, 0.01); return false; }
