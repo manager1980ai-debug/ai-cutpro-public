@@ -848,7 +848,8 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
             proc.kill()
 
 
-def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False, quantities=False):
+def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False, quantities=False,
+                           real_batch_audit=None):
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -893,8 +894,11 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                 "0","CIRCLE","8","MODEL","10","12","20","10","40","3"
             ] + ending), encoding="ascii")
             orientation_files.append(source)
-    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files, *orientation_files)}
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(a)], cwd=executable.parent)
+    real_files = (() if real_batch_audit is None else tuple(
+        real_batch_audit.parent / "input" / name
+        for name in ("lattepanda-stand.dxf", "turing-back.dxf", "ribbon.dxf")))
+    originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files, *orientation_files, *real_files)}
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(real_files[0] if real_files else a)], cwd=executable.parent)
 
     def windows():
         roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True) if w.process_id() == proc.pid and w.is_visible()]
@@ -1082,7 +1086,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                 raise RuntimeError("Orientation refusal showed a partial layout or changed an input")
             print("GUI DXF display source orientation PASS: cancel, explicit per-source 90°, atomic refusal, unchanged inputs")
             return
-        if free_rectangles:
+        if free_rectangles or real_files:
             def set_sheet(w, h):
                 for automation_id, value in (("SheetWidthBox", str(w)), ("SheetHeightBox", str(h))):
                     edit = wait(lambda: next((c for c in main.descendants(control_type="Edit")
@@ -1090,6 +1094,63 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                     edit.iface_value.SetValue(value)
                 click(main, "Применить размеры")
                 status(main, f"Раскрой листа {w} × {h} мм")
+
+            if real_files:
+                import hashlib
+                import json
+                from pywinauto import mouse
+                from shapely.geometry import Polygon
+                from shapely.ops import polylabel
+
+                pinned = ("fd5be4252689db2af6fb8b34a0626426630f46ece09aece11ed3f6e71120cf12",
+                          "e84173ff915c9d196993c14aa592fa80c3d0c13ebdb62e7bd36bd11bea722542",
+                          "c143b6bf136a8f06c6591e1f76a33e2b69d144d3072cc8299089861a3af6fabb")
+                if tuple(hashlib.sha256(originals[f]).hexdigest() for f in real_files) != pinned:
+                    raise RuntimeError("The three pinned original DXF files do not match")
+                audit = json.loads(real_batch_audit.read_text(encoding="utf-8-sig"))
+                set_sheet(790, 450)
+                pick(*real_files)
+                screen = wait(screen_now, "three original DXF layout")
+                status(screen, "Запасная раскладка по свободным прямоугольникам.")
+                status(screen, "Источников: 3; размещений: 3.")
+                status(screen, "Материальные контуры: 12; вырезы: 28.")
+                status(screen, "На экране: 40 из 40 колец.")
+                status(screen, "Без поворота; это не технологические параметры.")
+                for number, (source, rings) in enumerate(zip(real_files, (11, 12, 17)), 1):
+                    status(screen, f"№{number}: {source.name}")
+                    # Use the exact core audit already compared to GEOS on Ubuntu
+                    # only to pick a point well inside material on the displayed sheet.
+                    # The expected native counts above and below are fixed independently.
+                    part = [r for r in audit["Frames"] if r["CopyNumber"] == number]
+                    material = Polygon()
+                    for ring in part:
+                        material = material.symmetric_difference(Polygon([(p["X"], p["Y"])
+                                                       for p in ring["Polyline"]]))
+                    component = (material if material.geom_type == "Polygon" else
+                                 max(material.geoms, key=lambda g: g.area))
+                    point = polylabel(component, tolerance=0.25)
+                    if component.boundary.distance(point) < 3:
+                        raise RuntimeError("No stable click point in the audited original")
+                    canvas = wait(lambda: next((c for c in screen.descendants()
+                                  if c.element_info.automation_id == "DxfScreenDrawing"), None), "sheet geometry")
+                    rect = canvas.rectangle()
+                    scale = min((rect.width() - 36) / 790, (rect.height() - 36) / 450)
+                    mouse.click(coords=(round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
+                                        round((rect.top + rect.bottom) / 2 + (225 - point.y) * scale)))
+                    status(screen, f"Размещение №{number}. Источник №{number} ({source.name}).")
+                    click(screen, "Показать только эту копию")
+                    status(screen, f"Только размещение №{number}: {rings} из 40 колец на листе.")
+                    click(screen, "Вернуть всю раскладку")
+                    status(screen, "На экране: 40 из 40 колец.")
+                click(screen, "Закрыть контуры")
+                wait(lambda: screen_now() is None, "original layout closed")
+                set_sheet(760, 450)
+                pick(*real_files)
+                status(main, "Экранная раскладка DXF отклонена.")
+                if screen_now() is not None or any(f.read_bytes() != originals[f] for f in real_files):
+                    raise RuntimeError("Refusal displayed a partial layout or changed an original")
+                print("GUI original DXF copy focus PASS: three pinned sources, 11/12/17 rings, narrow sheet refused")
+                return
 
             set_sheet(110, 110)
             pick(*free_files)
@@ -2893,6 +2954,9 @@ def main() -> None:
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-free-rectangles":
         probe_dxf_batch_screen(executable, free_rectangles=True)
+        return
+    if len(sys.argv) == 5 and sys.argv[3] == "--dxf-real-copy-focus":
+        probe_dxf_batch_screen(executable, real_batch_audit=pathlib.Path(sys.argv[4]).resolve())
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-height-rows":
         probe_dxf_batch_screen(executable, height_rows=True)
