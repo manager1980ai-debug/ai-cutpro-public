@@ -953,7 +953,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             dialog, counts = quantity_dialog()
             counts[0].iface_value.SetValue("0")
             click(dialog, "Построить раскладку")
-            status(dialog, "Файл №1: введите целое число от 1 до 25.")
+            status(dialog, "Файл №1: введите целое количество от 1 до 25.")
             counts[0].iface_value.SetValue("25")
             click(dialog, "Построить раскладку")
             status(dialog, "Всего не больше 25 копий. Сейчас: 26.")
