@@ -26,6 +26,46 @@ public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFram
     public bool CanStartMachine => false;
 }
 
+public sealed record DxfDisplaySelection(DxfDisplayCopy Copy, string? SourceName,
+    int MaterialBoundaries, int Cutouts);
+
+/// <summary>Hit-testing screen geometry only; nothing is changed or exported.</summary>
+public static class DxfDisplayInspection
+{
+    public static DxfDisplaySelection? Find(DxfVirtualContourResult preview, PreviewPoint location, int visibleCount)
+    {
+        if (!preview.IsReadyForDisplay || visibleCount != preview.Frames.Count ||
+            preview.CopyLayout is not { } layout || !double.IsFinite(location.X) || !double.IsFinite(location.Y))
+            return null;
+        var copy = layout.Copies.FirstOrDefault(b => location.X >= b.MinX && location.X <= b.MaxX &&
+            location.Y >= b.MinY && location.Y <= b.MaxY);
+        if (copy is null) return null;
+        var rings = preview.Frames.Where(frame => frame.CopyNumber == copy.Number &&
+            frame.SourceNumber == copy.SourceNumber).ToArray();
+        // XOR across nested visible rings: a point in a hole is not on material,
+        // and a material island inside a hole is selectable again.
+        if (rings.Count(r => Contains(r.Polyline, location)) % 2 == 0) return null;
+        var source = layout.SourceNames is { } names && copy.SourceNumber >= 1 && copy.SourceNumber <= names.Count
+            ? names[copy.SourceNumber - 1] : null;
+        return new(copy, source, rings.Count(r => r.IsMaterialBoundary), rings.Count(r => !r.IsMaterialBoundary));
+    }
+
+    private static bool Contains(IReadOnlyList<PreviewPoint> polygon, PreviewPoint point)
+    {
+        if (polygon.Count < 3) return false;
+        var inside = false;
+        for (var i = 0; i < polygon.Count; i++)
+        {
+            var a = polygon[i];
+            var b = polygon[i == 0 ? polygon.Count - 1 : i - 1];
+            if ((a.Y > point.Y) != (b.Y > point.Y) &&
+                point.X < a.X + ((point.Y - a.Y) / (b.Y - a.Y)) * (b.X - a.X))
+                inside = !inside;
+        }
+        return inside;
+    }
+}
+
 /// <summary>Analytically checked, read-only screen polylines. Display order is not manufacturing order.</summary>
 public static class DxfVirtualContourPreview
 {

@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation.Peers;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -90,6 +92,26 @@ public sealed class DxfContourScreenWindow : Window
         Grid.SetRow(drawing, 1);
         body.Children.Add(drawing);
         var playback = new DxfContourScreenPlayback(preview);
+        const string inspectPrompt = "Нажмите на материал детали, чтобы посмотреть её параметры.";
+        var inspection = new TextBlock { Text = inspectPrompt, TextWrapping = TextWrapping.Wrap };
+        if (preview.CopyLayout is not null)
+        {
+            header.Children.Add(inspection);
+            drawing.PartSelected += selected =>
+            {
+                if (selected is not { } part)
+                {
+                    inspection.Text = inspectPrompt;
+                    return;
+                }
+                var copy = part.Copy;
+                var source = part.SourceName is { } name ? $" ({name})" : "";
+                inspection.Text = $"Размещение №{copy.Number}. Источник №{copy.SourceNumber}{source}. " +
+                    $"Габарит {(copy.MaxX - copy.MinX):0.###} × {(copy.MaxY - copy.MinY):0.###} мм. " +
+                    $"Контуры: {part.MaterialBoundaries}; вырезы: {part.Cutouts}; " +
+                    $"поворот {(copy.QuarterTurn ? 90 : 0)}°.";
+            };
+        }
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
         var play = new Button { Content = "Воспроизвести контуры" };
         var pause = new Button { Content = "Пауза экрана" };
@@ -181,12 +203,52 @@ public sealed class DxfContourScreenWindow : Window
         private static readonly Pen MaterialPen = new(new SolidColorBrush(Color.FromRgb(75, 213, 244)), 3);
         private static readonly Pen HolePen = new(new SolidColorBrush(Color.FromRgb(247, 126, 187)), 3);
 
+        private static readonly Pen SelectedPen = new(new SolidColorBrush(Color.FromRgb(255, 206, 105)), 2);
         private int _visibleCount;
+        private DxfDisplaySelection? _selection;
+        public event Action<DxfDisplaySelection?>? PartSelected;
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new DrawingPeer(this);
+
+        private sealed class DrawingPeer(ContourDrawing owner) : ControlAutomationPeer(owner)
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Pane;
+            protected override string GetNameCore() => "Поле экранной раскладки DXF";
+            protected override string GetAutomationIdCore() => "DxfScreenDrawing";
+        }
+
+        private (double Scale, double Left, double Top, double Height) Viewport()
+        {
+            var scale = Math.Min((Bounds.Width - 36) / sheet.WidthMm, (Bounds.Height - 36) / sheet.HeightMm);
+            var height = scale * sheet.HeightMm;
+            return (scale, (Bounds.Width - scale * sheet.WidthMm) / 2, (Bounds.Height - height) / 2, height);
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || preview.CopyLayout is null)
+                return;
+            var (scale, left, top, height) = Viewport();
+            if (scale <= 0) return;
+            var point = e.GetPosition(this);
+            SetSelection(DxfDisplayInspection.Find(preview,
+                new((point.X - left) / scale, (top + height - point.Y) / scale), _visibleCount));
+        }
+
+        private void SetSelection(DxfDisplaySelection? selection)
+        {
+            if (_selection == selection) return;
+            _selection = selection;
+            PartSelected?.Invoke(selection);
+            InvalidateVisual();
+        }
 
         public void ShowRings(int count)
         {
             if (_visibleCount == count) return;
             _visibleCount = count;
+            if (count != preview.Frames.Count) SetSelection(null);
             InvalidateVisual();
         }
 
@@ -196,11 +258,8 @@ public sealed class DxfContourScreenWindow : Window
             if (Bounds.Width <= 36 || Bounds.Height <= 36)
                 return;
             context.DrawRectangle(BackgroundBrush, null, new Rect(0, 0, Bounds.Width, Bounds.Height));
-            var scale = Math.Min((Bounds.Width - 36) / sheet.WidthMm, (Bounds.Height - 36) / sheet.HeightMm);
+            var (scale, left, top, height) = Viewport();
             var width = scale * sheet.WidthMm;
-            var height = scale * sheet.HeightMm;
-            var left = (Bounds.Width - width) / 2;
-            var top = (Bounds.Height - height) / 2;
             context.DrawRectangle(SheetBrush, BorderPen, new Rect(left, top, width, height));
 
             Point Project(PreviewPoint p) => new(left + p.X * scale, top + height - p.Y * scale);
@@ -209,7 +268,7 @@ public sealed class DxfContourScreenWindow : Window
                 {
                     var p = Project(new PreviewPoint(box.MinX, box.MaxY));
                     var q = Project(new PreviewPoint(box.MaxX, box.MinY));
-                    context.DrawRectangle(null, BorderPen, new Rect(p, q));
+                    context.DrawRectangle(null, _selection?.Copy.Number == box.Number ? SelectedPen : BorderPen, new Rect(p, q));
                 }
             foreach (var frame in preview.Frames.Take(_visibleCount))
             {

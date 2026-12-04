@@ -1331,6 +1331,17 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            widerMetrics.PartAreaPercent < metrics.PartAreaPercent &&
            impossible.SheetMetrics is null,
            "Screen share uses net material minus holes, full sheet area and true bounds, only on success");
+    var pickedPanel = DxfDisplayInspection.Find(tight, new PreviewPoint(30, 90), 8);
+    var pickedTallPanel = DxfDisplayInspection.Find(tight, new PreviewPoint(70, 50), 8);
+    Assert(pickedPanel is { Copy: { Number: 1, SourceNumber: 1 }, SourceName: "A.dxf",
+               MaterialBoundaries: 1, Cutouts: 1 } &&
+           pickedTallPanel is { Copy: { Number: 3, SourceNumber: 3 }, SourceName: "C.dxf" } &&
+           DxfDisplayInspection.Find(tight, new PreviewPoint(17, 90), 8) is null &&
+           DxfDisplayInspection.Find(tight, new PreviewPoint(57, 90), 8) is null &&
+           DxfDisplayInspection.Find(tight, new PreviewPoint(30, 90), 7) is null &&
+           DxfDisplayInspection.Find(impossible, new PreviewPoint(30, 90), 0) is null,
+        "Clicking material selects its original source; an actual hole, gap, incomplete or refused layout does not");
+    Console.WriteLine("DXF screen part inspection PASS: material, named source, hole, gap and incomplete display");
     var printable = DxfScreenLayoutReport.Describe(tight, new Sheet(115, 105));
     Assert(printable.Contains("Доля площади деталей на листе: 62.003335 %") &&
            printable.Contains("Габарит всей раскладки: 105 × 95 мм") &&

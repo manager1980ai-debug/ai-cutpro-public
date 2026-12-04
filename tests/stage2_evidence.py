@@ -30,6 +30,7 @@ CORE_MARKERS = (
     "DXF explicit +Z LINE/LWPOLYLINE PASS", "DXF display quarter turn PASS", "DXF display height rows PASS",
     "DXF screen sheet metrics PASS", "DXF screen layout report PASS",
     "Local project archive PASS",
+    "DXF screen part inspection PASS",
 )
 
 

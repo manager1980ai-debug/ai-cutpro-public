@@ -928,6 +928,31 @@ def probe_dxf_batch_screen(executable, height_rows=False):
             status(screen, "Без CAM и команд станку.")
             for source in height_files:
                 status(screen, source.name)
+            from pywinauto import mouse
+            prompt = "Нажмите на материал детали, чтобы посмотреть её параметры."
+            status(screen, prompt)
+            click(screen, "Показать все")
+
+            def point_on_sheet(x, y):
+                canvas = wait(lambda: next((c for c in screen.descendants()
+                                            if c.element_info.automation_id == "DxfScreenDrawing"), None),
+                              "read-only layout drawing")
+                bounds = canvas.rectangle()
+                scale = min((bounds.width() - 36) / 1150, (bounds.height() - 36) / 1050)
+                return (round((bounds.left + bounds.right) / 2 + (x - 575) * scale),
+                        round((bounds.top + bounds.bottom) / 2 + (525 - y) * scale))
+
+            mouse.click(coords=point_on_sheet(320, 810))
+            status(screen, "Размещение №1. Источник №1 (height-1.dxf).")
+            status(screen, "Габарит 500 × 200 мм. Контуры: 1; вырезы: 1; поворот 0°.")
+            mouse.click(coords=point_on_sheet(115, 810))
+            status(screen, prompt)
+            mouse.click(coords=point_on_sheet(700, 810))
+            status(screen, "Размещение №4. Источник №4 (height-4.dxf).")
+            click(screen, "Сначала")
+            status(screen, prompt)
+            status(screen, "На экране: 0 из 8 колец.")
+            print("GUI DXF display part inspection PASS: two named placements, hole clears, playback clears")
             report = directory / "height-screen-report.txt"
             if report.exists():
                 raise RuntimeError("Unexpected pre-existing GUI report destination")
