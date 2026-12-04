@@ -64,9 +64,9 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --gap-native
-      - name: Windows native project Save and Open preserve embedded DXF assignment
+      - name: Windows native project Save and Open preserve or reject embedded DXF assignments
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: python tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --embedded-native
       - name: Windows native DXF Save and Open after confirmed exact LINE removal
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}

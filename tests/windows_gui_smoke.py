@@ -1833,11 +1833,16 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
                 return roots + [w for w in window.descendants(control_type="Window")
                                 if w.process_id() == proc.pid and w.is_visible()]
 
-            def use_project_picker(save, cancel=False):
+            def use_project_picker(save, cancel=False, path=target, expect_confirmation=False):
                 action = "Сохранить" if save else "Открыть"
                 wait_for(lambda: named(window, action + " проект (.json)"), action).iface_invoke.Invoke()
+                if expect_confirmation:
+                    confirm = wait_for(lambda: owned("AI CutPro | Подтверждение смены проекта"),
+                                       "active DXF project change confirmation")
+                    wait_for(lambda: named(confirm, "Продолжить без сохранения"),
+                             "continue without saving").iface_invoke.Invoke()
                 choose_dxf(project_windows, wait_for, action + " рабочий проект AI CutPro",
-                           target, "{ESC}" if cancel else "{ENTER}")
+                           path, "{ESC}" if cancel else "{ENTER}")
 
             use_project_picker(save=True, cancel=True)
             if target.exists():
@@ -1882,6 +1887,29 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
             if target.read_bytes() != frozen_snapshot or fixture.read_bytes() != fixture_bytes:
                 raise RuntimeError("The original fixture or saved snapshot was modified")
             print("GUI native embedded DXF project Save/Open PASS: exact mixed ARC assignment after Undo")
+
+            conflict_path = fixture.with_name("embedded_gui_conflict.json").resolve(strict=True)
+            conflict_bytes = conflict_path.read_bytes()
+            use_project_picker(save=False, path=conflict_path, expect_confirmation=True)
+            status("Открытие проекта отклонено: Embedded DXF annotations conflict:")
+            status("Круговых элементов нет.")
+            if any("CONFLICT_MUST_NOT_BE_ADOPTED" in t.window_text()
+                   for t in window.descendants(control_type="Text")):
+                raise RuntimeError("Rejected project unexpectedly replaced the active project")
+            wait_for(lambda: named(window, "Технологические линии (предпросмотр)"),
+                     "active editor after failed Open").iface_invoke.Invoke()
+            active_editor = wait_for(lambda: next((w for w in project_windows()
+                if "Технологические линии" in w.window_text()), None), "existing technology editor")
+            wait_for(lambda: any("смешанных 1" in t.window_text() and "Из проекта восстановлено" in t.window_text()
+                                 for t in active_editor.descendants(control_type="Text")),
+                     "existing mixed assignment remains after failed Open")
+            active_editor.close()
+            status("Назначения DXF сохранены в текущем проекте")
+            if (fixture.read_bytes() != fixture_bytes or target.read_bytes() != frozen_snapshot
+                    or conflict_path.read_bytes() != conflict_bytes):
+                raise RuntimeError("Failure to open a conflicting project changed a project file")
+            print("GUI native DXF assignment conflict PASS: rejected, active ARC and all files unchanged")
+
 
     finally:
         proc.terminate()

@@ -5578,6 +5578,50 @@ Assert(recoveredBundle.Document.Shapes.Count == 3 &&
     recoveredMixedAnnotation == bundleAnnotation &&
     !recoveredBundle.MixedChains.CanGenerateMachineCommands,
     "Project reopen revalidates and restores exact DXF mixed annotations");
+// Two individually valid annotation files on the same ordered DXF may
+// still be invalid together. Exercise the real project file read/write gates.
+var conflictingBundleLines = new SheetLineAssignmentRegister();
+var conflictSourceLines = bundleSource.Shapes.OfType<DxfLine>().ToArray();
+var conflictLine = conflictSourceLines[0];
+Assert(conflictingBundleLines.Assign(0, conflictLine.Start, conflictLine.End,
+       new SheetLineOperation(SheetOperationKind.OpenThroughCut, conflictLine.Start, conflictLine.End,
+           Processing: SheetLineProcessingMode.ThroughCut), mixedOpenSheet).IsValid,
+       "Single LINE sidecar is independently valid before combining");
+var conflictingLineJson = SheetLineAssignmentSidecar.Export(conflictSourceLines,
+    mixedOpenSheet, conflictingBundleLines);
+var conflictingProject = projectWithDxf with
+{
+    Name = "CONFLICT_MUST_NOT_BE_ADOPTED",
+    DxfWorkspace = bundle with { LineAnnotationsJson = conflictingLineJson }
+};
+var conflictingProjectJson = JsonSerializer.Serialize(conflictingProject);
+bool RejectsAssignmentConflict(Action action)
+{
+    try { action(); return false; }
+    catch (FormatException error)
+    {
+        return error.Message.Contains("both", StringComparison.Ordinal) &&
+               error.Message.Contains("LINE", StringComparison.Ordinal) &&
+               error.Message.Contains("mixed chain", StringComparison.Ordinal);
+    }
+}
+Assert(RejectsAssignmentConflict(() => CutProjectSerializer.Deserialize(conflictingProjectJson)) &&
+       RejectsAssignmentConflict(() => CutProjectSerializer.Serialize(conflictingProject)),
+       "Project opening and serialization reject conflicting owners, not individually valid sidecars");
+var conflictTestFolder = Path.Combine(Path.GetTempPath(), $"aicutpro-conflict-{Guid.NewGuid():N}");
+Directory.CreateDirectory(conflictTestFolder);
+try
+{
+    var existingPath = Path.Combine(conflictTestFolder, "valid.json");
+    CutProjectFile.Save(existingPath, projectWithDxf);
+    var baselineBytes = File.ReadAllBytes(existingPath);
+    Assert(RejectsAssignmentConflict(() => CutProjectFile.Save(existingPath, conflictingProject)) &&
+           File.ReadAllBytes(existingPath).SequenceEqual(baselineBytes) &&
+           Directory.GetFiles(conflictTestFolder).Length == 1,
+           "A conflicting project cannot overwrite the valid file or leave a temporary file");
+}
+finally { Directory.Delete(conflictTestFolder, recursive: true); }
+Console.WriteLine("DXF embedded assignment conflict PASS: refuses Open, Save and overwrite");
 // A1: changed source requires an explicit, all-register reset. Never rebind
 // annotations to entities solely because their indices happen to match.
 var newSourceDxf = bundledAsciiDxf.Replace(
@@ -6390,6 +6434,9 @@ if (!string.IsNullOrWhiteSpace(projectFixtureDirectory))
     File.WriteAllText(
         Path.Combine(projectFixtureDirectory, "embedded_gui_project.json"),
         CutProjectSerializer.Serialize(projectWithDxf));
+    File.WriteAllText(
+        Path.Combine(projectFixtureDirectory, "embedded_gui_conflict.json"),
+        conflictingProjectJson);
     // Closed contour fixture for direct CAD editing; the open-chain fixture
     // above deliberately cannot pass the closed-contour topology gate.
     var closedEditSource = CurvedEnvelopeDxf(
