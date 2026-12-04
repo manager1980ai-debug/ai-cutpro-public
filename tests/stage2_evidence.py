@@ -18,6 +18,7 @@ PINNED = {
 CORE_MARKERS = (
     "DXF units metadata PASS", "DXF foreign signature PASS", "DXF confirmed prefix PASS",
     "DXF omitted entity location PASS", "DXF diagnostic search PASS",
+    "DXF bilingual diagnostic help PASS",
     "DXF duplicate repair export PASS", "DXF circular edit diagnostics PASS",
     "DXF embedded assignment conflict PASS", "LattePanda original R2013 PASS",
     "Framedeck original R14 PASS",

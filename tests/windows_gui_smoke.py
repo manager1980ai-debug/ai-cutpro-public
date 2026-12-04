@@ -363,6 +363,29 @@ def probe_malformed_dxf(executable):
             else:
                 raise RuntimeError("DXF diagnostic details missing or incorrectly located: " + code)
         print("GUI DXF read causes PASS: DXF-1003 malformed coordinates and DXF-2004 unsupported type")
+        def diagnostic_language(text):
+            buttons = [b for b in report.descendants(control_type="Button")
+                       if b.element_info.automation_id == "DxfDiagnosticHelpLanguage"
+                       and b.window_text() == text]
+            if len(buttons) != 1:
+                raise RuntimeError("Missing or incorrect diagnostic language: " + text)
+            buttons[0].iface_invoke.Invoke()
+
+        def diagnostic_details_contain(*markers):
+            for _ in range(25):
+                if any(all(m in t.window_text() for m in markers)
+                       for t in report.descendants(control_type="Text")):
+                    return
+                time.sleep(0.2)
+            raise RuntimeError("Diagnostic language/selection was not applied: " + repr(markers))
+
+        diagnostic_language("Справка и отчёт: RU")
+        diagnostic_details_contain("Code: DXF-2004", "What happened:", "How to address it:",
+                                   "Problem coordinates: unknown", "Unsupported entity SPLINE skipped",
+                                   f"line {source_lines.index('SPLINE')}.",
+                                   "Repair availability: Automatic repair is not available.")
+        diagnostic_language("Справка и отчёт: EN")
+        diagnostic_details_contain("Код: DXF-2004", "Как исправить:", "Unsupported entity SPLINE skipped")
         def diagnostic_filter(prefix, show_code, hide_code):
             matches = [b for b in report.descendants(control_type="Button")
                        if b.window_text().startswith(prefix)]
@@ -383,7 +406,8 @@ def probe_malformed_dxf(executable):
         filtered_path = export_dir / "diagnostics_filtered.txt"
         full_path = export_dir / "diagnostics_full.txt"
         search_path = export_dir / "diagnostics_search.txt"
-        for path in (filtered_path, full_path, search_path):
+        english_path = export_dir / "diagnostics_english.txt"
+        for path in (filtered_path, full_path, search_path, english_path):
             path.unlink(missing_ok=True)
 
         def export_report(path, cancel=False):
@@ -445,6 +469,19 @@ def probe_malformed_dxf(executable):
         if ("Поиск: unsupported entity spline" not in searched_text or "DXF-2004:" not in searched_text
                 or any(code + ":" in searched_text for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
             raise RuntimeError("Saved diagnostics differ from the actual displayed search results")
+        diagnostic_language("Справка и отчёт: RU")
+        diagnostic_details_contain("Code: DXF-2004", "Technical details (original): Unsupported entity SPLINE skipped")
+        export_report(english_path)
+        english = english_path.read_text(encoding="utf-8")
+        if (not all(m in english for m in ("Search: unsupported entity spline", "DXF-2004:",
+                                           "Not clearance for cutting.", "Problem coordinates: unknown.",
+                                           "Repair availability: Automatic repair is not available.",
+                                           f"line {source_lines.index('SPLINE')}."))
+                or any(code + ":" in english for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
+            raise RuntimeError("Native English report differs from the selected diagnostic")
+        diagnostic_language("Справка и отчёт: EN")
+        diagnostic_details_contain("Код: DXF-2004", "Доступность ремонта:")
+        print("GUI DXF bilingual diagnostic help PASS: language switch, selection preserved, native filtered export")
         search_for("no matching diagnostic 9000", [])
         search.iface_value.SetValue("")
         diagnostic_filter("Ошибки (", "DXF-1005", "DXF-2001")

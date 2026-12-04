@@ -767,6 +767,22 @@ Assert(searchedReport.Contains("Поиск: DXF-2004") && searchedReport.Contain
        "Exported diagnostic report uses exactly the visible search and severity");
 Console.WriteLine("DXF diagnostic search PASS: exact code, RU/EN, severity, and exported subset");
 
+var anchoredUnsupported = searchableReport[1] with { FirstEntityRecordLine = 27 };
+var enDetails = DxfDiagnosticReport.DescribeFinding(anchoredUnsupported, english: true);
+var enExport = DxfDiagnosticReport.Format([searchableReport[0], anchoredUnsupported],
+    DxfDiagnosticSeverity.Error, "unsupported entity spline", english: true);
+Assert(enExport.Contains(enDetails) && enExport.Contains("Search: unsupported entity spline") &&
+       enExport.Contains("Report entries: 1 of 2.") && enExport.Contains("Not clearance for cutting.") &&
+       enExport.Contains("DXF-2004:") && !enExport.Contains("DXF-1003:") &&
+       enDetails.Contains("Error: validation failed") &&
+       enDetails.Contains("start of the first affected entity, line 27. Problem coordinates: unknown.") &&
+       enDetails.Contains("How to address it: ") &&
+       enDetails.Contains("Repair availability: Automatic repair is not available.") &&
+       enDetails.Contains("Technical details (original): Unsupported entity SPLINE skipped") &&
+       DxfDiagnosticReport.DescribeFinding(anchoredUnsupported).Contains("строка №27."),
+       "Offline English help and selected report agree without inventing coordinates or promising repair");
+Console.WriteLine("DXF bilingual diagnostic help PASS: localized findings and export, technical evidence retained");
+
 DxfDiagnosticFinding FindingWithSuggestion(string code) =>
     new(DxfDiagnosticCatalog.ByCode(code), "DXF file may contain arbitrary text and a repair claim.",
         DxfDiagnosticSeverity.Error);
@@ -3056,7 +3072,9 @@ RejectedCirclePlacement CheckPlacementRejection(double x, int? contactRing)
                structured.ContactRingNumber == contactRing && !retained.CanUndo &&
                ((DxfCircle)retained.Current.Shapes[1]) == circleHole &&
                DxfDiagnosticReport.Format([diagnostic]).Contains(diagnostic.LocationRu) &&
-               diagnostic.LocationRu.Contains("Изменение не применено."),
+               diagnostic.LocationRu.Contains("Изменение не применено.") &&
+               diagnostic.LocationEn.Contains("Change not applied.") &&
+               diagnostic.LocationEn.Contains(contactRing is null ? "changes the ownership" : "The contact point is not specified."),
                "Typed CIRCLE placement error preserves the original and the attempted dimensions");
         return structured;
     }

@@ -44,7 +44,7 @@ python tests/stage2_evidence.py --lattepanda /path/lattepanda.dxf --framedeck /p
 
 Сценарий записывает SHA, версии инструментов, суммы обоих оригиналов,
 логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Ubuntu CI сохраняет только
-JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headless-Evidence. Отсутствие
+JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headless-Evidence. [№672](https://github.com/manager1980ai-debug/ai-cutpro-public/actions/runs/47296652526) подтвердил этот прогон; SHA кандидата и суммы шести логов сверены с манифестом артефакта. Отсутствие
 обязательного сигнала, несовпадение оригинала, изменение ревизии или сбой шага
 считаются ошибкой. `passed-headless` не заменяет нативные тесты Windows и
 ручную приёмку; результаты связываются с той же ревизией.

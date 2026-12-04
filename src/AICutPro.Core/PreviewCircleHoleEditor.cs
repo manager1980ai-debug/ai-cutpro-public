@@ -6,6 +6,13 @@ public sealed record RejectedCirclePlacement(int CircleNumber, DxfCircle Origina
     public string LocationRu => FormattableString.Invariant(
         $"Исходная CIRCLE №{CircleNumber}: центр ({Original.Center.X:G17}; {Original.Center.Y:G17}) мм, Ø{2 * Original.Radius:G17} мм. Предложено: центр ({RequestedCenter.X:G17}; {RequestedCenter.Y:G17}) мм, Ø{RequestedDiameterMm:G17} мм. Изменение не применено.");
 
+    public string LocationEn => FormattableString.Invariant(
+        $"Original CIRCLE #{CircleNumber}: center ({Original.Center.X:G17}; {Original.Center.Y:G17}) mm, Ø{2 * Original.Radius:G17} mm. Requested: center ({RequestedCenter.X:G17}; {RequestedCenter.Y:G17}) mm, Ø{RequestedDiameterMm:G17} mm. Change not applied.");
+
+    public string ReasonEn => ContactRingNumber is int ring
+        ? FormattableString.Invariant($"The proposed circle touches or crosses verified contour #{ring}. The contact point is not specified.")
+        : "The proposed circle changes the ownership of a hole or nested contour.";
+
     public string ReasonRu => ContactRingNumber is int ring
         ? FormattableString.Invariant($"Предложенная окружность касается или пересекает проверенный контур №{ring}. Точка контакта не указана.")
         : "Предложенная окружность меняет принадлежность отверстия или вложенного контура.";

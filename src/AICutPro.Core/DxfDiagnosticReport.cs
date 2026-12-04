@@ -18,6 +18,17 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
                 ? FormattableString.Invariant($"Место в исходном DXF: начало первого проблемного объекта, строка №{FirstEntityRecordLine}. Координаты проблемы: не определены.")
                 : "Координаты проблемы: не определены");
 
+    public string LocationEn => CirclePlacement is { } placement
+        ? placement.LocationEn + " " + placement.ReasonEn
+        : (LinePair is { } pair
+            ? FormattableString.Invariant(
+                $"Problem coordinates: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) mm; LINE #{pair.KeptNumber} and #{pair.RemovedNumber}.")
+            : SourcePairStop is { CodeLine: > 0 } stop
+                ? FormattableString.Invariant($"Source DXF: group code on line {stop.CodeLine}. Problem coordinates: unknown.")
+                : FirstEntityRecordLine is > 0
+                    ? FormattableString.Invariant($"Source DXF: start of the first affected entity, line {FirstEntityRecordLine}. Problem coordinates: unknown.")
+                    : "Problem coordinates: unknown");
+
     // A suggested check is not a decision that this drawing can be edited.
     // Applicability remains in the repair tool, after full geometry validation.
     public string RepairGuidanceRu => Help.Code switch
@@ -33,6 +44,21 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
         "GEO-3005" => "Автоматическое исправление недоступно: сначала определите нужное соединение.",
         _ => "Автоматическое исправление пока недоступно."
     };
+
+    public string RepairGuidanceEn => Help.Code switch
+    {
+        "DXF-1003" => "Read-only diagnostics for broken pairs; missing data is not reconstructed.",
+        "DXF-1005" => "Editing and DXF export are unavailable for a partial drawing.",
+        "DXF-1007" => "DXF recovery does not apply to other file formats.",
+        "GEO-3001" => "Only an unambiguous outer outline is eligible for the single-gap check; confirmation is required.",
+        "GEO-3002" when LinePair is not null =>
+            "An exact duplicate was found. Check topology and confirm before removal.",
+        "GEO-3004" when CirclePlacement is not null =>
+            "Try a different center or diameter and validate again. No automatic correction was applied.",
+        "GEO-3005" => "Automatic repair is unavailable: establish the intended connection first.",
+        _ => "Automatic repair is not available."
+    };
+
 }
 
 /// <summary>Local text report only: no CAD output, edits, commands or network requests.</summary>
@@ -45,6 +71,27 @@ public static class DxfDiagnosticReport
         DxfDiagnosticSeverity.Information => "Сведения, не разрешение на резку",
         _ => throw new ArgumentOutOfRangeException(nameof(severity))
     };
+
+    public static string DescribeSeverityEn(DxfDiagnosticSeverity severity) => severity switch
+    {
+        DxfDiagnosticSeverity.Error => "Error: validation failed",
+        DxfDiagnosticSeverity.Warning => "Warning",
+        DxfDiagnosticSeverity.Information => "Information, not clearance for cutting",
+        _ => throw new ArgumentOutOfRangeException(nameof(severity))
+    };
+
+    // Retain original technical text rather than translating untrusted drawing messages.
+    public static string DescribeFinding(DxfDiagnosticFinding item, bool english = false)
+    {
+        var help = item.Help;
+        return english
+            ? $"Category: {DescribeSeverityEn(item.Severity)}\nLayer: {item.Layer ?? "unknown"}\n" +
+              $"{item.LocationEn}\nWhat happened: {help.ExplanationEn}\nHow to address it: {help.AdviceEn}\n" +
+              $"Repair availability: {item.RepairGuidanceEn}\nTechnical details (original): {item.TechnicalMessage}"
+            : $"Категория: {DescribeSeverity(item.Severity)}\nСлой: {item.Layer ?? "не установлен"}\n" +
+              $"{item.LocationRu}\nЧто произошло: {help.ExplanationRu}\nКак исправить: {help.AdviceRu}\n" +
+              $"Доступность ремонта: {item.RepairGuidanceRu}\nТехнические подробности: {item.TechnicalMessage}";
+    }
 
     private static string[] Terms(string? query) =>
         (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -82,26 +129,24 @@ public static class DxfDiagnosticReport
     }
 
     public static string Format(IReadOnlyList<DxfDiagnosticFinding> findings,
-        DxfDiagnosticSeverity? filter = null, string? query = null)
+        DxfDiagnosticSeverity? filter = null, string? query = null, bool english = false)
     {
         var selected = Select(findings, filter, query);
-        var report = new StringBuilder("AI CutPro | Диагностика DXF\n");
-        report.AppendLine("Локальный отчёт. Не является разрешением на резку.");
-        report.Append("Категория: ").AppendLine(filter is { } severity ? DescribeSeverity(severity) : "Все");
+        var report = new StringBuilder(english ? "AI CutPro | DXF Diagnostics\n" : "AI CutPro | Диагностика DXF\n");
+        report.AppendLine(english ? "Local report. Not clearance for cutting." : "Локальный отчёт. Не является разрешением на резку.");
+        report.Append(english ? "Category: " : "Категория: ").AppendLine(filter is { } severity
+            ? english ? DescribeSeverityEn(severity) : DescribeSeverity(severity)
+            : english ? "All" : "Все");
         var normalizedQuery = string.Join(" ", Terms(query));
         if (normalizedQuery.Length > 0)
-            report.Append("Поиск: ").AppendLine(normalizedQuery);
-        report.AppendLine(FormattableString.Invariant($"Записей в отчёте: {selected.Length} из {findings.Count}."));
+            report.Append(english ? "Search: " : "Поиск: ").AppendLine(normalizedQuery);
+        report.AppendLine(english
+            ? FormattableString.Invariant($"Report entries: {selected.Length} of {findings.Count}.")
+            : FormattableString.Invariant($"Записей в отчёте: {selected.Length} из {findings.Count}."));
         foreach (var item in selected)
         {
-            report.AppendLine().Append(item.Help.Code).Append(": ").AppendLine(item.Help.TitleRu);
-            report.Append("Категория: ").AppendLine(DescribeSeverity(item.Severity));
-            report.Append("Слой: ").AppendLine(item.Layer ?? "не установлен");
-            report.AppendLine(item.LocationRu);
-            report.Append("Что произошло: ").AppendLine(item.Help.ExplanationRu);
-            report.Append("Как исправить: ").AppendLine(item.Help.AdviceRu);
-            report.Append("Доступность ремонта: ").AppendLine(item.RepairGuidanceRu);
-            report.Append("Технические подробности: ").AppendLine(item.TechnicalMessage);
+            report.AppendLine().Append(item.Help.Code).Append(": ").AppendLine(english ? item.Help.TitleEn : item.Help.TitleRu);
+            report.AppendLine(DescribeFinding(item, english));
         }
         return report.ToString();
     }

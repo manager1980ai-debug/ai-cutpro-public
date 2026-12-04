@@ -40,6 +40,9 @@ public sealed class DxfDiagnosticsWindow : Window
         };
         _details = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var list = new ListBox();
+        var englishHelp = false;
+        var language = new Button { Content = "Справка и отчёт: RU" };
+        AutomationProperties.SetAutomationId(language, "DxfDiagnosticHelpLanguage");
         var counts = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var search = new TextBox { Watermark = "Поиск по коду, тексту или типу (RU/EN)", MaxLength = 120 };
         AutomationProperties.SetAutomationId(search, "DxfDiagnosticSearchBox");
@@ -50,7 +53,7 @@ public sealed class DxfDiagnosticsWindow : Window
         var showLine = new Button { Content = "Показать точный дубль на чертеже", IsEnabled = false };
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
-        void SetFilter(DxfDiagnosticSeverity? severity)
+        void SetFilter(DxfDiagnosticSeverity? severity, DxfDiagnosticFinding? keep = null)
         {
             currentFilter = severity;
             var visible = DxfDiagnosticReport.Select(findings, currentFilter, search.Text);
@@ -58,8 +61,8 @@ public sealed class DxfDiagnosticsWindow : Window
             {
                 Content = f.LinePair is { } pair
                     ? $"{f.Help.Code}: LINE №{pair.KeptNumber} и №{pair.RemovedNumber} ({f.Layer})"
-                    : $"{f.Help.Code}: {f.Help.TitleRu}" +
-                        (f.Layer is null ? "" : $" (слой {f.Layer})"),
+                    : $"{f.Help.Code}: {(englishHelp ? f.Help.TitleEn : f.Help.TitleRu)}" +
+                        (f.Layer is null ? "" : englishHelp ? $" (layer {f.Layer})" : $" (слой {f.Layer})"),
                 Tag = f
             }).ToArray();
             export.IsEnabled = !exportBusy && visible.Length > 0;
@@ -67,9 +70,10 @@ public sealed class DxfDiagnosticsWindow : Window
             counts.Text = $"Показано: {visible.Length} из {findings.Count}.";
             if (visible.Length > 0)
             {
-                list.SelectedIndex = 0;
-                ShowDetails(visible[0]);
-                showLine.IsEnabled = showOnDrawing is not null && visible[0].LinePair is not null;
+                var index = keep is null ? 0 : Math.Max(0, Array.IndexOf(visible, keep));
+                list.SelectedIndex = index;
+                ShowDetails(visible[index], englishHelp);
+                showLine.IsEnabled = showOnDrawing is not null && visible[index].LinePair is not null;
             }
             else
                 _details.Text = findings.Count == 0
@@ -90,6 +94,14 @@ public sealed class DxfDiagnosticsWindow : Window
         AddFilter("Ошибки", DxfDiagnosticSeverity.Error);
         AddFilter("Предупреждения", DxfDiagnosticSeverity.Warning);
         AddFilter("Сведения", DxfDiagnosticSeverity.Information);
+        filters.Children.Add(language);
+        language.Click += (_, _) =>
+        {
+            var selected = (list.SelectedItem as ListBoxItem)?.Tag as DxfDiagnosticFinding;
+            englishHelp = !englishHelp;
+            language.Content = englishHelp ? "Справка и отчёт: EN" : "Справка и отчёт: RU";
+            SetFilter(currentFilter, selected);
+        };
 
         var grid = new Grid
         {
@@ -127,10 +139,11 @@ public sealed class DxfDiagnosticsWindow : Window
             exportBusy = true;
             var filter = currentFilter;
             var query = search.Text;
+            var english = englishHelp;
             export.IsEnabled = false;
             try
             {
-                var report = DxfDiagnosticReport.Format(findings, filter, query);
+                var report = DxfDiagnosticReport.Format(findings, filter, query, english);
                 var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Сохранить отчёт диагностики AI CutPro",
@@ -179,7 +192,7 @@ public sealed class DxfDiagnosticsWindow : Window
         {
             if (list.SelectedItem is ListBoxItem { Tag: DxfDiagnosticFinding finding })
             {
-                ShowDetails(finding);
+                ShowDetails(finding, englishHelp);
                 showLine.IsEnabled = showOnDrawing is not null && finding.LinePair is not null;
             }
             else
@@ -189,19 +202,15 @@ public sealed class DxfDiagnosticsWindow : Window
         SetFilter(null);
     }
 
-    private void ShowDetails(DxfDiagnosticFinding finding)
+    private void ShowDetails(DxfDiagnosticFinding finding, bool english)
     {
         var help = finding.Help;
-        var severity = DxfDiagnosticReport.DescribeSeverity(finding.Severity);
-        _details.Text =
-            $"Код: {help.Code}\nКатегория: {severity}\n" +
-            $"Проблема: {help.TitleRu}\n" +
-            (finding.Layer is null ? "Слой: не установлен\n" : $"Слой: {finding.Layer}\n") +
-            finding.LocationRu + "\n\n" +
-            $"Что произошло: {help.ExplanationRu}\n\n" +
-            $"Как исправить: {help.AdviceRu}\n\n" +
-            $"Доступность ремонта: {finding.RepairGuidanceRu}\n\n" +
-            $"Технические подробности:\n{finding.TechnicalMessage}\n\n" +
-            "Сохраняйте исходный DXF. Непроверенная геометрия не допускается к резке.";
+        _details.Text = english
+            ? $"Code: {help.Code}\nProblem: {help.TitleEn}\n" +
+              DxfDiagnosticReport.DescribeFinding(finding, english) +
+              "\n\nKeep the original DXF. Unverified geometry is not cleared for cutting."
+            : $"Код: {help.Code}\nПроблема: {help.TitleRu}\n" +
+              DxfDiagnosticReport.DescribeFinding(finding) +
+              "\n\nСохраняйте исходный DXF. Непроверенная геометрия не допускается к резке.";
     }
 }
