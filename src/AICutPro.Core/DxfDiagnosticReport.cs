@@ -7,9 +7,11 @@ public enum DxfDiagnosticSeverity { Error, Warning, Information }
 public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string TechnicalMessage,
     DxfDiagnosticSeverity Severity, string? Layer = null, DuplicateLineChange? LinePair = null,
     DxfPairStop? SourcePairStop = null, int? FirstEntityRecordLine = null,
-    RejectedCirclePlacement? CirclePlacement = null)
+    RejectedCirclePlacement? CirclePlacement = null, DxfLineCrossing? LineCrossing = null)
 {
-    public string LocationRu => CirclePlacement?.LocationRu ?? (LinePair is { } pair
+    public string LocationRu => LineCrossing is { } crossing
+        ? FormattableString.Invariant($"Пересечение LINE №{crossing.FirstNumber} и №{crossing.SecondNumber}: ({crossing.Position.X:0.#########}; {crossing.Position.Y:0.#########}) мм.")
+        : CirclePlacement?.LocationRu ?? (LinePair is { } pair
         ? FormattableString.Invariant(
             $"Координаты проблемы: ({pair.KeptLine.Start.X:G17}; {pair.KeptLine.Start.Y:G17}) → ({pair.KeptLine.End.X:G17}; {pair.KeptLine.End.Y:G17}) мм; LINE №{pair.KeptNumber} и №{pair.RemovedNumber}.")
         : SourcePairStop is { CodeLine: > 0 } stop
@@ -18,7 +20,9 @@ public sealed record DxfDiagnosticFinding(DxfDiagnosticHelp Help, string Technic
                 ? FormattableString.Invariant($"Место в исходном DXF: начало первого проблемного объекта, строка №{FirstEntityRecordLine}. Координаты проблемы: не определены.")
                 : "Координаты проблемы: не определены");
 
-    public string LocationEn => CirclePlacement is { } placement
+    public string LocationEn => LineCrossing is { } crossing
+        ? FormattableString.Invariant($"Crossing of LINE #{crossing.FirstNumber} and #{crossing.SecondNumber}: ({crossing.Position.X:0.#########}; {crossing.Position.Y:0.#########}) mm.")
+        : CirclePlacement is { } placement
         ? placement.LocationEn + " " + placement.ReasonEn
         : (LinePair is { } pair
             ? FormattableString.Invariant(

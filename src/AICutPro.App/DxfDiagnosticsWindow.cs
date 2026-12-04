@@ -19,7 +19,8 @@ public sealed class DxfDiagnosticsWindow : Window
     private readonly TextBlock _details;
 
     public DxfDiagnosticsWindow(IReadOnlyList<DxfDiagnosticFinding> findings,
-        Func<DuplicateLineChange, bool>? showOnDrawing = null)
+        Func<DuplicateLineChange, bool>? showOnDrawing = null,
+        Func<DxfLineCrossing, bool>? showCrossing = null)
     {
         Title = "AI CutPro | Диагностика DXF";
         Width = 940;
@@ -53,6 +54,13 @@ public sealed class DxfDiagnosticsWindow : Window
         var showLine = new Button { Content = "Показать точный дубль на чертеже", IsEnabled = false };
         var filters = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
 
+        void UpdateMarkerButton(DxfDiagnosticFinding? finding)
+        {
+            var crossing = finding?.LineCrossing is not null;
+            showLine.Content = crossing ? "Показать пересечение на чертеже" : "Показать точный дубль на чертеже";
+            showLine.IsEnabled = crossing ? showCrossing is not null : showOnDrawing is not null && finding?.LinePair is not null;
+        }
+
         void SetFilter(DxfDiagnosticSeverity? severity, DxfDiagnosticFinding? keep = null)
         {
             currentFilter = severity;
@@ -66,14 +74,14 @@ public sealed class DxfDiagnosticsWindow : Window
                 Tag = f
             }).ToArray();
             export.IsEnabled = !exportBusy && visible.Length > 0;
-            showLine.IsEnabled = showOnDrawing is not null && visible.FirstOrDefault()?.LinePair is not null;
+            UpdateMarkerButton(visible.FirstOrDefault());
             counts.Text = $"Показано: {visible.Length} из {findings.Count}.";
             if (visible.Length > 0)
             {
                 var index = keep is null ? 0 : Math.Max(0, Array.IndexOf(visible, keep));
                 list.SelectedIndex = index;
                 ShowDetails(visible[index], englishHelp);
-                showLine.IsEnabled = showOnDrawing is not null && visible[index].LinePair is not null;
+                UpdateMarkerButton(visible[index]);
             }
             else
                 _details.Text = findings.Count == 0
@@ -123,9 +131,11 @@ public sealed class DxfDiagnosticsWindow : Window
         actions.Children.Add(close);
         showLine.Click += (_, _) =>
         {
-            if (list.SelectedItem is not ListBoxItem { Tag: DxfDiagnosticFinding { LinePair: { } pair } })
+            if (list.SelectedItem is not ListBoxItem { Tag: DxfDiagnosticFinding finding })
                 return;
-            if (showOnDrawing?.Invoke(pair) == true)
+            var shown = finding.LineCrossing is { } crossing ? showCrossing?.Invoke(crossing)
+                : finding.LinePair is { } pair ? showOnDrawing?.Invoke(pair) : false;
+            if (shown == true)
                 Close();
             else
                 saveStatus.Text = "Чертёж изменился. Откройте свежий отчёт.";
@@ -193,10 +203,10 @@ public sealed class DxfDiagnosticsWindow : Window
             if (list.SelectedItem is ListBoxItem { Tag: DxfDiagnosticFinding finding })
             {
                 ShowDetails(finding, englishHelp);
-                showLine.IsEnabled = showOnDrawing is not null && finding.LinePair is not null;
+                UpdateMarkerButton(finding);
             }
             else
-                showLine.IsEnabled = false;
+                UpdateMarkerButton(null);
         };
         search.TextChanged += (_, _) => SetFilter(currentFilter);
         SetFilter(null);

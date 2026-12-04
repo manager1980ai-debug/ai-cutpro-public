@@ -715,6 +715,34 @@ DxfImportResult WithExtra(DxfImportResult source, params DxfLine[] extra) {
     var shapes = source.Shapes.Concat(extra).ToArray();
     return source with { Shapes = shapes, ReadAudit = new(shapes.Length, 0, false) };
 }
+DxfImportResult ClosedLines(params Point2[] points) => GapFixture(points
+    .Select((point, i) => (point, points[(i + 1) % points.Length])).ToArray());
+var bowTieClosed = ClosedLines(new(10, 10), new(110, 110), new(10, 110), new(110, 10));
+var locatedCrossing = DxfLineCrossingDiagnostic.Find(bowTieClosed);
+Assert(locatedCrossing == new DxfLineCrossing("OUTER", 1, 3, new(60, 60)) &&
+       DxfLineCrossingDiagnostic.Find(ClosedLines(new(0.125, 0), new(100.125, 100),
+           new(0.125, 100), new(100.125, 0)))?.Position == new Point2(50.125, 50),
+       "A proper LINE interior crossing uses source numbering and exact grid predicates");
+var crossingFinding = new DxfDiagnosticFinding(DxfDiagnosticCatalog.ByCode("GEO-3003"),
+    "Single proper crossing", DxfDiagnosticSeverity.Error, "OUTER", LineCrossing: locatedCrossing);
+Assert(crossingFinding.LocationRu.Contains("LINE №1 и №3: (60; 60) мм") &&
+       DxfDiagnosticReport.Format([crossingFinding], english: true)
+           .Contains("LINE #1 and #3: (60; 60) mm"),
+       "Verified crossing location is available to the RU/EN report");
+Assert(DxfLineCrossingDiagnostic.Find(ClosedLines(new(0, 0), new(100, 0), new(100, 100),
+           new(50, 0), new(0, 100))) is null &&
+       DxfLineCrossingDiagnostic.Find(ClosedLines(new(0, 0), new(100, 0), new(50, 0),
+           new(100, 100), new(0, 100))) is null &&
+       DxfLineCrossingDiagnostic.Find(ClosedLines(new(0, 100), new(59, -81), new(-95, 31),
+           new(95, 31), new(-59, -81))) is null &&
+       DxfLineCrossingDiagnostic.Find(ClosedLines(new(0.0001, 0), new(100, 100),
+           new(0, 100), new(100, 0))) is null &&
+       DxfLineCrossingDiagnostic.Find(WithExtra(bowTieClosed, new DxfLine("OUTER", new(10, 10), new(20, 10)))) is null &&
+       DxfLineCrossingDiagnostic.Find(bowTieClosed with { ReadAudit = new(4, 1, false) }) is null &&
+       DxfLineCrossingDiagnostic.Find(bowTieClosed with { InsUnits = null }) is null,
+       "Touch, overlap, multiple crossings, off-grid, branch, partial and unconfirmed units get no marker");
+Console.WriteLine("DXF single LINE crossing location PASS: exact grid predicates, bounded scope and no ambiguous marker");
+
 var bowTieGap = GapFixture((new(0.2, 0), new(100, 100)), (new(100, 100), new(0, 100)),
     (new(0, 100), new(100, 0)), (new(100, 0), new(0, 0)));
 var disjointGap = WithExtra(openOutline,

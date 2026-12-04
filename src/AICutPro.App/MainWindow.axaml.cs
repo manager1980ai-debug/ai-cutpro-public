@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private int? _selectedPlacement;
     private int? _selectedDxfLine;
     private (DxfImportResult Document, DxfLine Line)? _diagnosticLineHighlight;
+    private (DxfImportResult Document, IReadOnlyList<DxfDiagnosticFinding> Report, Point2 Point)? _diagnosticCrossingHighlight;
     private double _zoom = 1;
     private double _panX, _panY;
     private double _viewScale, _viewOx, _viewOy;
@@ -185,6 +186,9 @@ public partial class MainWindow : Window
     {
         if (_diagnosticLineHighlight is { } focus && !ReferenceEquals(focus.Document, _dxfPreview))
             _diagnosticLineHighlight = null;
+        if (_diagnosticCrossingHighlight is { } crossing &&
+            (!ReferenceEquals(crossing.Document, _dxfPreview) || !ReferenceEquals(crossing.Report, _dxfDiagnostics)))
+            _diagnosticCrossingHighlight = null;
         if (SheetCanvas.Bounds.Width < 40 || SheetCanvas.Bounds.Height < 40) return;
         SheetCanvas.Children.Clear();
         if (_dxfPreview is not null) { RenderDxf(); return; }
@@ -436,6 +440,18 @@ public partial class MainWindow : Window
                 Stroke = Brush.Parse("#F662C4"), StrokeThickness = 5, IsHitTestVisible = false
             });
         }
+        if (_diagnosticCrossingHighlight is { } crossing)
+        {
+            var dot = new Ellipse
+            {
+                Width = 12, Height = 12, Fill = Brush.Parse("#4DF4A5"),
+                Stroke = Brush.Parse("#101D2A"), StrokeThickness = 2, IsHitTestVisible = false
+            };
+            Canvas.SetLeft(dot, X(crossing.Point.X) - 6);
+            Canvas.SetTop(dot, Y(crossing.Point.Y) - 6);
+            SheetCanvas.Children.Add(dot);
+        }
+
     }
 
     private void ShowSheetOperationsClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -499,10 +515,23 @@ public partial class MainWindow : Window
                 !Equals(document.Shapes[pair.KeptNumber - 1], pair.KeptLine) ||
                 !Equals(document.Shapes[pair.RemovedNumber - 1], pair.RemovedLine))
                 return false;
+            _diagnosticCrossingHighlight = null;
             _diagnosticLineHighlight = (document, pair.KeptLine);
             ResetView();
             RenderSheet();
             StatusText.Text = $"На чертеже выделены совпадающие LINE №{pair.KeptNumber} и №{pair.RemovedNumber}. Геометрия не изменена.";
+            Activate();
+            return true;
+        }, crossing =>
+        {
+            if (document is null || !ReferenceEquals(document, _dxfPreview) ||
+                !ReferenceEquals(report, _dxfDiagnostics))
+                return false;
+            _diagnosticLineHighlight = null;
+            _diagnosticCrossingHighlight = (document, report, crossing.Position);
+            ResetView();
+            RenderSheet();
+            StatusText.Text = $"На чертеже отмечено пересечение LINE №{crossing.FirstNumber} и №{crossing.SecondNumber}. Геометрия не изменена.";
             Activate();
             return true;
         });
@@ -758,6 +787,8 @@ public partial class MainWindow : Window
                 throw new FormatException(
                     "Импорт не должен заменять DXF и назначения открытого проекта.");
             _dxfDiagnostics = [];
+            if (_diagnosticCrossingHighlight is not null)
+                RenderSheet();
             if (bytes.Length is <= 0 or > 8_000_000)
                 throw new FormatException("DXF file must contain 1..8000000 bytes.");
             var loaded = diagnosticPrefix
@@ -879,6 +910,11 @@ public partial class MainWindow : Window
             var blocking = gate.BlockingIssues.ToHashSet(StringComparer.Ordinal);
             var findings = geometryIssues.Select(issue => DxfDiagnosticCatalog.CreateDocumentFinding(
                 imported, issue, blocking.Contains(issue) ? DxfDiagnosticSeverity.Error : DxfDiagnosticSeverity.Warning)).ToList();
+            if (loaded.Document.InsUnits == 4 && DxfLineCrossingDiagnostic.Find(imported) is { } crossing)
+                findings.Insert(0, new DxfDiagnosticFinding(
+                    DxfDiagnosticCatalog.ByCode("GEO-3003"),
+                    "Single proper interior crossing between source LINE entities; no repair applied.",
+                    DxfDiagnosticSeverity.Error, crossing.Layer, LineCrossing: crossing));
             if (partialAudit is not null)
                 findings.Insert(0, new DxfDiagnosticFinding(
                     DxfDiagnosticCatalog.ByCode("DXF-1005"), partialAudit.DescribeRu(),
@@ -919,6 +955,8 @@ public partial class MainWindow : Window
             new DxfDiagnosticFinding(DxfDiagnosticCatalog.Classify(ex), ex.Message,
                 DxfDiagnosticSeverity.Error)
         ];
+        if (_diagnosticCrossingHighlight is not null)
+            RenderSheet(); // The attempted import invalidated the previous report even if the drawing remains visible.
         StatusText.Text = "Не удалось прочитать DXF. " + DxfDiagnosticCatalog.ExplainRu(ex) +
                           " Откройте «Диагностика DXF (все замечания)» для подробностей.";
     }

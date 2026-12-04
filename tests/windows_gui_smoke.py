@@ -1250,6 +1250,70 @@ def probe_exact_line_repair(executable, native_roundtrip=False):
             proc.kill()
 
 
+def probe_line_crossing(executable):
+    target = (pathlib.Path.cwd() / "dist" / "line_crossing.dxf").resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    records = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4", "0", "ENDSEC",
+               "0", "SECTION", "2", "ENTITIES"]
+    vertices = [(10, 10), (110, 110), (10, 110), (110, 10)]
+    for (x, y), (xx, yy) in zip(vertices, vertices[1:] + vertices[:1]):
+        records += ["0", "LINE", "8", "OUTER", "10", str(x), "20", str(y), "11", str(xx), "21", str(yy)]
+    records += ["0", "ENDSEC", "0", "EOF"]
+    payload = ("\n".join(records) + "\n").encode("ascii")
+    target.write_bytes(payload)
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
+
+    def wait_for(check, label):
+        for _ in range(35):
+            if found := check():
+                return found
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Single LINE crossing GUI: missing " + label)
+
+    def windows():
+        return [w for w in Desktop(backend="uia").windows()
+                if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(win, label):
+        wait_for(lambda: next((b for b in win.descendants(control_type="Button")
+                              if b.window_text() == label and b.is_enabled()), None), label).iface_invoke.Invoke()
+
+    def status(win, marker):
+        wait_for(lambda: any(marker in t.window_text() for t in win.descendants(control_type="Text")), marker)
+
+    try:
+        main = wait_for(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main window")
+        status(main, "DXF:")
+        click(main, "Диагностика DXF (все замечания)")
+        report = wait_for(lambda: next((w for w in windows() if "Диагностика DXF" in w.window_text()), None),
+                          "diagnostic report")
+        status(report, "Код: GEO-3003")
+        status(report, "Пересечение LINE №1 и №3: (60; 60) мм.")
+        status(report, "Автоматическое исправление пока недоступно.")
+        click(report, "Показать пересечение на чертеже")
+        status(main, "На чертеже отмечено пересечение LINE №1 и №3. Геометрия не изменена.")
+        wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()), "closed report")
+
+        def drawn_marker():
+            colors = main.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000) or []
+            return any(rgb == (77, 244, 165) and count >= 24 for count, rgb in colors)
+
+        wait_for(drawn_marker, "drawn crossing marker")
+        click(main, "Отменить изменение")
+        status(main, "Нет изменений DXF для отмены")
+        if target.read_bytes() != payload:
+            raise RuntimeError("Locating a crossing changed original DXF bytes")
+        print("GUI LINE crossing location PASS: exact source edges, rendered marker, no edit")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
     target = (pathlib.Path.cwd() / "dist" / ("line_branch.dxf" if branch else "line_gap.dxf")).resolve()
     pairs = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "4",
@@ -1310,6 +1374,9 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
             status(report, "Слой: OUTER")
             status(report, "Это не доказывает")
             status(report, "Доступность ремонта: Автоматическое исправление недоступно")
+            if any(b.window_text() == "Показать пересечение на чертеже" and b.is_enabled()
+                   for b in report.descendants(control_type="Button")):
+                raise RuntimeError("Branch diagnostic offered an unverified crossing marker")
             click(report, "Закрыть")
             wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()), "report closed")
             click(main, "Проверить один разрыв LINE")
@@ -2116,6 +2183,9 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--line-crossing":
+        probe_line_crossing(executable)
+        return
     if len(sys.argv) > 3 and sys.argv[3] == "--gap-native":
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_single_line_gap(executable, native_roundtrip=True)
