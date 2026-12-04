@@ -534,6 +534,79 @@ def probe_mixed_dxf_layout(executable):
             proc.kill()
 
 
+def probe_dxf_contour_screen(executable):
+    """Render two real DXF rings, then prove a smaller sheet rejects the old preview."""
+    target = (pathlib.Path.cwd() / "dist" / "screen_contours.dxf").resolve()
+    target.write_text("\n".join([
+        "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
+        "0","SECTION","2","ENTITIES",
+        "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","200","20","200",
+        "10","1400","20","200","10","1400","20","1000","10","200","20","1000",
+        "0","CIRCLE","8","MODEL","10","600","20","600","40","150",
+        "0","ENDSEC","0","EOF",""
+    ]), encoding="ascii")
+    original = target.read_bytes()
+    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
+
+    def await_value(check, label):
+        for _ in range(40):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("DXF contour screen GUI: missing " + label)
+
+    def find_window(title):
+        return next((w for w in Desktop(backend="uia").windows()
+                     if w.process_id() == proc.pid and w.is_visible()
+                     and title in w.window_text()), None)
+
+    def click(win, label):
+        await_value(lambda: next((b for b in win.descendants(control_type="Button")
+                                  if b.window_text() == label), None), label).iface_invoke.Invoke()
+
+    def status(win, fragment):
+        await_value(lambda: any(fragment in t.window_text()
+                               for t in win.descendants(control_type="Text")), fragment)
+
+    try:
+        main = await_value(lambda: find_window("AI CutPro"), "main window")
+        status(main, "DXF:")
+        click(main, "Экранные контуры DXF")
+        screen = await_value(lambda: find_window("Экранные контуры DXF"), "separate preview window")
+        status(screen, "Материальные контуры: 1; вырезы: 1.")
+        status(screen, "Без CAM и команд станку.")
+        def drawn_rings():
+            colors = screen.capture_as_image().convert("RGB").getcolors(maxcolors=2_000_000)
+            if colors is None:
+                return False
+            counts = {rgb: count for count, rgb in colors}
+            return counts.get((75, 213, 244), 0) >= 20 and counts.get((247, 126, 187), 0) >= 20
+        await_value(drawn_rings, "cyan material and pink cutout rendered on canvas")
+        click(screen, "Закрыть контуры")
+        await_value(lambda: not find_window("Экранные контуры DXF"), "snapshot closed")
+        width = await_value(lambda: next((box for box in main.descendants(control_type="Edit")
+                                         if box.element_info.automation_id == "SheetWidthBox"), None),
+                            "sheet width")
+        width.iface_value.SetValue("500")
+        await_value(lambda: width.iface_value.CurrentValue == "500", "changed width")
+        click(main, "Применить размеры")
+        status(main, "Размеры стола и листа обновлены")
+        click(main, "Экранные контуры DXF")
+        status(main, "выходит за границы листа")
+        if find_window("Экранные контуры DXF") or target.read_bytes() != original:
+            raise RuntimeError("Refused preview reused old geometry or changed source DXF")
+        print("GUI DXF contour screen PASS: two drawn colors, no commands, smaller sheet refused")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_open_contour_layer(executable):
     """A real open LINE in a known DXF layer must identify that layer."""
     path = pathlib.Path.cwd() / "dist" / "gui_open_contour_layer.dxf"
@@ -857,8 +930,19 @@ def probe_single_line_gap(executable, branch=False):
         status(main, "Нет изменений DXF для отмены")
         click(propose(), "Это внешний контур: соединить")
         status(main, "Добавлен один соединительный LINE.")
+        click(main, "Экранные контуры DXF")
+        screen = wait_for(lambda: next((w for w in windows()
+                                       if "Экранные контуры DXF" in w.window_text()), None), "repaired contour screen")
+        status(screen, "Материальные контуры: 1; вырезы: 0.")
+        click(screen, "Закрыть контуры")
+        wait_for(lambda: not any("Экранные контуры DXF" in w.window_text() for w in windows()), "screen closed")
         click(main, "Отменить изменение")
         status(main, "Изменение отменено")
+        click(main, "Экранные контуры DXF")
+        status(main, "Экранные контуры DXF недоступны:")
+        if any("Экранные контуры DXF" in w.window_text() for w in windows()):
+            raise RuntimeError("Contour screen reused the valid edited geometry after Undo")
+        print("GUI DXF contour screen Undo PASS: prior edited snapshot not reused")
         click(main, "Повторить изменение")
         status(main, "Изменение повторено")
         click(main, "Проверить один разрыв LINE")
@@ -1515,6 +1599,7 @@ def main() -> None:
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
                     probe_mixed_dxf_layout(executable)
+                    probe_dxf_contour_screen(executable)
                     probe_ambiguous_dxf_header(executable)
                     probe_ambiguous_dxf_header(executable, units=True)
                     probe_exact_line_repair(executable)

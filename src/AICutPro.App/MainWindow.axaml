@@ -53,7 +53,7 @@
           <TextBox x:Name="TableWidthBox" AutomationProperties.AutomationId="TableWidthBox" Text="4000" Watermark="Ширина стола"/>
           <TextBox x:Name="TableHeightBox" AutomationProperties.AutomationId="TableHeightBox" Text="2000" Watermark="Высота стола"/>
           <TextBlock Text="Размер листа, мм" Foreground="#E8F4FF" FontWeight="Bold"/>
-          <TextBox x:Name="SheetWidthBox" Text="3000" Watermark="Ширина листа"/>
+          <TextBox x:Name="SheetWidthBox" AutomationProperties.AutomationId="SheetWidthBox" Text="3000" Watermark="Ширина листа"/>
           <TextBox x:Name="SheetHeightBox" Text="1500" Watermark="Высота листа"/>
           <Button Content="Применить размеры" Click="ApplyWorkspaceClicked"/>
           <Button Content="Новый раскрой" Click="NewLayoutClicked"/>
@@ -66,6 +66,7 @@
           <Button Content="Заменить DXF проекта (сброс назначений)" Click="ReplaceProjectDxfClicked"/>
           <TextBlock Text="Замена доступна для открытого проекта со встроенным DXF. Старые технологические назначения сбрасываются только после отдельного подтверждения; при отмене остаются нетронутыми." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <Button Content="Диагностика DXF (все замечания)" Click="ShowDxfDiagnosticsClicked"/>
+          <Button Content="Экранные контуры DXF" Click="ShowDxfContourScreenClicked"/>
           <Button Content="Проверить точные дубли LINE" Click="ReviewDuplicateLinesClicked"/>
           <TextBox x:Name="GapRepairLimitBox" AutomationProperties.AutomationId="GapRepairLimitBox" Watermark="Предел разрыва, мм (до 1)"/>
           <Button Content="Проверить один разрыв LINE" Click="ReviewSingleLineGapClicked"/>

@@ -31,6 +31,8 @@ public partial class MainWindow : Window
     private WorkspaceGeometry _workspace = WorkspaceGeometry.Default;
     private VirtualMachine _virtualMachine = VirtualMachine.Create(WorkspaceGeometry.Default);
     private DxfImportResult? _dxfPreview;
+    private DxfImportResult? _dxfContourScreenRejectedDocument;
+    private bool _dxfContourScreenBusy;
     private SheetOperationsWindow? _activeOperationsEditor;
     private DxfPreviewHistory? _dxfHistory;
     private IReadOnlyList<DxfDiagnosticFinding> _dxfDiagnostics = [];
@@ -508,6 +510,60 @@ public partial class MainWindow : Window
         StatusText.Text = $"Открыта диагностика DXF: {_dxfDiagnostics.Count} замечаний. CAM и резка запрещены.";
     }
 
+    private async void ShowDxfContourScreenClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_dxfContourScreenBusy)
+            return;
+        var document = _dxfPreview;
+        if (document is null || ReferenceEquals(document, _dxfContourScreenRejectedDocument))
+        {
+            StatusText.Text = "Экранные контуры DXF недоступны: откройте корректный DXF.";
+            return;
+        }
+        if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var tolerance))
+        {
+            StatusText.Text = "Экранные контуры DXF недоступны: проверьте допуск стыковки.";
+            return;
+        }
+        var sheet = _workspace.MaterialSheet;
+        bool StillCurrent() => ReferenceEquals(document, _dxfPreview) &&
+            !ReferenceEquals(document, _dxfContourScreenRejectedDocument) && sheet == _workspace.MaterialSheet &&
+            TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
+
+        _dxfContourScreenBusy = true;
+        try
+        {
+            StatusText.Text = "Проверяю экранные контуры DXF.";
+            var result = await System.Threading.Tasks.Task.Run(() => DxfVirtualContourPreview.Build(document, sheet, tolerance));
+            if (!StillCurrent())
+                return;
+            if (!result.IsReadyForDisplay)
+            {
+                StatusText.Text = "Экранные контуры DXF недоступны: " + string.Join("; ", result.Issues);
+                return;
+            }
+            var window = new DxfContourScreenWindow(result, sheet);
+            StatusText.Text = "Экранные контуры DXF построены. CAM и резка запрещены.";
+            // The modal owner cannot be edited. A pending file operation may
+            // still complete, so close if its result invalidates the snapshot.
+            var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            guard.Tick += (_, _) =>
+            {
+                if (!StillCurrent())
+                    window.Close();
+            };
+            guard.Start();
+            try { await window.ShowDialog(this); }
+            finally { guard.Stop(); }
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException)
+        {
+            if (StillCurrent())
+                StatusText.Text = "Экранные контуры DXF недоступны: " + ex.Message;
+        }
+        finally { _dxfContourScreenBusy = false; }
+    }
+
     private async void ImportDxfClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         try
@@ -842,6 +898,7 @@ public partial class MainWindow : Window
 
     private void ReportDxfImportFailure(Exception ex)
     {
+        _dxfContourScreenRejectedDocument = _dxfPreview;
         _dxfDiagnostics =
         [
             new DxfDiagnosticFinding(DxfDiagnosticCatalog.Classify(ex), ex.Message,
