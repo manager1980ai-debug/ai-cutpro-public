@@ -635,11 +635,53 @@ def verify_cad_n_reference_examples():
         print(f"{name}: independent CAD-N original DXF PASS; {len(rings)} rings, net area delta {delta:.8f} mm²")
 
 
+def latte_panda_rings(entities):
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import polygonize_full
+    edges, lengths = [], []
+    for entity in entities:
+        kind = entity.dxftype()
+        if kind == "LINE":
+            points = [entity.dxf.start, entity.dxf.end]
+            lengths.append((points[1] - points[0]).magnitude)
+        else:
+            assert kind in ("ARC", "CIRCLE") and tuple(entity.dxf.extrusion) == (0, 0, 1)
+            points = list(entity.flattening(0.0000005))
+            sweep_deg = ((entity.dxf.end_angle - entity.dxf.start_angle) % 360
+                         if kind == "ARC" else 360)
+            lengths.append(entity.dxf.radius * math.radians(sweep_deg))
+        assert all(abs(v.z) < 1e-10 for v in points)
+        edges.append(LineString([(round(v.x, 8), round(v.y, 8)) for v in points]))
+    faces, cuts, dangles, invalid = polygonize_full(edges)
+    assert all(g.is_empty for g in (cuts, dangles, invalid))
+    rings = [Polygon(g.exterior) for g in faces.geoms]
+    assert all(g.is_valid for g in rings)
+    assert all(a.boundary.disjoint(b.boundary) for i, a in enumerate(rings) for b in rings[i + 1:])
+    parents = [{j for j, outer in enumerate(rings) if i != j and outer.contains(ring)}
+               for i, ring in enumerate(rings)]
+    assert collections.Counter(map(len, parents)) == {0: 1, 1: 1, 2: 9}
+    area = math.fsum(ring.area * (-1)**len(parents[i]) for i, ring in enumerate(rings))
+    return rings, parents, area, math.fsum(lengths), faces.bounds
+
+
+def compare_lattepanda_rings(rings_a, parents_a, rings_b, parents_b):
+    mapping, max_delta = {}, 0.0
+    for i, x in enumerate(rings_a):
+        matches = [(j, x.symmetric_difference(y).area) for j, y in enumerate(rings_b)
+                   if len(parents_a[i]) == len(parents_b[j]) and
+                   max(abs(u - v) for u, v in zip(x.bounds, y.bounds)) < 0.000003]
+        assert len(matches) == 1
+        j, delta = matches[0]
+        assert delta < 0.0003 and j not in mapping.values(), (i, j, delta)
+        mapping[i] = j
+        max_delta = max(max_delta, delta)
+    assert all({mapping[k] for k in parents_a[i]} == parents_b[j] for i, j in mapping.items())
+    return max_delta
+
+
 def verify_lattepanda_original():
     """Compare the upstream R2013 file and separate export, not two generated fixtures."""
     from ezdxf.lldxf.validator import dxf_info
-    from shapely.geometry import LineString, Polygon
-    from shapely.ops import polygonize_full
 
     filename = os.environ.get("AI_CUTPRO_LATTEPANDA_DXF")
     if not filename:
@@ -655,60 +697,42 @@ def verify_lattepanda_original():
     assert sum(len(layout) for layout in original.layouts if layout.name != "Model") == 0
     assert collections.Counter(e.dxftype() for e in model) == {"LINE": 8, "ARC": 4, "CIRCLE": 9}
 
-    def polygonize(entities):
-        edges, lengths = [], []
-        for entity in entities:
-            kind = entity.dxftype()
-            if kind == "LINE":
-                points = [entity.dxf.start, entity.dxf.end]
-                lengths.append((points[1] - points[0]).magnitude)
-            else:
-                assert kind in ("ARC", "CIRCLE") and tuple(entity.dxf.extrusion) == (0, 0, 1)
-                points = list(entity.flattening(0.0000005))
-                sweep_deg = ((entity.dxf.end_angle - entity.dxf.start_angle) % 360
-                             if kind == "ARC" else 360)
-                lengths.append(entity.dxf.radius * math.radians(sweep_deg))
-            assert all(abs(v.z) < 1e-10 for v in points)
-            edges.append(LineString([(round(v.x, 8), round(v.y, 8)) for v in points]))
-        faces, cuts, dangles, invalid = polygonize_full(edges)
-        assert all(g.is_empty for g in (cuts, dangles, invalid))
-        rings = [Polygon(g.exterior) for g in faces.geoms]
-        assert all(g.is_valid for g in rings)
-        assert all(a.boundary.disjoint(b.boundary) for i, a in enumerate(rings) for b in rings[i + 1:])
-        parents = [{j for j, outer in enumerate(rings) if i != j and outer.contains(ring)}
-                   for i, ring in enumerate(rings)]
-        assert collections.Counter(map(len, parents)) == {0: 1, 1: 1, 2: 9}
-        area = math.fsum(ring.area * (-1)**len(parents[i]) for i, ring in enumerate(rings))
-        return rings, parents, area, math.fsum(lengths), faces.bounds
-
     audit = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
     core = json.loads((audit / "lattepanda-stand.json").read_text(encoding="utf-8-sig"))
     other = ezdxf.readfile(audit / "lattepanda-stand.roundtrip.dxf")
     assert other.dxfversion == "AC1032" and other.units == 4
     assert all(e.dxftype() in ("LINE", "ARC") for e in other.modelspace())
-    a, parents_a, area_a, length_a, bounds_a = polygonize(model)
-    b, parents_b, area_b, length_b, bounds_b = polygonize(other.modelspace())
+    a, parents_a, area_a, length_a, bounds_a = latte_panda_rings(model)
+    b, parents_b, area_b, length_b, bounds_b = latte_panda_rings(other.modelspace())
     assert collections.Counter(r["Depth"] for r in core["Rings"]) == {0: 1, 1: 1, 2: 9}
     for actual in [core["DrawingBounds"], bounds_b]:
         assert max(abs(x - y) for x, y in zip(actual, bounds_a)) < 1e-6
     assert abs(core["TotalLength"] - length_a) < 1e-8 and abs(length_b - length_a) < 1e-8
     for actual in [core["NetAreaMm2"], area_b]:
         assert abs(actual - area_a) < 0.0003, (actual, area_a)
-    mapping, max_delta = {}, 0.0
-    for i, x in enumerate(a):
-        matches = [(j, x.symmetric_difference(y).area) for j, y in enumerate(b)
-                   if len(parents_a[i]) == len(parents_b[j]) and
-                   max(abs(u - v) for u, v in zip(x.bounds, y.bounds)) < 0.000003]
-        assert len(matches) == 1
-        j, delta = matches[0]
-        assert delta < 0.0003 and j not in mapping.values(), (i, j, delta)
-        mapping[i] = j
-        max_delta = max(max_delta, delta)
-    assert all({mapping[k] for k in parents_a[i]} == parents_b[j] for i, j in mapping.items())
+    max_delta = compare_lattepanda_rings(a, parents_a, b, parents_b)
     assert hashlib.sha256(source.read_bytes()).hexdigest() == expected_hash
     print(f"LattePanda independent topology PASS: 11 rings, all owners preserved, "
           f"net delta {abs(core['NetAreaMm2'] - area_a):.8f} mm², "
           f"max symmetric area delta {max_delta:.8f} mm²")
+
+
+def verify_lattepanda_native_saves(source, undone, redone, dx, dy):
+    """Independently test both snapshots written by native Windows Save As."""
+    from shapely.affinity import translate
+
+    original = ezdxf.readfile(source)
+    rings, parents, area, length, bounds = latte_panda_rings(original.modelspace())
+    for path, tx, ty in ((undone, 0, 0), (redone, dx, dy)):
+        document = ezdxf.readfile(path)
+        assert document.dxfversion == "AC1032" and document.units == 4, path
+        assert all(e.dxftype() in ("LINE", "ARC") for e in document.modelspace()), path
+        saved, owners, net, perimeter, actual = latte_panda_rings(document.modelspace())
+        expected_bounds = tuple(x + shift for x, shift in zip(bounds, (tx, ty, tx, ty)))
+        assert max(abs(x - y) for x, y in zip(actual, expected_bounds)) < 1e-6, (path, actual)
+        assert abs(net - area) < 0.0003 and abs(perimeter - length) < 1e-8, path
+        reference = [translate(ring, xoff=tx, yoff=ty) for ring in rings]
+        compare_lattepanda_rings(reference, parents, saved, owners)
 
 
 if __name__ == "__main__":

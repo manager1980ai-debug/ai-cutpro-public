@@ -83,8 +83,8 @@
           </Grid>
           <TextBlock Text="История хранится только в памяти приложения. При открытии другого файла или нового раскроя начинается заново." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <TextBlock Text="Изменить контуры при сохранении DXF (мм, градусы)" Foreground="#E8F4FF" TextWrapping="Wrap" FontWeight="Bold"/>
-          <TextBox x:Name="ExportMoveXBox" Text="0" Watermark="Смещение X, мм"/>
-          <TextBox x:Name="ExportMoveYBox" Text="0" Watermark="Смещение Y, мм"/>
+          <TextBox x:Name="ExportMoveXBox" AutomationProperties.AutomationId="ExportMoveXBox" Text="0" Watermark="Смещение X, мм"/>
+          <TextBox x:Name="ExportMoveYBox" AutomationProperties.AutomationId="ExportMoveYBox" Text="0" Watermark="Смещение Y, мм"/>
           <TextBox x:Name="ExportRotationBox" Text="0" Watermark="Поворот вокруг начала, °"/>
           <TextBlock Text="Изменить весь DXF-эскиз (предпросмотр; Undo/Redo)" Foreground="#E8F4FF" FontWeight="Bold" TextWrapping="Wrap"/>
           <Button Content="Применить перенос X/Y" Click="TranslateWholeDxfClicked"/>
