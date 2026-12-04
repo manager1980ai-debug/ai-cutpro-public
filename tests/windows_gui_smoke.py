@@ -508,6 +508,73 @@ def probe_malformed_dxf(executable):
 
 
 
+def probe_broken_dxf_pair(executable):
+    """The ordinary import refuses this file; only the opt-in path shows its prefix."""
+    source = pathlib.Path(__file__).resolve().parent / "fixtures" / "diagnostics" / "broken-entity-pair.dxf"
+    original = source.read_bytes()
+
+    def wait_for(check, reason):
+        for _ in range(35):
+            result = check()
+            if result:
+                return result
+            time.sleep(0.2)
+        raise RuntimeError(reason)
+
+    for option in ("--open-dxf", "--diagnose-dxf-prefix"):
+        proc = subprocess.Popen([str(executable), option, str(source)], cwd=executable.parent)
+
+        def find_window(title):
+            return next((w for w in Desktop(backend="uia").windows()
+                         if w.process_id() == proc.pid and title in w.window_text()), None)
+
+        def button(window, title):
+            return next((b for b in window.descendants(control_type="Button")
+                         if b.window_text() == title), None)
+
+        def has_text(window, *pieces):
+            return any(all(piece in t.window_text() for piece in pieces)
+                       for t in window.descendants(control_type="Text"))
+
+        try:
+            app = wait_for(lambda: find_window("AI CutPro"), "DXF import window missing")
+            if option == "--open-dxf":
+                wait_for(lambda: has_text(app, "Не удалось прочитать DXF"), "Strict import did not reject the broken pair")
+                continue
+            wait_for(lambda: has_text(app, "Объектов для просмотра: 1; пропущено: 1.",
+                                       "Строка 45:", "число отсутствующих объектов неизвестно"),
+                     "Diagnostic prefix did not report the boundary and unknown remainder")
+            report_title = "Диагностика DXF"
+            label = "Диагностика DXF (все замечания)"
+            wait_for(lambda: button(app, label), "No diagnostic report button").iface_invoke.Invoke()
+            report = wait_for(lambda: find_window(report_title), "Diagnostic report did not open")
+            row = wait_for(lambda: next((r for r in report.descendants(control_type="ListItem")
+                                         if r.window_text().startswith("DXF-1005:")), None),
+                           "Diagnostic report has no DXF-1005")
+            row.iface_selection_item.Select()
+            wait_for(lambda: has_text(report, "Строка 45:", "нечисловой код группы"),
+                     "Diagnostic report does not explain the exact hard stop")
+            wait_for(lambda: button(report, "Закрыть"), "Diagnostic report close not found").iface_invoke.Invoke()
+            wait_for(lambda: not find_window(report_title), "Diagnostic report did not close")
+            for title, status in (
+                ("Сохранить проверенные контуры DXF", "Сохранение DXF отклонено"),
+                ("Экранные контуры DXF", "Экранные контуры DXF недоступны"),
+                ("Добавить круглое отверстие (предпросмотр)", "Добавление отверстия отклонено"),
+                ("Отменить изменение", "Нет изменений DXF для отмены"),
+            ):
+                wait_for(lambda: button(app, title), "Action not found: " + title).iface_invoke.Invoke()
+                wait_for(lambda: has_text(app, status), "Diagnostic prefix allowed: " + title)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    if source.read_bytes() != original:
+        raise RuntimeError("DXF diagnostic prefix modified the original file")
+    print("GUI DXF confirmed prefix PASS: strict rejection, DXF-1005 line, no edit/export/route")
+
+
 def probe_mixed_dxf_layout(executable, spatial=False):
     """Require diagnostic-only behavior on a mixed paper/3D DXF."""
     fixtures = pathlib.Path(__file__).resolve().parent / "fixtures"
@@ -1745,6 +1812,7 @@ def main() -> None:
                     capture.save(screenshot)
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
+                    probe_broken_dxf_pair(executable)
                     probe_mixed_dxf_layout(executable)
                     probe_mixed_dxf_layout(executable, spatial=True)
                     probe_dxf_contour_screen(executable)

@@ -505,6 +505,70 @@ catch (FormatException) { blockedToPartial = true; }
 Assert(blockedFromPartial && blockedToPartial && !readOnlyHistory.CanUndo && !completeHistory.CanUndo,
        "Partial DXF is not an edit base or an admissible edited snapshot");
 
+static bool RefusesDxf(Action action)
+{
+    try { action(); return false; }
+    catch (FormatException) { return true; }
+}
+var pairFixture = File.ReadAllBytes(Path.Combine("tests", "fixtures", "diagnostics", "broken-entity-pair.dxf"));
+var pairText = System.Text.Encoding.UTF8.GetString(pairFixture).ReplaceLineEndings("\n");
+var badPairOffset = pairText.IndexOf("\nBAD_CODE\n", StringComparison.Ordinal);
+var stopLine = pairText[..(badPairOffset + 1)].Count(c => c == '\n') + 1;
+byte[] Utf8Prefix(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+DxfImportResult DiagnosePrefix(string text) =>
+    DxfFileReader.ReadConfirmedDiagnosticPrefix(Utf8Prefix(text)).Document;
+var confirmed = DxfFileReader.ReadConfirmedDiagnosticPrefix(pairFixture);
+Assert(RefusesDxf(() => DxfFileReader.Read(pairFixture)) &&
+       confirmed.AcadVersion == "AC1032" && confirmed.Document.InsUnits == 4 &&
+       confirmed.Document.Shapes.Single() is DxfCircle { Layer: "KEPT", Radius: 20 } &&
+       confirmed.Document.ReadAudit is { DiagnosticOnly: true, PreviewEntities: 1, SkippedEntities: 1,
+           PairStop: { MissingValue: false } stop } && stop.CodeLine == stopLine,
+       "Strict import rejects broken pair; opt-in prefix excludes the current and every later object");
+var noValue = DiagnosePrefix(pairText[..badPairOffset] + "\n8\n");
+Assert(noValue.Shapes.Count == 1 && noValue.ReadAudit?.PairStop == new DxfPairStop(stopLine, true),
+       "A missing value line stops at the same trusted boundary");
+var crlf = DiagnosePrefix(pairText.ReplaceLineEndings("\r\n")).ReadAudit;
+Assert(crlf == confirmed.Document.ReadAudit, "Physical line count is consistent for LF and CRLF");
+
+var beforeLegacy = pairText[..pairText.IndexOf("\n0\nSPLINE", StringComparison.Ordinal)];
+var poly = "\n0\nPOLYLINE\n8\nLEGACY\n70\n0\n0\nVERTEX\n10\n0\n20\n0" +
+           "\n0\nVERTEX\n10\n30\n20\n0\n0\nSEQEND";
+var incompleteLegacy = DiagnosePrefix(beforeLegacy + poly + "\n5");
+Assert(incompleteLegacy.Shapes.Count == 1 && incompleteLegacy.Shapes.Single().Layer == "KEPT",
+       "An interrupted SEQEND cannot certify its parent POLYLINE");
+var completeLegacy = DiagnosePrefix(beforeLegacy + poly + "\n0\nLINE\n10");
+Assert(completeLegacy.Shapes.Count == 2 &&
+       completeLegacy.Shapes[1] is DxfPolyline { Layer: "LEGACY", Vertices.Count: 2 },
+       "A POLYLINE is counted only after its full SEQEND and the next entity marker");
+
+foreach (var blocked in new[]
+{
+    pairText.Replace("70\n4\n0\nENDSEC", "70\n0\n0\nENDSEC"),
+    pairText.Replace("70\n4\n0\nENDSEC", "70\n4\n9\n$INSUNITS\n70\n4\n0\nENDSEC"),
+    pairText.Replace("AC1032", "AC9999"),
+    pairText.Replace("1\nAC1032", "X\nAC1032"),
+    pairText.Replace("2\nENTITIES", "2\nOBJECTS"),
+    pairText.Replace("0\nSPLINE", "0\nINSERT"),
+    pairText.Replace("BAD_CODE", "999"),
+    beforeLegacy + "\n0\nENDSEC\n999"
+})
+    Assert(RefusesDxf(() => DiagnosePrefix(blocked)), "Unconfirmed DXF prefix must fail closed");
+Assert(RefusesDxf(() => DxfFileReader.ReadConfirmedDiagnosticPrefix([.. pairFixture, 0xff])) &&
+       RefusesDxf(() => DxfFileReader.ReadConfirmedDiagnosticPrefix(
+           [.. System.Text.Encoding.ASCII.GetBytes("AutoCAD Binary DXF"), .. pairFixture])),
+       "Whole-file decoding remains strict, including bytes after the structural stop");
+var withoutPrefixWarnings = confirmed.Document with { Warnings = [] };
+var prefixHistory = new DxfPreviewHistory(withoutPrefixWarnings);
+Assert(prefixHistory.Current.ReadAudit?.PairStop?.CodeLine == stopLine &&
+       !prefixHistory.CanUndo &&
+       GeometryPreflight.Inspect(withoutPrefixWarnings, new Sheet(200, 130)).Status == GeometryPreflightStatus.Rejected &&
+       RefusesDxf(() => PreviewDxfExporter.ValidateDocument(withoutPrefixWarnings)) &&
+       RefusesDxf(() => PreviewCircleHoleEditor.AddHole(withoutPrefixWarnings, new PreviewPoint(100,50), 20)) &&
+       RefusesDxf(() => CutProjectDxfWorkspaceCodec.SerializeEditedDocument(withoutPrefixWarnings)) &&
+       pairFixture.SequenceEqual(File.ReadAllBytes(Path.Combine("tests", "fixtures", "diagnostics", "broken-entity-pair.dxf"))),
+       "Typed prefix is read-only despite filtered warnings; source bytes stay unchanged");
+Console.WriteLine("DXF confirmed prefix PASS: strict rejection, hard stop, POLYLINE boundary, metadata and read-only gates");
+
 // Exact duplicate repair is offered only if no guessing or snapping is needed.
 string[] repairLines =
 [

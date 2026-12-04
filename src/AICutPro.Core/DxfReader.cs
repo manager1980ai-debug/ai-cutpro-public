@@ -21,11 +21,13 @@ public sealed record DxfImportResult(IReadOnlyList<DxfShape> Shapes, IReadOnlyLi
 /// <summary>Counts observed in the scanned portion only; no repair or inferred entities.</summary>
 public sealed record DxfReadAudit(int PreviewEntities, int SkippedEntities, bool StructureUncertain)
 {
-    public bool DiagnosticOnly => SkippedEntities > 0 || StructureUncertain;
+    public DxfPairStop? PairStop { get; init; }
+    public bool DiagnosticOnly => SkippedEntities > 0 || StructureUncertain || PairStop is not null;
 
     public string DescribeRu() =>
         $"Объектов для просмотра: {PreviewEntities}; пропущено: {SkippedEntities}. " +
         (StructureUncertain ? "Структура файла не подтверждена; число отсутствующих объектов неизвестно. " : "") +
+        (PairStop is null ? "" : PairStop.DescribeRu() + " ") +
         "Только диагностика. Редактирование, экспорт и резка запрещены.";
 }
 

@@ -84,13 +84,13 @@ public partial class MainWindow : Window
                 }
                 return;
             }
-            if (args[1] != "--open-dxf") return;
+            if (args[1] is not ("--open-dxf" or "--diagnose-dxf-prefix")) return;
             try
             {
                 var file = new FileInfo(args[2]);
                 if (file.Length is <= 0 or > 8_000_000)
                     throw new FormatException("DXF file must contain 1..8000000 bytes.");
-                ImportDxfBytes(File.ReadAllBytes(file.FullName));
+                ImportDxfBytes(File.ReadAllBytes(file.FullName), args[1] == "--diagnose-dxf-prefix");
             }
             catch (Exception ex) { ReportDxfImportFailure(ex); }
         };
@@ -564,13 +564,19 @@ public partial class MainWindow : Window
         finally { _dxfContourScreenBusy = false; }
     }
 
-    private async void ImportDxfClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private async void ImportDxfClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await PickDxfAsync(diagnosticPrefix: false);
+
+    private async void DiagnoseDxfPrefixClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await PickDxfAsync(diagnosticPrefix: true);
+
+    private async System.Threading.Tasks.Task PickDxfAsync(bool diagnosticPrefix)
     {
         try
         {
             var selected = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Открыть DXF для просмотра",
+                Title = diagnosticPrefix ? "Диагностика повреждённого DXF" : "Открыть DXF для просмотра",
                 AllowMultiple = false,
                 FileTypeFilter = [new FilePickerFileType("DXF") { Patterns = ["*.dxf"] }]
             });
@@ -586,7 +592,7 @@ public partial class MainWindow : Window
                     throw new FormatException("DXF exceeds maximum supported size (8 MB).");
                 data.Write(buffer, 0, read);
             }
-            ImportDxfBytes(data.ToArray());
+            ImportDxfBytes(data.ToArray(), diagnosticPrefix);
         }
         catch (Exception ex) { ReportDxfImportFailure(ex); }
     }
@@ -743,7 +749,7 @@ public partial class MainWindow : Window
         RenderSheet();
     }
 
-    private void ImportDxfBytes(byte[] bytes)
+    private void ImportDxfBytes(byte[] bytes, bool diagnosticPrefix)
     {
         try
         {
@@ -754,7 +760,9 @@ public partial class MainWindow : Window
             _dxfDiagnostics = [];
             if (bytes.Length is <= 0 or > 8_000_000)
                 throw new FormatException("DXF file must contain 1..8000000 bytes.");
-            var loaded = DxfFileReader.Read(bytes);
+            var loaded = diagnosticPrefix
+                ? DxfFileReader.ReadConfirmedDiagnosticPrefix(bytes)
+                : DxfFileReader.Read(bytes);
             if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
             {
                 StatusText.Text = "Укажите допуск DXF от 0,0001 до 1 мм. Импорт отклонён.";
@@ -851,7 +859,9 @@ public partial class MainWindow : Window
             ResetView();
             UpdatePartCard();
             UpdateHoleSummary();
-            PanelTitle.Text = "DXF: только просмотр контуров, не для резки";
+            PanelTitle.Text = diagnosticPrefix
+                ? "Повреждённый DXF: диагностика, не редактируется"
+                : "DXF: только просмотр контуров, не для резки";
             var encodingNote = $"DXF: {loaded.EncodingName}; версия: {loaded.AcadVersion ?? "не указана"}. Допуск {toleranceMm:0.####} мм." + conversionNote + " ";
             var issues = gate.BlockingIssues.Take(2).ToArray();
             StatusText.Text = encodingNote + (gate.Status == GeometryPreflightStatus.Rejected
@@ -893,7 +903,12 @@ public partial class MainWindow : Window
             }
             RenderSheet();
         }
-        catch (Exception ex) { ReportDxfImportFailure(ex); }
+        catch (Exception ex)
+        {
+            ReportDxfImportFailure(ex);
+            if (diagnosticPrefix)
+                StatusText.Text = "Подтверждённый фрагмент не получен. " + StatusText.Text;
+        }
     }
 
     private void ReportDxfImportFailure(Exception ex)

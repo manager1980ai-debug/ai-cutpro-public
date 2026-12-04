@@ -63,6 +63,9 @@
           <TextBox x:Name="DxfUnitsBox" Watermark="1=дюйм, 2=фут, 4=мм, 5=см, 6=м"/>
           <TextBlock Text="Пустое поле: только исходный просмотр, без пересчёта. Единицы не угадываются." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <Button Content="Открыть DXF (предпросмотр)" Click="ImportDxfClicked"/>
+          <Button Click="DiagnoseDxfPrefixClicked" AutomationProperties.AutomationId="DiagnoseDxfPrefixButton">
+            <TextBlock Text="Диагностика повреждённого DXF" TextWrapping="Wrap" MaxWidth="154"/>
+          </Button>
           <Button Content="Заменить DXF проекта (сброс назначений)" Click="ReplaceProjectDxfClicked"/>
           <TextBlock Text="Замена доступна для открытого проекта со встроенным DXF. Старые технологические назначения сбрасываются только после отдельного подтверждения; при отмене остаются нетронутыми." Foreground="#9CB3C9" TextWrapping="Wrap"/>
           <Button Content="Диагностика DXF (все замечания)" Click="ShowDxfDiagnosticsClicked"/>

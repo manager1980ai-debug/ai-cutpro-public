@@ -20,16 +20,25 @@ public static class DxfFileReader
         "AC1024", "AC1027", "AC1032"
     ];
 
-    public static DxfFileReadResult Read(byte[] bytes)
+    public static DxfFileReadResult Read(byte[] bytes) => ReadDecoded(bytes, diagnosticPrefix: false);
+
+    /// <summary>
+    /// Explicit fallback for a broken group pair inside ENTITIES. Never repairs
+    /// the source or returns a document eligible for edits, export or CAM.
+    /// </summary>
+    public static DxfFileReadResult ReadConfirmedDiagnosticPrefix(byte[] bytes) =>
+        ReadDecoded(bytes, diagnosticPrefix: true);
+
+    private static DxfFileReadResult ReadDecoded(byte[] bytes, bool diagnosticPrefix)
     {
-        try { return ReadCore(bytes); }
+        try { return ReadCore(bytes, diagnosticPrefix); }
         catch (DecoderFallbackException ex)
         {
             throw new FormatException("DXF contains malformed text bytes for the declared encoding.", ex);
         }
     }
 
-    private static DxfFileReadResult ReadCore(byte[] bytes)
+    private static DxfFileReadResult ReadCore(byte[] bytes, bool diagnosticPrefix)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         if (bytes.Length == 0 || bytes.Length > 8_000_000)
@@ -45,6 +54,7 @@ public static class DxfFileReader
         string text;
         string used;
         HeaderMetadata? asciiMetadata = null;
+        DxfPairStop? asciiStop = null;
         if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
         {
             text = new UTF8Encoding(true, true).GetString(bytes, 3, bytes.Length - 3);
@@ -64,7 +74,9 @@ public static class DxfFileReader
         {
             // DXF group codes and HEADER variable names are ASCII, even in legacy code pages.
             var asciiView = Encoding.Latin1.GetString(bytes);
-            asciiMetadata = ReadHeaderMetadata(asciiView);
+            var asciiPrefix = diagnosticPrefix ? DxfDiagnosticPrefix.Capture(asciiView) : null;
+            asciiStop = asciiPrefix?.Stop;
+            asciiMetadata = ReadHeaderMetadata(asciiPrefix?.Text ?? asciiView);
             var (versionHint, codePage) = asciiMetadata.Value;
             // R2007+ stores text as UTF-8. DWGCODEPAGE may still say ANSI_1252
             // because it describes drawing metadata, not the physical file encoding.
@@ -81,13 +93,15 @@ public static class DxfFileReader
         }
         if (text.IndexOf('\0') >= 0)
             throw new FormatException("DXF text contains NUL characters.");
-        var (version, declaredPage) = ReadHeaderMetadata(text);
-        if (asciiMetadata is { } scanned && scanned != new HeaderMetadata(version, declaredPage))
+        var prefix = diagnosticPrefix ? DxfDiagnosticPrefix.Capture(text) : null;
+        var parserInput = prefix?.Text ?? text;
+        var (version, declaredPage) = ReadHeaderMetadata(parserInput);
+        if (asciiMetadata is { } scanned &&
+            (scanned != new HeaderMetadata(version, declaredPage) || asciiStop != prefix?.Stop))
             throw new DxfHeaderMetadataException("DXF HEADER metadata differs after decoding.");
-        var parsed = DxfReader.Parse(text);
-        var warnings = parsed.Warnings.ToList();
+        var metadataWarnings = new List<string>();
         if (version is not null && !KnownVersions.Contains(version.ToUpperInvariant()))
-            warnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.");
+            metadataWarnings.Add($"Unknown $ACADVER={version}; DXF version requires verification.");
         if (declaredPage is not null && (used.Contains("BOM", StringComparison.Ordinal) ||
             used.StartsWith("UTF-8 (", StringComparison.Ordinal)))
         {
@@ -97,9 +111,22 @@ public static class DxfFileReader
             // A BOM remains authoritative; mismatched headers outside the
             // standard modern+legacy-metadata case still block verified export.
             if (!isStandardMetadata && !CodePageMatchesUnicode(declaredPage, used))
-                warnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.");
+                metadataWarnings.Add($"DXF encoding declaration {declaredPage} differs from {used}; manual verification required.");
         }
-        return new(parsed with { Warnings = warnings }, used, version);
+        var parsed = DxfReader.Parse(parserInput);
+        if (prefix is not null)
+        {
+            if (version is null || metadataWarnings.Count != 0 ||
+                parsed.InsUnits is not (1 or 2 or 4 or 5 or 6) ||
+                parsed.Shapes.Count == 0 || parsed.ReadAudit is not { StructureUncertain: false } audit)
+                throw new FormatException("No diagnostic DXF prefix with confirmed header, units and readable entities.");
+            parsed = parsed with
+            {
+                ReadAudit = audit with { StructureUncertain = true, PairStop = prefix.Stop },
+                Warnings = [.. parsed.Warnings, "DXF pair stream stopped in ENTITIES; remaining geometry is unknown."]
+            };
+        }
+        return new(parsed with { Warnings = [.. parsed.Warnings, .. metadataWarnings] }, used, version);
     }
 
     private static bool IsModernUtf8Version(string? version) =>
