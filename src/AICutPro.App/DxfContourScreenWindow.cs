@@ -96,6 +96,7 @@ public sealed class DxfContourScreenWindow : Window
         const string inspectPrompt = "Нажмите на материал детали, чтобы посмотреть её параметры.";
         var inspection = new TextBlock { Text = inspectPrompt, TextWrapping = TextWrapping.Wrap };
         var diameterDetails = new Button { Content = "Все диаметры", IsVisible = false };
+        var centerDetails = new Button { Content = "Центры отверстий", IsVisible = false };
         DxfDisplaySelection? inspectedPart = null;
         string DiameterLabel(DxfDisplayDiameterGroup group) =>
             $"Ø{group.DiameterMm:R} × {group.Count}";
@@ -107,10 +108,16 @@ public sealed class DxfContourScreenWindow : Window
                 if (inspectedPart is not { } part) return;
                 await ShowDiameterDetailsAsync(part, DiameterLabel);
             };
+            centerDetails.Click += async (_, _) =>
+            {
+                if (inspectedPart is { RoundCutouts.Count: > 0 } part)
+                    await ShowCutoutCentersAsync(part);
+            };
             drawing.PartSelected += selected =>
             {
                 inspectedPart = selected;
                 diameterDetails.IsVisible = selected is { RoundCutoutGroups.Count: > 0 };
+                centerDetails.IsVisible = selected is { RoundCutouts.Count: > 0 };
                 if (selected is not { } part)
                 {
                     inspection.Text = inspectPrompt;
@@ -158,7 +165,7 @@ public sealed class DxfContourScreenWindow : Window
         all.Click += (_, _) => { playback.ShowAll(); Refresh(); };
         Closed += (_, _) => { playback.Pause(); timer.Stop(); };
         var commands = new WrapPanel();
-        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails })
+        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails, centerDetails })
         {
             button.Margin = new Thickness(0, 0, 8, 6);
             commands.Children.Add(button);
@@ -233,6 +240,75 @@ public sealed class DxfContourScreenWindow : Window
         Grid.SetRow(close, 2);
         foreach (var control in new Control[] { description, list, close }) body.Children.Add(control);
         dialog.Content = body;
+        await dialog.ShowDialog(this);
+    }
+
+    private async System.Threading.Tasks.Task ShowCutoutCentersAsync(DxfDisplaySelection part)
+    {
+        var dialog = new Window
+        {
+            Title = "AI CutPro | Центры круглых отверстий", Width = 560, Height = 395,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var body = new StackPanel { Margin = new Thickness(14), Spacing = 10 };
+        body.Children.Add(new TextBlock
+        {
+            Text = $"Размещение №{part.Copy.Number}. Координаты в мм от левого нижнего угла экранного листа: " +
+                "X вправо, Y вверх. Не координаты станка. Показаны только аналитически круглые отверстия.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var labels = part.RoundCutouts.Select(h => $"Контур №{h.RingNumber} · Ø{h.DiameterMm:R} мм").ToArray();
+        ComboBox Pick(string automationId, int selected)
+        {
+            var choice = new ComboBox
+            {
+                ItemsSource = labels, SelectedIndex = selected,
+                HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 220
+            };
+            Avalonia.Automation.AutomationProperties.SetAutomationId(choice, automationId);
+            return choice;
+        }
+
+        body.Children.Add(new TextBlock { Text = "Первое отверстие" });
+        var first = Pick("DxfCenterFirst", 0);
+        body.Children.Add(first);
+        var firstCenter = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        body.Children.Add(firstCenter);
+        var secondCenter = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        ComboBox? second = null;
+        if (labels.Length >= 2)
+        {
+            body.Children.Add(new TextBlock { Text = "Второе отверстие" });
+            second = Pick("DxfCenterSecond", 1);
+            body.Children.Add(second);
+            body.Children.Add(secondCenter);
+        }
+        var distance = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        body.Children.Add(distance);
+        string Coordinates(DxfDisplayRoundCutout h) => $"X {h.SheetCenter.X:0.###}; Y {h.SheetCenter.Y:0.###} мм.";
+        void UpdateReadout()
+        {
+            var firstIndex = first.SelectedIndex;
+            firstCenter.Text = firstIndex < 0 ? "" : "Первый центр: " + Coordinates(part.RoundCutouts[firstIndex]);
+            if (second is null)
+            {
+                distance.Text = "В этой детали только одно аналитически круглое отверстие.";
+                return;
+            }
+            var otherIndex = second.SelectedIndex;
+            secondCenter.Text = otherIndex < 0 ? "" : "Второй центр: " + Coordinates(part.RoundCutouts[otherIndex]);
+            var value = firstIndex < 0 || otherIndex < 0 ? null
+                : part.CenterDistanceMm(part.RoundCutouts[firstIndex].RingNumber, part.RoundCutouts[otherIndex].RingNumber);
+            distance.Text = value is { } mm ? $"Между центрами: {mm:0.###} мм."
+                : "Выберите два разных отверстия.";
+        }
+        first.SelectionChanged += (_, _) => UpdateReadout();
+        if (second is not null) second.SelectionChanged += (_, _) => UpdateReadout();
+        UpdateReadout();
+        var close = new Button { Content = "Закрыть центры" };
+        close.Click += (_, _) => dialog.Close();
+        body.Children.Add(close);
+        dialog.Content = new ScrollViewer { Content = body };
         await dialog.ShowDialog(this);
     }
 

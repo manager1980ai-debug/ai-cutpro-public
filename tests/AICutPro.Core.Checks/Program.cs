@@ -1359,7 +1359,7 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
          "10","100","20","0","10","100","20","70","10","0","20","70",
          "0","CIRCLE","8","MODEL","10","20","20","15","40","3",
          "0","CIRCLE","8","MODEL","10","45","20","15","40","3",
-         "0","CIRCLE","8","MODEL","10","70","20","15","40","3.00000001",
+         "0","CIRCLE","8","MODEL","10","70","20","25","40","3.00000001",
          "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","10","20","35",
          "10","30","20","35","10","30","20","55","10","10","20","55"]));
     var copiesWithDiameters = DxfVirtualContourPreview.BuildCopies(severalHoles, new Sheet(220, 100), 2);
@@ -1370,6 +1370,24 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
                new DxfDisplayDiameterGroup(2 * 3.00000001, 1)]),
         "Identical exact diameters are grouped; close unequal radii and a square remain distinct; copies never merge counts");
     Console.WriteLine("DXF screen cutout diameters PASS: exact analytic groups, distinct nearby radii and noncircular hole");
+    var unrotatedCenters = copiedPart!.RoundCutouts.OrderBy(c => c.SheetCenter.X).ToArray();
+    Assert(unrotatedCenters.Length == 3 && unrotatedCenters.Select(c => c.SheetCenter).SequenceEqual(
+               [new(130, 20), new(155, 20), new(180, 30)]) &&
+           copiedPart.CenterDistanceMm(unrotatedCenters[0].RingNumber, unrotatedCenters[2].RingNumber) is { } beforeTurn &&
+           Math.Abs(beforeTurn - Math.Sqrt(2600)) < 1e-12 &&
+           copiedPart.CenterDistanceMm(unrotatedCenters[0].RingNumber, unrotatedCenters[0].RingNumber) is null &&
+           copiedPart.CenterDistanceMm(unrotatedCenters[0].RingNumber, -1) is null,
+        "Analytic centers translate to the selected copy only; unknown/noncircular and same-ring distances are unavailable");
+    var rotatedHoles = DxfVirtualContourPreview.BuildCopies(severalHoles, new Sheet(80, 110), 1, allowQuarterTurn: true);
+    var rotatedPart = DxfDisplayInspection.Find(rotatedHoles, new PreviewPoint(40, 40), rotatedHoles.Frames.Count);
+    var rotatedCenters = rotatedPart!.RoundCutouts.OrderBy(c => c.SheetCenter.Y).ToArray();
+    Assert(rotatedPart.Copy.QuarterTurn && rotatedCenters.Select(c => c.SheetCenter).SequenceEqual(
+               [new(60, 25), new(60, 50), new(50, 75)]) &&
+           rotatedCenters.Select(c => c.RingNumber).SequenceEqual(unrotatedCenters.Select(c => c.RingNumber)) &&
+           rotatedPart.CenterDistanceMm(rotatedCenters[0].RingNumber, rotatedCenters[2].RingNumber) is { } afterTurn &&
+           Math.Abs(afterTurn - Math.Sqrt(2600)) < 1e-12,
+        "Exact analytic sheet centers transform through 90 degrees, preserving ring identity and center distance");
+    Console.WriteLine("DXF screen cutout centers PASS: sheet axes, exact transformed centers, same-copy distances");
     var sideColumn = new DxfDisplayInput[] { new("Tall.dxf", ScreenPanel("55", "100")),
         new("Short1.dxf", ScreenPanel("40", "45")), new("Short2.dxf", ScreenPanel("40", "45")) };
     var freeFit = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(110, 110));

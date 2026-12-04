@@ -5,6 +5,7 @@ public sealed record DxfVirtualContourFrame(int RingIndex, int? ParentIndex, int
     double? ExactRoundCutoutDiameterMm = null)
 {
     public bool IsMaterialBoundary => Depth % 2 == 0;
+    public PreviewPoint? ExactRoundCutoutCenter { get; init; }
 }
 
 public sealed record DxfDisplayCopy(int Number, double MinX, double MinY, double MaxX, double MaxY,
@@ -33,10 +34,26 @@ public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFram
 
 public sealed record DxfDisplayDiameterGroup(double DiameterMm, int Count);
 
+/// <summary>Analytic circle in the virtual sheet frame, not a work or machine coordinate.</summary>
+public sealed record DxfDisplayRoundCutout(int RingNumber, double DiameterMm, PreviewPoint SheetCenter);
+
 public sealed record DxfDisplaySelection(DxfDisplayCopy Copy, string? SourceName,
     int MaterialBoundaries, int Cutouts)
 {
     public IReadOnlyList<DxfDisplayDiameterGroup> RoundCutoutGroups { get; init; } = [];
+    public IReadOnlyList<DxfDisplayRoundCutout> RoundCutouts { get; init; } = [];
+
+    public double? CenterDistanceMm(int firstRingNumber, int secondRingNumber)
+    {
+        if (firstRingNumber == secondRingNumber) return null;
+        var first = RoundCutouts.FirstOrDefault(cutout => cutout.RingNumber == firstRingNumber);
+        var second = RoundCutouts.FirstOrDefault(cutout => cutout.RingNumber == secondRingNumber);
+        if (first is null || second is null) return null;
+        var distance = double.Hypot(first.SheetCenter.X - second.SheetCenter.X,
+            first.SheetCenter.Y - second.SheetCenter.Y);
+        return double.IsFinite(distance) ? distance : null;
+    }
+
     public int OtherCutouts => Cutouts - RoundCutoutGroups.Sum(group => group.Count);
 }
 
@@ -61,9 +78,14 @@ public static class DxfDisplayInspection
         var roundGroups = rings.Where(r => !r.IsMaterialBoundary && r.ExactRoundCutoutDiameterMm.HasValue)
             .GroupBy(r => r.ExactRoundCutoutDiameterMm!.Value).OrderBy(g => g.Key)
             .Select(g => new DxfDisplayDiameterGroup(g.Key, g.Count())).ToArray();
+        var roundCutouts = rings.Where(r => !r.IsMaterialBoundary &&
+                r.ExactRoundCutoutCenter.HasValue && r.ExactRoundCutoutDiameterMm.HasValue)
+            .OrderBy(r => r.RingIndex).Select(r => new DxfDisplayRoundCutout(r.RingIndex + 1,
+                r.ExactRoundCutoutDiameterMm!.Value, r.ExactRoundCutoutCenter!.Value)).ToArray();
         return new(copy, source, rings.Count(r => r.IsMaterialBoundary), rings.Count(r => !r.IsMaterialBoundary))
         {
-            RoundCutoutGroups = Array.AsReadOnly(roundGroups)
+            RoundCutoutGroups = Array.AsReadOnly(roundGroups),
+            RoundCutouts = Array.AsReadOnly(roundCutouts)
         };
     }
 
@@ -280,12 +302,14 @@ public static class DxfVirtualContourPreview
             foreach (var copy in placements.Where(p => p.SourceNumber == i + 1))
             foreach (var frame in sampled)
             {
-                var points = frame.Polyline.Select(p => copy.QuarterTurn
-                    ? new PreviewPoint((sourceTop - p.Y) + copy.MinX, (p.X - sourceX) + copy.MinY)
-                    : new PreviewPoint((p.X - sourceX) + copy.MinX, (p.Y - sourceY) + copy.MinY)).ToArray();
+                PreviewPoint ToSheet(PreviewPoint p) => copy.QuarterTurn
+                    ? new((sourceTop - p.Y) + copy.MinX, (p.X - sourceX) + copy.MinY)
+                    : new((p.X - sourceX) + copy.MinX, (p.Y - sourceY) + copy.MinY);
+                var points = frame.Polyline.Select(ToSheet).ToArray();
                 frames.Add(frame with
                 {
-                    CopyNumber = copy.Number, SourceNumber = i + 1, Polyline = Array.AsReadOnly(points)
+                    CopyNumber = copy.Number, SourceNumber = i + 1, Polyline = Array.AsReadOnly(points),
+                    ExactRoundCutoutCenter = frame.ExactRoundCutoutCenter is { } center ? ToSheet(center) : null
                 });
             }
         }
@@ -401,14 +425,18 @@ public static class DxfVirtualContourPreview
             if (!sampled.IsValidForPreview)
                 throw new FormatException($"Контур {ring.Index + 1}: {string.Join("; ", sampled.Warnings)}");
             pointBudget -= sampled.Points.Count;
+            var circle = ring.Depth % 2 == 1 ? ExactCircle(path) : null;
             frames.Add(new(ring.Index, ring.ParentIndex, ring.Depth,
                 Array.AsReadOnly(sampled.Points.ToArray()), sampled.LengthMm,
-                ExactRoundCutoutDiameterMm: ring.Depth % 2 == 1 ? ExactCircleDiameter(path) : null));
+                ExactRoundCutoutDiameterMm: circle?.DiameterMm)
+            {
+                ExactRoundCutoutCenter = circle?.Center
+            });
         }
         return frames;
     }
 
-    private static double? ExactCircleDiameter(PreviewPath path)
+    private static (double DiameterMm, PreviewPoint Center)? ExactCircle(PreviewPath path)
     {
         if (!path.Closed || path.Segments.Count == 0 || path.Segments[0] is not PreviewArc first)
             return null;
@@ -422,7 +450,7 @@ public static class DxfVirtualContourPreview
             sweep += arc.SweepDegrees;
         }
         // Only exact full turns in an already topology-checked ring are eligible.
-        return Math.Abs(sweep) == 360 ? 2 * first.RadiusMm : null;
+        return Math.Abs(sweep) == 360 ? (2 * first.RadiusMm, first.Center) : null;
     }
 
     private static string ScreenName(string name, int number)
