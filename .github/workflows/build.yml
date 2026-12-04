@@ -74,6 +74,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2
         run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/lattepanda-stand.dxf
+      - name: Windows native Open, editing and Save on original R2007 with 88 holes
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 3
+        run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/keycool-plate.dxf --keycool
       - name: Windows native Save and Open after confirmed LINE gap repair
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2

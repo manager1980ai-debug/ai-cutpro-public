@@ -2672,6 +2672,21 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_KEYCOOL_DXF") is { Length: > 0
         File.WriteAllText(Path.Combine(auditDir, "keycool-plate.json"), JsonSerializer.Serialize(
             new { topo.NetAreaMm2, topo.Rings }));
     }
+    var shifted = PreviewRigidTransformEditor.Translate(paths, 13, 317, joinMm);
+    var shiftedDxf = PreviewDxfExporter.Export(shifted.Rings, joinMm);
+    var shiftedPaths = PreviewDxfRoundTripVerifier.Verify(shifted.Rings, shiftedDxf, joinMm);
+    var shiftedTopo = PreviewContourTopology.Analyze(shiftedPaths, joinMm);
+    var shiftedOuter = shiftedTopo.Rings.Single(r => r.Depth == 0);
+    var shiftedBounds = shiftedPaths.Select(PreviewContourBounds.Measure).ToArray();
+    Assert(shiftedTopo.IsValid && shiftedTopo.Rings.Count == 89 &&
+           shiftedTopo.Rings.Count(r => r.Depth == 1 && r.ParentIndex == shiftedOuter.Index) == 88 &&
+           Math.Abs(shiftedTopo.NetAreaMm2 - topo.NetAreaMm2) < 1e-8 &&
+           Math.Abs(shiftedBounds.Min(b => b.MinX) - 40.5) < 1e-8 &&
+           Math.Abs(shiftedBounds.Min(b => b.MinY) - 10) < 1e-8,
+           "Keycool: move out of negative Y preserves all 88 cutouts and the net area");
+    if (Environment.GetEnvironmentVariable("AI_CUTPRO_CI_DXF_DIR") is { Length: > 0 } translatedAudit)
+        File.WriteAllText(Path.Combine(translatedAudit, "keycool-plate.shifted.dxf"), shiftedDxf);
+    Console.WriteLine("Keycool verified translation PASS: negative Y moved into positive Y, all 88 owners");
     Console.WriteLine("Keycool original R2007 PASS: 472 entities, 88 owned holes, separate R2018 reimport");
 }
 

@@ -1,4 +1,4 @@
-"""Windows-only acceptance of opening, editing and saving the upstream R2013 DXF."""
+"""Native Windows opening, editing and saving of upstream R2013 or R2007 DXF."""
 import hashlib
 import re
 from pathlib import Path
@@ -8,18 +8,30 @@ import time
 
 from pywinauto import Desktop
 
-from external_corpus_audit import verify_lattepanda_native_saves
+from external_corpus_audit import verify_external_native_saves
+from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
 from fetch_lattepanda_dxf import SHA256
 from windows_dxf_picker import choose_dxf
 
 
-def probe(executable, source, directory):
+def probe(executable, source, directory, keycool=False):
+    if keycool:
+        name, version, expected_hash = "Keycool", "AC1021", KEYCOOL_SHA256
+        rings, area, hole_diameter = 89, "23014.26", "Ø 4.3 мм: 4 шт."
+        original_position = ("X 27.5…", "Y -307…-186.507")
+        moved_position = ("X 40.5…", "Y 10…130.493")
+        dx, dy, depths = 13, 317, {0: 1, 1: 88}
+    else:
+        name, version, expected_hash = "LattePanda", "AC1027", SHA256
+        rings, area, hole_diameter = 11, "238021.548", "Ø 3 мм: 8 шт."
+        original_position = ("X 0…558.8; Y 0…431.8",)
+        moved_position = ("X 13…571.8; Y 17…448.8",)
+        dx, dy, depths = 13, 17, {0: 1, 1: 1, 2: 9}
     original = source.read_bytes()
-    if hashlib.sha256(original).hexdigest() != SHA256:
-        raise RuntimeError("The real LattePanda R2013 input did not match its upstream SHA-256")
+    if hashlib.sha256(original).hexdigest() != expected_hash:
+        raise RuntimeError(f"The real {name} input did not match its upstream SHA-256")
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
     main = None
-    dx, dy = 13, 17
 
     def windows():
         roots = [w for w in Desktop(backend="uia").windows()
@@ -28,7 +40,7 @@ def probe(executable, source, directory):
                         if w.process_id() == proc.pid and w.is_visible()]
 
     def wait(check, label):
-        for _ in range(45):
+        for _ in range(90 if keycool else 45):
             result = check()
             if result:
                 return result
@@ -36,7 +48,7 @@ def probe(executable, source, directory):
                 break
             time.sleep(0.2)
         labels = [] if main is None else [t.window_text() for t in main.descendants(control_type="Text")]
-        raise RuntimeError(f"LattePanda native GUI: missing {label}; statuses: {labels[-18:]!r}")
+        raise RuntimeError(f"{name} native GUI: missing {label}; statuses: {labels[-18:]!r}")
 
     def click(label):
         wait(lambda: next((b for b in main.descendants(control_type="Button")
@@ -57,14 +69,15 @@ def probe(executable, source, directory):
         click("Открыть DXF (предпросмотр)")
         choose_dxf(windows, wait, "Открыть DXF для просмотра", path)
         status("версия: " + version)
-        status("Аналитическая вложенность: 11 контур(ов), площадь с учётом внутренних контуров 238021.548 мм².")
-        status(position)
+        status(f"Аналитическая вложенность: {rings} контур(ов), площадь с учётом внутренних контуров {area} мм².")
+        for fragment in position:
+            status(fragment)
 
     def save_dxf(path, cancel=False):
         click("Сохранить проверенные контуры DXF")
         choose_dxf(windows, wait, "Сохранить аналитические DXF-контуры", path,
                    "{ESC}" if cancel else "{ENTER}")
-        status("Сохранение DXF отменено." if cancel else "DXF сохранён: 11 контур(ов), площадь")
+        status("Сохранение DXF отменено." if cancel else f"DXF сохранён: {rings} контур(ов), площадь")
         if not cancel:
             status("Файл: " + path.name + ".")
         if path.is_file() == cancel or source.read_bytes() != original:
@@ -77,17 +90,19 @@ def probe(executable, source, directory):
     try:
         main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                     "main window")
-        open_dxf(source, "AC1027", "X 0…558.8; Y 0…431.8")
+        if keycool:
+            set_offset("DxfToleranceBox", "0.0001")
+        open_dxf(source, version, original_position)
         x = set_offset("ExportMoveXBox", dx)
         y = set_offset("ExportMoveYBox", dy)
         click("Применить перенос X/Y")
-        status("Преобразование «перенос» применено. Контуров: 11; площадь 238021.548 мм².")
+        status(f"Преобразование «перенос» применено. Контуров: {rings}; площадь {area} мм².")
         wait(lambda: (x.iface_value.CurrentValue, y.iface_value.CurrentValue) == ("0", "0"),
              "already-applied move reset before Save")
 
         click("Отменить изменение")
         status("Изменение отменено.")
-        status("Ø 3 мм: 8 шт.")
+        status(hole_diameter)
         undone = directory / "undo-original.dxf"
         save_dxf(undone)
         click("Повторить изменение")
@@ -95,14 +110,16 @@ def probe(executable, source, directory):
         redone = directory / "redo-moved.dxf"
         save_dxf(redone, cancel=True)
         save_dxf(redone)
-        open_dxf(redone, "AC1032", "X 13…571.8; Y 17…448.8")
+        open_dxf(redone, "AC1032", moved_position)
         click("Отменить изменение")
         status("Нет изменений DXF для отмены")
         if source.read_bytes() != original:
             raise RuntimeError("Native roundtrip altered the upstream drawing")
 
-        verify_lattepanda_native_saves(source, undone, redone, dx, dy)
-        print("GUI native LattePanda R2013 PASS: Open, move, Undo/Redo, cancel, Save and reopen; 11 rings and owners verified")
+        verify_external_native_saves(source, undone, redone, dx, dy, depths)
+        label = "Keycool R2007" if keycool else "LattePanda R2013"
+        print(f"GUI native {label} PASS: Open, move, Undo/Redo, cancel, Save and reopen; "
+              f"{rings} rings and owners verified")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -114,8 +131,12 @@ def probe(executable, source, directory):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:])
-    directory = (Path.cwd() / "dist").resolve(strict=True)
+    flags = sys.argv[3:]
+    if flags not in ([], ["--keycool"]):
+        raise SystemExit("Expected executable source [--keycool]")
+    executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:3])
+    directory = (Path.cwd() / "dist" / ("keycool-native" if flags else "lattepanda-native")).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
     for name in ("undo-original.dxf", "redo-moved.dxf"):
         (directory / name).unlink(missing_ok=True)
-    probe(executable, source, directory)
+    probe(executable, source, directory, keycool=bool(flags))

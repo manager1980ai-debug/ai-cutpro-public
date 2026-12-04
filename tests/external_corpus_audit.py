@@ -876,6 +876,8 @@ def verify_keycool_original():
     b, parents_b, area_b, length_b, _ = latte_panda_rings(exported.modelspace(), {0: 1, 1: 88})
     assert abs(exact - area_b) < 0.0001 and abs(length_a - length_b) < 1e-7
     compare_lattepanda_rings(a, parents_a, b, parents_b)
+    verify_external_native_saves(path, folder / "keycool-plate.roundtrip.dxf",
+                                 folder / "keycool-plate.shifted.dxf", 13, 317, {0: 1, 1: 88})
     assert hashlib.sha256(path.read_bytes()).hexdigest() == SHA256
     print(f"Keycool independent R2007 topology PASS: 88 holes, original keyboard plate, "
           f"net {exact:.10f} mm² and perimeter {length_a:.10f} mm, separate R2018 verified")
@@ -941,17 +943,17 @@ def verify_platez_diagnostic_original():
           f"net {area:.8f} mm² and boundary length {length:.8f} mm; not accepted as planar input")
 
 
-def verify_lattepanda_native_saves(source, undone, redone, dx, dy):
+def verify_external_native_saves(source, undone, redone, dx, dy, depths):
     """Independently test both snapshots written by native Windows Save As."""
     from shapely.affinity import translate
 
     original = ezdxf.readfile(source)
-    rings, parents, area, length, bounds = latte_panda_rings(original.modelspace())
+    rings, parents, area, length, bounds = latte_panda_rings(original.modelspace(), depths)
     for path, tx, ty in ((undone, 0, 0), (redone, dx, dy)):
         document = ezdxf.readfile(path)
         assert document.dxfversion == "AC1032" and document.units == 4, path
         assert all(e.dxftype() in ("LINE", "ARC") for e in document.modelspace()), path
-        saved, owners, net, perimeter, actual = latte_panda_rings(document.modelspace())
+        saved, owners, net, perimeter, actual = latte_panda_rings(document.modelspace(), depths)
         expected_bounds = tuple(x + shift for x, shift in zip(bounds, (tx, ty, tx, ty)))
         assert max(abs(x - y) for x, y in zip(actual, expected_bounds)) < 1e-6, (path, actual)
         assert abs(net - area) < 0.0003 and abs(perimeter - length) < 1e-8, path

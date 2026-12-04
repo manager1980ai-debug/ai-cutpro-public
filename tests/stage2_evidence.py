@@ -101,7 +101,7 @@ def main():
         run("release", [dotnet, "build", "src/AICutPro.App/AICutPro.App.csproj", "-c", "Release"])
         run("core", [dotnet, "run", "--project", "tests/AICutPro.Core.Checks/AICutPro.Core.Checks.csproj",
                      "-c", "Release"], CORE_MARKERS + (("plate-z diagnostic DXF PASS",) if args.platez else ()) +
-            (("Keycool original R2007 PASS",) if args.keycool else ()))
+            (("Keycool original R2007 PASS", "Keycool verified translation PASS") if args.keycool else ()))
         external = [sys.executable, "tests/external_dxf_check.py", fixtures]
         run("external-default", external, ("independent ezdxf PASS",))
         run("external-tolerances", external + ["--join-mm", "0.00002", "--intersection-mm",
