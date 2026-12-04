@@ -1342,6 +1342,25 @@ Console.WriteLine("DXF display batch PASS: mixed source identity and ownership, 
            DxfDisplayInspection.Find(impossible, new PreviewPoint(30, 90), 0) is null,
         "Clicking material selects its original source; an actual hole, gap, incomplete or refused layout does not");
     Console.WriteLine("DXF screen part inspection PASS: material, named source, hole, gap and incomplete display");
+    Assert(pickedPanel!.RoundCutoutGroups.SequenceEqual([new DxfDisplayDiameterGroup(6, 1)]) &&
+           pickedPanel.OtherCutouts == 0,
+        "An exact diameter survives the screen placement without fitting a polyline");
+    var severalHoles = DxfReader.Parse(SafeEntityDxf(
+        ["0","LWPOLYLINE","8","MODEL","90","4","70","1","10","0","20","0",
+         "10","100","20","0","10","100","20","70","10","0","20","70",
+         "0","CIRCLE","8","MODEL","10","20","20","15","40","3",
+         "0","CIRCLE","8","MODEL","10","45","20","15","40","3",
+         "0","CIRCLE","8","MODEL","10","70","20","15","40","3.00000001",
+         "0","LWPOLYLINE","8","MODEL","90","4","70","1","10","10","20","35",
+         "10","30","20","35","10","30","20","55","10","10","20","55"]));
+    var copiesWithDiameters = DxfVirtualContourPreview.BuildCopies(severalHoles, new Sheet(220, 100), 2);
+    var copiedPart = DxfDisplayInspection.Find(copiesWithDiameters, new PreviewPoint(153, 45),
+        copiesWithDiameters.Frames.Count);
+    Assert(copiedPart is { Copy.Number: 2, Cutouts: 4, OtherCutouts: 1 } &&
+           copiedPart.RoundCutoutGroups.SequenceEqual([new DxfDisplayDiameterGroup(6, 2),
+               new DxfDisplayDiameterGroup(2 * 3.00000001, 1)]),
+        "Identical exact diameters are grouped; close unequal radii and a square remain distinct; copies never merge counts");
+    Console.WriteLine("DXF screen cutout diameters PASS: exact analytic groups, distinct nearby radii and noncircular hole");
     var printable = DxfScreenLayoutReport.Describe(tight, new Sheet(115, 105));
     Assert(printable.Contains("Доля площади деталей на листе: 62.003335 %") &&
            printable.Contains("Габарит всей раскладки: 105 × 95 мм") &&

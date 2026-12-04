@@ -94,11 +94,22 @@ public sealed class DxfContourScreenWindow : Window
         var playback = new DxfContourScreenPlayback(preview);
         const string inspectPrompt = "Нажмите на материал детали, чтобы посмотреть её параметры.";
         var inspection = new TextBlock { Text = inspectPrompt, TextWrapping = TextWrapping.Wrap };
+        var diameterDetails = new Button { Content = "Все диаметры", IsVisible = false };
+        DxfDisplaySelection? inspectedPart = null;
+        string DiameterLabel(DxfDisplayDiameterGroup group) =>
+            $"Ø{group.DiameterMm:R} × {group.Count}";
         if (preview.CopyLayout is not null)
         {
             header.Children.Add(inspection);
+            diameterDetails.Click += async (_, _) =>
+            {
+                if (inspectedPart is not { } part) return;
+                await ShowDiameterDetailsAsync(part, DiameterLabel);
+            };
             drawing.PartSelected += selected =>
             {
+                inspectedPart = selected;
+                diameterDetails.IsVisible = selected is { RoundCutoutGroups.Count: > 0 };
                 if (selected is not { } part)
                 {
                     inspection.Text = inspectPrompt;
@@ -109,7 +120,11 @@ public sealed class DxfContourScreenWindow : Window
                 inspection.Text = $"Размещение №{copy.Number}. Источник №{copy.SourceNumber}{source}. " +
                     $"Габарит {(copy.MaxX - copy.MinX):0.###} × {(copy.MaxY - copy.MinY):0.###} мм. " +
                     $"Контуры: {part.MaterialBoundaries}; вырезы: {part.Cutouts}; " +
-                    $"поворот {(copy.QuarterTurn ? 90 : 0)}°.";
+                    $"поворот {(copy.QuarterTurn ? 90 : 0)}°. " +
+                    (part.RoundCutoutGroups.Count == 0 ? "Точные диаметры не определены."
+                        : "Круглые: " + string.Join("; ", part.RoundCutoutGroups.Take(3).Select(DiameterLabel)) +
+                            (part.RoundCutoutGroups.Count > 3 ? "; …" : ".")) +
+                    (part.OtherCutouts > 0 ? $" Прочие вырезы: {part.OtherCutouts}." : "");
             };
         }
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
@@ -142,7 +157,7 @@ public sealed class DxfContourScreenWindow : Window
         all.Click += (_, _) => { playback.ShowAll(); Refresh(); };
         Closed += (_, _) => { playback.Pause(); timer.Stop(); };
         var commands = new WrapPanel();
-        foreach (var button in new[] { play, pause, reset, step, all, close })
+        foreach (var button in new[] { play, pause, reset, step, all, close, diameterDetails })
         {
             button.Margin = new Thickness(0, 0, 8, 6);
             commands.Children.Add(button);
@@ -193,6 +208,31 @@ public sealed class DxfContourScreenWindow : Window
         body.Children.Add(commands);
         Refresh();
         Content = body;
+    }
+
+    private async System.Threading.Tasks.Task ShowDiameterDetailsAsync(
+        DxfDisplaySelection part, Func<DxfDisplayDiameterGroup, string> label)
+    {
+        var dialog = new Window
+        {
+            Title = "AI CutPro | Диаметры круглых вырезов", Width = 430, Height = 355,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var body = new Grid { Margin = new Thickness(14), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        var description = new TextBlock
+        {
+            Text = $"Размещение №{part.Copy.Number}. Диаметры из геометрии DXF, мм. " +
+                $"Прочие вырезы: {part.OtherCutouts}.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
+        };
+        var list = new ListBox { ItemsSource = part.RoundCutoutGroups.Select(label).ToArray() };
+        Grid.SetRow(list, 1);
+        var close = new Button { Content = "Закрыть диаметры", Margin = new Thickness(0, 8, 0, 0) };
+        close.Click += (_, _) => dialog.Close();
+        Grid.SetRow(close, 2);
+        foreach (var control in new Control[] { description, list, close }) body.Children.Add(control);
+        dialog.Content = body;
+        await dialog.ShowDialog(this);
     }
 
     private sealed class ContourDrawing(DxfVirtualContourResult preview, Sheet sheet) : Control

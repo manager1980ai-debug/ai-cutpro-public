@@ -945,6 +945,19 @@ def probe_dxf_batch_screen(executable, height_rows=False):
             mouse.click(coords=point_on_sheet(320, 810))
             status(screen, "Размещение №1. Источник №1 (height-1.dxf).")
             status(screen, "Габарит 500 × 200 мм. Контуры: 1; вырезы: 1; поворот 0°.")
+            status(screen, "Круглые: Ø60 × 1.")
+            click(screen, "Все диаметры")
+            detail = wait(lambda: next((w for w in windows()
+                                        if "Диаметры круглых вырезов" in w.window_text()), None),
+                          "diameter detail dialog")
+            status(detail, "Размещение №1. Диаметры из геометрии DXF, мм.")
+            wait(lambda: any("Ø60 × 1" in row.window_text() or
+                             any("Ø60 × 1" in t.window_text() for t in row.descendants(control_type="Text"))
+                             for row in detail.descendants(control_type="ListItem")), "full diameter group")
+            click(detail, "Закрыть диаметры")
+            wait(lambda: not any("Диаметры круглых вырезов" in w.window_text() for w in windows()),
+                 "diameter detail closed")
+            print("GUI DXF display cutout diameters PASS: exact compact group, details and return")
             mouse.click(coords=point_on_sheet(115, 810))
             status(screen, prompt)
             mouse.click(coords=point_on_sheet(700, 810))

@@ -1,7 +1,8 @@
 namespace AICutPro.Core;
 
 public sealed record DxfVirtualContourFrame(int RingIndex, int? ParentIndex, int Depth,
-    IReadOnlyList<PreviewPoint> Polyline, double LengthMm, int CopyNumber = 1, int SourceNumber = 1)
+    IReadOnlyList<PreviewPoint> Polyline, double LengthMm, int CopyNumber = 1, int SourceNumber = 1,
+    double? ExactRoundCutoutDiameterMm = null)
 {
     public bool IsMaterialBoundary => Depth % 2 == 0;
 }
@@ -26,8 +27,14 @@ public sealed record DxfVirtualContourResult(IReadOnlyList<DxfVirtualContourFram
     public bool CanStartMachine => false;
 }
 
+public sealed record DxfDisplayDiameterGroup(double DiameterMm, int Count);
+
 public sealed record DxfDisplaySelection(DxfDisplayCopy Copy, string? SourceName,
-    int MaterialBoundaries, int Cutouts);
+    int MaterialBoundaries, int Cutouts)
+{
+    public IReadOnlyList<DxfDisplayDiameterGroup> RoundCutoutGroups { get; init; } = [];
+    public int OtherCutouts => Cutouts - RoundCutoutGroups.Sum(group => group.Count);
+}
 
 /// <summary>Hit-testing screen geometry only; nothing is changed or exported.</summary>
 public static class DxfDisplayInspection
@@ -47,7 +54,13 @@ public static class DxfDisplayInspection
         if (rings.Count(r => Contains(r.Polyline, location)) % 2 == 0) return null;
         var source = layout.SourceNames is { } names && copy.SourceNumber >= 1 && copy.SourceNumber <= names.Count
             ? names[copy.SourceNumber - 1] : null;
-        return new(copy, source, rings.Count(r => r.IsMaterialBoundary), rings.Count(r => !r.IsMaterialBoundary));
+        var roundGroups = rings.Where(r => !r.IsMaterialBoundary && r.ExactRoundCutoutDiameterMm.HasValue)
+            .GroupBy(r => r.ExactRoundCutoutDiameterMm!.Value).OrderBy(g => g.Key)
+            .Select(g => new DxfDisplayDiameterGroup(g.Key, g.Count())).ToArray();
+        return new(copy, source, rings.Count(r => r.IsMaterialBoundary), rings.Count(r => !r.IsMaterialBoundary))
+        {
+            RoundCutoutGroups = Array.AsReadOnly(roundGroups)
+        };
     }
 
     private static bool Contains(IReadOnlyList<PreviewPoint> polygon, PreviewPoint point)
@@ -272,14 +285,33 @@ public static class DxfVirtualContourPreview
         {
             if (pointBudget < 2)
                 throw new FormatException("Чертёж превышает лимит точек экранного предпросмотра.");
-            var sampled = VirtualToolpath.Sample(source.Paths[ring.Index], ScreenChordErrorMm, toleranceMm, pointBudget);
+            var path = source.Paths[ring.Index];
+            var sampled = VirtualToolpath.Sample(path, ScreenChordErrorMm, toleranceMm, pointBudget);
             if (!sampled.IsValidForPreview)
                 throw new FormatException($"Контур {ring.Index + 1}: {string.Join("; ", sampled.Warnings)}");
             pointBudget -= sampled.Points.Count;
             frames.Add(new(ring.Index, ring.ParentIndex, ring.Depth,
-                Array.AsReadOnly(sampled.Points.ToArray()), sampled.LengthMm));
+                Array.AsReadOnly(sampled.Points.ToArray()), sampled.LengthMm,
+                ExactRoundCutoutDiameterMm: ring.Depth % 2 == 1 ? ExactCircleDiameter(path) : null));
         }
         return frames;
+    }
+
+    private static double? ExactCircleDiameter(PreviewPath path)
+    {
+        if (!path.Closed || path.Segments.Count == 0 || path.Segments[0] is not PreviewArc first)
+            return null;
+        double sweep = 0;
+        foreach (var segment in path.Segments)
+        {
+            // Use exact analytic radii and centres, never a fit to screen chords.
+            if (segment is not PreviewArc arc || arc.Center != first.Center || arc.RadiusMm != first.RadiusMm ||
+                Math.Sign(arc.SweepDegrees) != Math.Sign(first.SweepDegrees))
+                return null;
+            sweep += arc.SweepDegrees;
+        }
+        // Only exact full turns in an already topology-checked ring are eligible.
+        return Math.Abs(sweep) == 360 ? 2 * first.RadiusMm : null;
     }
 
     private static string ScreenName(string name, int number)

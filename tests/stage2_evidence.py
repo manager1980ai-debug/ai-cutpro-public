@@ -31,6 +31,7 @@ CORE_MARKERS = (
     "DXF screen sheet metrics PASS", "DXF screen layout report PASS",
     "Local project archive PASS",
     "DXF screen part inspection PASS",
+    "DXF screen cutout diameters PASS",
 )
 
 
