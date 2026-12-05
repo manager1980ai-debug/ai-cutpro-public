@@ -74,6 +74,9 @@ jobs:
       - name: Test the downloaded DXF evidence verification contract
         if: matrix.os == 'ubuntu-latest'
         run: python tests/test_verify_stage2_evidence.py
+      - name: Test the downloaded Stage 2 manual kit and Preview pairing
+        if: matrix.os == 'ubuntu-latest'
+        run: python tests/test_verify_stage2_manual_pair.py
       - name: Verify the portable preview archive contract
         if: matrix.os == 'ubuntu-latest'
         run: python tests/windows_portable_preview_check.py
