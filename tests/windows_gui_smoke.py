@@ -869,7 +869,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
 
 
 def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False, orientations=False, quantities=False,
-                           real_batch_audit=None):
+                           real_batch_audit=None, layout_recipe=False):
     from windows_dxf_picker import choose_dxf
 
     directory = (pathlib.Path.cwd() / "dist").resolve()
@@ -895,7 +895,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             ] + ending), encoding="ascii")
             height_files.append(source)
     free_files = []
-    if free_rectangles or quantities:
+    if free_rectangles or quantities or layout_recipe:
         for index, (width, height) in enumerate(((55, 100), (40, 45), (40, 45))):
             source = directory / f"free-rectangle-{index + 1}.dxf"
             source.write_text("\n".join(header + [
@@ -956,6 +956,89 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
     try:
         main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
         status(main, "DXF:")
+        if layout_recipe:
+            import hashlib
+            import json
+
+            width = by_id(main, "Edit", "SheetWidthBox")
+            height = by_id(main, "Edit", "SheetHeightBox")
+            gap = by_id(main, "Edit", "DxfDisplayClearanceBox")
+            project = by_id(main, "Edit", "ProjectNameBox")
+            original_project = project.iface_value.CurrentValue
+            width.iface_value.SetValue("109")
+            height.iface_value.SetValue("110")
+            gap.iface_value.SetValue("4")
+            click(main, "Применить размеры")
+            status(main, "Раскрой листа 109 × 110 мм")
+            pick(*free_files)
+            screen = wait(screen_now, "source layout")
+            status(screen, "Материальные контуры: 3; вырезы: 3.")
+            status(screen, "Поля и зазоры 4 мм.")
+            output = directory / "native-layout-settings.json"
+            output.unlink(missing_ok=True)
+            save_title = "Сохранить настройки экранной раскладки"
+            click(screen, "Сохранить настройки раскладки")
+            choose_dxf(windows, wait, save_title, output, key="{ESC}")
+            status(screen, "Сохранение настроек раскладки отменено.")
+            if output.exists():
+                raise RuntimeError("Cancelling layout recipe created a file")
+            click(screen, "Сохранить настройки раскладки")
+            choose_dxf(windows, wait, save_title, output)
+            status(screen, "Настройки экранной раскладки сохранены: native-layout-settings.json")
+            data = output.read_bytes()
+            recipe = json.loads(data)
+            hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in free_files}
+            if ((recipe["widthMm"], recipe["heightMm"], recipe["clearanceMm"]) != (109, 110, 4)
+                    or recipe["allowQuarterTurn"] or len(recipe["sources"]) != 3
+                    or any(source["quantity"] != 1 for source in recipe["sources"])
+                    or {source["name"]: source["sha256"] for source in recipe["sources"]} != hashes
+                    or b"LWPOLYLINE" in data
+                    or list(directory.glob(".aicutpro-recipe-*.tmp"))):
+                raise RuntimeError("Saved layout recipe does not contain the exact settings and source identities")
+            click(screen, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "original layout closed")
+            width.iface_value.SetValue("150")
+            height.iface_value.SetValue("150")
+            gap.iface_value.SetValue("9")
+            click(main, "Применить размеры")
+            status(main, "Раскрой листа 150 × 150 мм")
+
+            def select_recipe():
+                by_id(main, "Button", "OpenDxfLayoutRecipeButton").iface_invoke.Invoke()
+                choose_dxf(windows, wait, "Открыть настройки экранной раскладки", output)
+
+            select_recipe()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", free_files, key="{ESC}")
+            status(main, "Выбор исходных DXF отменён. Проект не изменён.")
+            if screen_now() is not None:
+                raise RuntimeError("Cancel opened a recipe preview")
+            altered = directory / "changed-native-layout-input.dxf"
+            altered.write_bytes(free_files[0].read_bytes() + b"\n")
+            select_recipe()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", (altered, *free_files[1:]))
+            status(main, "Повтор экранной раскладки отклонён.")
+            status(main, "Изменён или не выбран исходный DXF")
+            if screen_now() is not None:
+                raise RuntimeError("Changed source produced a partial or old screen")
+            select_recipe()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", tuple(reversed(free_files)))
+            screen = wait(screen_now, "repeated original layout")
+            status(screen, "Лист 109 × 110 мм. Материальные контуры: 3; вырезы: 3.")
+            status(screen, "Поля и зазоры 4 мм.")
+            status(screen, "На экране: 6 из 6 колец.")
+            for number, source in enumerate(recipe["sources"], start=1):
+                status(screen, f"№{number}: {source['name']}")
+            click(screen, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "repeated layout closed")
+            status(main, "Экранная раскладка повторена. Активный чертёж, лист и проект не изменены.")
+            if (width.iface_value.CurrentValue != "150" or height.iface_value.CurrentValue != "150"
+                    or gap.iface_value.CurrentValue != "9" or project.iface_value.CurrentValue != original_project
+                    or output.read_bytes() != data
+                    or any(path.read_bytes() != content for path, content in originals.items())):
+                raise RuntimeError("Recipe replay changed the active project, source, settings or recipe bytes")
+            print("GUI DXF layout recipe PASS: native cancel/save/reopen, byte mismatch refused, project unchanged")
+            return
+
         if quantities:
             by_id(main, "Edit", "SheetWidthBox").iface_value.SetValue("145")
             by_id(main, "Edit", "SheetHeightBox").iface_value.SetValue("110")
@@ -3261,6 +3344,9 @@ def main() -> None:
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-source-orientation":
         probe_dxf_batch_screen(executable, orientations=True)
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--dxf-layout-recipe":
+        probe_dxf_batch_screen(executable, layout_recipe=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--dxf-free-rectangles":
         probe_dxf_batch_screen(executable, free_rectangles=True)

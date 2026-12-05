@@ -69,6 +69,33 @@ internal static class DxfScreenRecipeChecks
             "Oversize recipe accepted.");
         Ensure(tall.SequenceEqual(sourceCopies[0]) && shortPart.SequenceEqual(sourceCopies[1]),
             "Recipe capture or replay changed supplied source bytes.");
+        var folder = Path.Combine(Path.GetTempPath(), $"aicutpro-recipe-check-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var path = Path.Combine(folder, "recipe.json");
+            var stalePath = Path.Combine(folder, "stale.json");
+            var checks = 0;
+            void RejectStale()
+            {
+                if (++checks > 1) throw new FormatException("Screen changed during save.");
+            }
+            Refuses(() => DxfScreenRecipeCodec.SaveNewAsync(stalePath, recipe, RejectStale).GetAwaiter().GetResult(),
+                "Stale screen settings were published.");
+            Ensure(!File.Exists(stalePath) && !Directory.EnumerateFiles(folder).Any(),
+                "A refused save leaked a staging or destination file.");
+            DxfScreenRecipeCodec.SaveNewAsync(path, recipe).GetAwaiter().GetResult();
+            try
+            {
+                DxfScreenRecipeCodec.SaveNewAsync(path, recipe with { ClearanceMm = 5 }).GetAwaiter().GetResult();
+                throw new Exception("Existing recipe was overwritten.");
+            }
+            catch (IOException) { }
+            Ensure(File.ReadAllBytes(path).SequenceEqual(json) && Directory.EnumerateFiles(folder).Count() == 1,
+                "The saved recipe was changed or an extra file was left behind.");
+            Console.WriteLine("DXF screen recipe file PASS: bounded JSON, stale save refused, no overwrite or temp");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
         Console.WriteLine("DXF screen recipe PASS: reordered exact sources, repeated layout, strict JSON and atomic refusal");
     }
 }

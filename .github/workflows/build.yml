@@ -160,6 +160,10 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 4
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-free-rectangles
+      - name: Windows saves and opens screen layout settings and checks source bytes
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
+        timeout-minutes: 4
+        run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --dxf-layout-recipe
       - name: Windows focuses copies from three pinned original DXF drawings
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 3

@@ -82,6 +82,9 @@
           <Button Click="ShowDxfBatchQuantitiesScreenClicked" AutomationProperties.AutomationId="DxfBatchQuantitiesButton">
             <TextBlock Text="Раскладка DXF с количеством" TextWrapping="Wrap" MaxWidth="154"/>
           </Button>
+          <Button Click="ReplayDxfScreenRecipeClicked" AutomationProperties.AutomationId="OpenDxfLayoutRecipeButton">
+            <TextBlock Text="Открыть настройки раскладки" TextWrapping="Wrap" MaxWidth="154"/>
+          </Button>
           <Button Content="Проверить точные дубли LINE" Click="ReviewDuplicateLinesClicked"/>
           <TextBox x:Name="GapRepairLimitBox" AutomationProperties.AutomationId="GapRepairLimitBox" Watermark="Предел разрыва, мм (до 1)"/>
           <Button Content="Проверить один разрыв LINE" Click="ReviewSingleLineGapClicked"/>

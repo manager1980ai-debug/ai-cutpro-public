@@ -94,6 +94,41 @@ public static class DxfScreenRecipeCodec
         return result;
     }
 
+    public static async Task SaveNewAsync(string path, DxfScreenRecipe recipe, Action? ensureCurrent = null)
+    {
+        var bytes = Serialize(recipe);
+        path = Path.GetFullPath(path);
+        if (!string.Equals(Path.GetExtension(path), ".json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Для настроек экранной раскладки нужен отдельный файл .json.", nameof(path));
+        var parent = Path.GetDirectoryName(path) ?? throw new IOException("Не найдена папка для настроек раскладки.");
+        if (File.Exists(path) || Directory.Exists(path))
+            throw new IOException("Файл уже существует. Выберите новое имя для настроек раскладки.");
+        var temp = Path.Combine(parent, $".aicutpro-recipe-{Guid.NewGuid():N}.tmp");
+        bool ownsTemp = false;
+        try
+        {
+            ensureCurrent?.Invoke();
+            await using (var stream = new FileStream(temp, FileMode.CreateNew,
+                FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            {
+                ownsTemp = true;
+                await stream.WriteAsync(bytes);
+                await stream.FlushAsync();
+            }
+            ensureCurrent?.Invoke();
+            try { File.Move(temp, path, overwrite: false); }
+            catch (IOException) when (File.Exists(path) || Directory.Exists(path))
+            {
+                throw new IOException("Файл уже существует. Выберите новое имя для настроек раскладки.");
+            }
+            ownsTemp = false;
+        }
+        finally
+        {
+            if (ownsTemp) File.Delete(temp);
+        }
+    }
+
     public static DxfScreenRecipe Deserialize(ReadOnlyMemory<byte> json)
     {
         if (json.Length is < 1 or > MaxRecipeBytes)

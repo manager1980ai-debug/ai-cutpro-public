@@ -15,7 +15,8 @@ namespace AICutPro.App;
 public sealed class DxfContourScreenWindow : Window
 {
     public DxfContourScreenWindow(DxfVirtualContourResult preview, Sheet sheet,
-        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null)
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
+        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null, Func<bool>? stillCurrent = null)
     {
         Title = "AI CutPro | Экранные контуры DXF";
         Width = 850;
@@ -287,6 +288,57 @@ public sealed class DxfContourScreenWindow : Window
                 }
             };
             commands.Children.Add(snapshot);
+        }
+        if (createRecipe is not null)
+        {
+            var save = new Button { Content = "Сохранить настройки раскладки", Margin = close.Margin };
+            var saveStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, IsVisible = false };
+            header.Children.Add(saveStatus);
+            save.Click += async (_, _) =>
+            {
+                if (!save.IsEnabled) return;
+                save.IsEnabled = false;
+                saveStatus.IsVisible = false;
+                void EnsureCurrent()
+                {
+                    if (!IsVisible || stillCurrent?.Invoke() == false)
+                        throw new InvalidOperationException("Экранная раскладка уже не актуальна.");
+                }
+                try
+                {
+                    var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                    {
+                        Title = "Сохранить настройки экранной раскладки",
+                        SuggestedFileName = "AICutPro-screen-layout.json",
+                        DefaultExtension = "json",
+                        FileTypeChoices = [new FilePickerFileType("Настройки только для экрана (JSON)")
+                            { Patterns = ["*.json"] }]
+                    });
+                    if (target is null)
+                    {
+                        saveStatus.Text = "Сохранение настроек раскладки отменено.";
+                        return;
+                    }
+                    EnsureCurrent();
+                    var path = target.TryGetLocalPath() ??
+                        throw new System.IO.IOException("Выберите отдельный локальный файл .json.");
+                    var recipe = await createRecipe();
+                    EnsureCurrent();
+                    await DxfScreenRecipeCodec.SaveNewAsync(path, recipe, EnsureCurrent);
+                    saveStatus.Text = "Настройки экранной раскладки сохранены: " + System.IO.Path.GetFileName(path);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException
+                    or FormatException or ArgumentException or NotSupportedException or InvalidOperationException)
+                {
+                    saveStatus.Text = "Настройки раскладки не сохранены. " + ex.Message;
+                }
+                finally
+                {
+                    saveStatus.IsVisible = true;
+                    save.IsEnabled = true;
+                }
+            };
+            commands.Children.Add(save);
         }
         if (compareSheet is not null)
         {

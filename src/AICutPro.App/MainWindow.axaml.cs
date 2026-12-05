@@ -620,9 +620,10 @@ public partial class MainWindow : Window
 
     private async System.Threading.Tasks.Task ShowGuardedDxfScreenAsync(
         DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent,
-        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null)
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
+        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null)
     {
-        var window = new DxfContourScreenWindow(result, sheet, compareSheet);
+        var window = new DxfContourScreenWindow(result, sheet, compareSheet, createRecipe, stillCurrent);
         // A pending file operation may complete even when the owner is modal.
         var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         guard.Tick += (_, _) =>
@@ -679,6 +680,7 @@ public partial class MainWindow : Window
             if (files.Count is < 2 or > DxfVirtualContourPreview.MaxDisplaySources)
                 throw new FormatException($"Выберите от 2 до {DxfVirtualContourPreview.MaxDisplaySources} файлов.");
             var inputs = new List<DxfDisplayInput>(files.Count);
+            var sourceBytes = new List<ReadOnlyMemory<byte>>(files.Count);
             var buffer = new byte[81920];
             long totalBytes = 0;
             StatusText.Text = "Проверяю все выбранные DXF для экранной раскладки.";
@@ -699,6 +701,7 @@ public partial class MainWindow : Window
                 var document = await System.Threading.Tasks.Task.Run(() => DxfFileReader.Read(bytes).Document);
                 if (!StillCurrent()) return;
                 inputs.Add(new(file.Name, document));
+                sourceBytes.Add(bytes);
             }
             sourceNumber = 0;
             if (allowQuarterTurn || configureQuantities)
@@ -729,13 +732,16 @@ public partial class MainWindow : Window
             }
             StatusText.Text = "Экранная раскладка DXF построена. Активный чертёж и проект не изменены.";
             var comparedInputs = inputs.ToArray();
+            var recipeSelections = comparedInputs.Select((item, index) => new DxfScreenRecipeSelection(
+                item.Name, sourceBytes[index], item.Quantity, item.KeepSourceOrientation)).ToArray();
             await ShowGuardedDxfScreenAsync(result, sheet, StillCurrent, alternate =>
                 System.Threading.Tasks.Task.Run(() =>
                 {
                     if (alternate.WidthMm > workspace.Table.WidthMm || alternate.HeightMm > workspace.Table.HeightMm)
                         return new DxfVirtualContourResult([], 0, ["Лист выходит за границы текущего виртуального стола."]);
                     return DxfVirtualContourPreview.BuildBatch(comparedInputs, alternate, tolerance, allowQuarterTurn, clearance);
-                }));
+                }), () => System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Capture(recipeSelections,
+                    sheet, tolerance, clearance, allowQuarterTurn).Recipe));
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
@@ -743,6 +749,95 @@ public partial class MainWindow : Window
             if (StillCurrent())
                 StatusText.Text = "Экранная раскладка DXF отклонена. " +
                     (sourceNumber > 0 ? $"Файл №{sourceNumber}: " : "") + ex.Message;
+        }
+        finally { _dxfContourScreenBusy = false; }
+    }
+
+    private static async System.Threading.Tasks.Task<byte[]> ReadChosenScreenFileAsync(IStorageFile file,
+        int limit, string limitMessage)
+    {
+        await using var stream = await file.OpenReadAsync();
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16384];
+        int count;
+        while ((count = await stream.ReadAsync(chunk.AsMemory())) > 0)
+        {
+            if (buffer.Length + count > limit) throw new FormatException(limitMessage);
+            buffer.Write(chunk, 0, count);
+        }
+        if (buffer.Length == 0) throw new FormatException("Выбран пустой файл.");
+        return buffer.ToArray();
+    }
+
+    private async void ReplayDxfScreenRecipeClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_dxfContourScreenBusy) return;
+        var workspace = _workspace;
+        var project = _project;
+        var activeDocument = _dxfPreview;
+        bool StillCurrent() => workspace == _workspace && ReferenceEquals(project, _project) &&
+            ReferenceEquals(activeDocument, _dxfPreview);
+        _dxfContourScreenBusy = true;
+        try
+        {
+            var chosen = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Открыть настройки экранной раскладки",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("Настройки только для экрана (JSON)")
+                    { Patterns = ["*.json"] }]
+            });
+            if (!StillCurrent()) return;
+            if (chosen.Count == 0)
+            {
+                StatusText.Text = "Открытие настроек раскладки отменено.";
+                return;
+            }
+            if (chosen.Count != 1) throw new FormatException("Выберите один файл настроек раскладки.");
+            var json = await ReadChosenScreenFileAsync(chosen[0], DxfScreenRecipeCodec.MaxRecipeBytes,
+                "Файл настроек экранной раскладки не может быть больше 32 КБ.");
+            var recipe = await System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Deserialize(json));
+            if (!StillCurrent()) return;
+            if (recipe.WidthMm > workspace.Table.WidthMm || recipe.HeightMm > workspace.Table.HeightMm)
+                throw new FormatException("Сохранённый лист выходит за границы текущего виртуального стола.");
+            StatusText.Text = $"Выберите {recipe.Sources.Count} исходных DXF. " +
+                "Порядок выбора не важен; программа сверит содержимое каждого файла.";
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Выбрать исходные DXF для повтора",
+                AllowMultiple = true,
+                FileTypeFilter = [new FilePickerFileType("DXF") { Patterns = ["*.dxf"] }]
+            });
+            if (!StillCurrent()) return;
+            if (files.Count == 0)
+            {
+                StatusText.Text = "Выбор исходных DXF отменён. Проект не изменён.";
+                return;
+            }
+            if (files.Count != recipe.Sources.Count)
+                throw new FormatException($"Для повтора нужны все {recipe.Sources.Count} исходных DXF.");
+            var originals = new List<ReadOnlyMemory<byte>>(files.Count);
+            long total = 0;
+            const string limit = "Лимит: 8 МБ на файл, 24 МБ на весь набор.";
+            foreach (var file in files)
+            {
+                var bytes = await ReadChosenScreenFileAsync(file, DxfScreenRecipeCodec.MaxSourceBytes, limit);
+                total += bytes.Length;
+                if (total > DxfScreenRecipeCodec.MaxBatchBytes)
+                    throw new FormatException(limit);
+                if (!StillCurrent()) return;
+                originals.Add(bytes);
+            }
+            var replay = await System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Replay(recipe, originals));
+            if (!StillCurrent()) return;
+            StatusText.Text = "Экранная раскладка повторена. Активный чертёж, лист и проект не изменены.";
+            await ShowGuardedDxfScreenAsync(replay, new Sheet(recipe.WidthMm, recipe.HeightMm), StillCurrent,
+                createRecipe: () => System.Threading.Tasks.Task.FromResult(recipe));
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
+            or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            if (StillCurrent()) StatusText.Text = "Повтор экранной раскладки отклонён. " + ex.Message;
         }
         finally { _dxfContourScreenBusy = false; }
     }
