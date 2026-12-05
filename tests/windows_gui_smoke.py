@@ -1803,9 +1803,12 @@ def probe_native_legacy_dxf(executable):
         save_dxf()
         choose_dxf(windows, wait_for, "Сохранить аналитические DXF-контуры", output)
         status(main, "DXF сохранён:", output.name)
-        verify_legacy_geometry(output, "AC1032", 4)
+        verify_legacy_geometry(output, "AC1032", 4, exported=True)
         open_dxf(output)
-        status(main, "версия: AC1032", "Геометрия прошла предварительную проверку", "100 × 80 мм")
+        # Exact analytic geometry reopens, but ARC still blocks the separate
+        # technology preflight; export never upgrades that gate.
+        status(main, "версия: AC1032", "100 × 80 мм", "Аналитическая вложенность: 2 контур(ов)")
+        status(main, "DXF: проверка геометрии НЕ пройдена", "Дуги ARC ещё не допущены")
         click(main, "Экранные контуры DXF")
         preview = wait_for(lambda: next((w for w in windows()
                                         if "Экранные контуры DXF" in w.window_text()), None), "legacy preview")
