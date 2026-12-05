@@ -7084,6 +7084,31 @@ try
     Assert(!Directory.EnumerateFiles(archivePath, ".aicutpro-*.tmp").Any(),
         "Archive has no staging files after successful or refused saves");
     Console.WriteLine("Local project archive PASS: independent snapshots, DXF and assignments, invalid entries retained");
+
+    var archiveExport = Path.Combine(persistenceDirectory, "archive-copy.json");
+    Assert(laterArchive.ExportCopy(firstSnapshot.Id, archiveExport) == projectWithDxf.Name &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(archiveExport)) &&
+           CutProjectSerializer.Deserialize(File.ReadAllText(archiveExport)).DxfWorkspace == projectWithDxf.DxfWorkspace,
+        "An exported archive copy retains exact JSON including embedded DXF and assignments");
+    try
+    {
+        laterArchive.ExportCopy(firstSnapshot.Id, persistencePath);
+        throw new Exception("Archive export accepted an occupied destination");
+    }
+    catch (IOException) { }
+    var absentExport = Path.Combine(persistenceDirectory, "invalid-archive-copy.json");
+    try
+    {
+        laterArchive.ExportCopy(secondSnapshot.Id, absentExport);
+        throw new Exception("Archive export accepted a damaged source");
+    }
+    catch (ArgumentException) { }
+    Assert(!File.Exists(absentExport) && File.ReadAllText(persistencePath) ==
+           CutProjectSerializer.Serialize(renamedProject) &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)) &&
+           !Directory.EnumerateFiles(persistenceDirectory, ".aicutpro-*.tmp").Any(),
+        "Rejected archive export leaves both destination and original data intact");
+    Console.WriteLine("Local project archive export PASS: exact copy, invalid source and overwrite refused");
     for (int i = 0; i < CutProjectArchive.RecentLimit; i++)
     {
         var seed = Path.Combine(archivePath, $"20800101T010000{i:D7}Z-{Guid.NewGuid():N}.json");

@@ -48,7 +48,20 @@ public sealed class CutProjectArchive(string directory)
                 DateTimeStyles.AssumeUniversal, out timestamp);
     }
 
-    public CutProject Open(string id)
+    public CutProject Open(string id) => CutProjectSerializer.Deserialize(ReadSnapshot(id));
+
+    /// <summary>Copy a validated snapshot without reopening it or replacing any file.</summary>
+    public string ExportCopy(string id, string destination)
+    {
+        if (!string.Equals(Path.GetExtension(destination), ".json", StringComparison.OrdinalIgnoreCase))
+            throw new FormatException("Для копии архива укажите новый файл .json.");
+        var json = ReadSnapshot(id);
+        var project = CutProjectSerializer.Deserialize(json);
+        CutProjectFile.WriteSnapshot(destination, json, overwrite: false);
+        return project.Name;
+    }
+
+    private string ReadSnapshot(string id)
     {
         if (!TryParseId(id, out _))
             throw new FormatException("Неизвестный идентификатор архивного проекта.");
@@ -62,7 +75,7 @@ public sealed class CutProjectArchive(string directory)
         input.ReadExactly(bytes);
         if (input.ReadByte() != -1)
             throw new FormatException("Размер архивного снимка изменился при чтении.");
-        return CutProjectSerializer.Deserialize(Utf8.GetString(bytes));
+        return Utf8.GetString(bytes);
     }
 
     public CutProjectArchiveRecent ListRecent() => CaptureCatalog().ReadPage(0);

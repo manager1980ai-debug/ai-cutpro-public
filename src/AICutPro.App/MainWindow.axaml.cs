@@ -3355,11 +3355,15 @@ public partial class MainWindow : Window
             var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
             var pageLabel = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var open = new Button { Content = "Открыть копию проекта", IsEnabled = false };
+            var export = new Button { Content = "Сохранить копию в файл", IsEnabled = false };
             var newer = new Button { Content = "Более новые" };
             var older = new Button { Content = "Более старые" };
             IReadOnlyList<CutProjectArchiveEntry> visible = [];
             int page = 0;
             bool loading = false;
+            void UpdateSelection() =>
+                open.IsEnabled = export.IsEnabled =
+                    !loading && list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
             void UpdateNavigation()
             {
                 pageLabel.Text = $"Страница {page + 1} из {catalog.PageCount}";
@@ -3369,7 +3373,7 @@ public partial class MainWindow : Window
             void Refresh()
             {
                 list.SelectedIndex = -1;
-                open.IsEnabled = false;
+                UpdateSelection();
                 visible = recent.Find(search.Text);
                 list.ItemsSource = visible.Select(item =>
                     $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray();
@@ -3385,7 +3389,7 @@ public partial class MainWindow : Window
                     return;
                 loading = true;
                 list.SelectedIndex = -1;
-                open.IsEnabled = false;
+                UpdateSelection();
                 list.IsEnabled = false;
                 search.IsEnabled = false;
                 summary.Text = "Читаю страницу архива…";
@@ -3405,14 +3409,15 @@ public partial class MainWindow : Window
                 }
             }
             search.TextChanged += (_, _) => { if (!loading) Refresh(); };
-            list.SelectionChanged += (_, _) =>
-                open.IsEnabled = !loading && list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
-            open.Click += (_, _) =>
+            list.SelectionChanged += (_, _) => UpdateSelection();
+            void ChooseSnapshot(bool exportOnly)
             {
                 var index = list.SelectedIndex;
                 if (!loading && index >= 0 && index < visible.Count)
-                    dialog.Close(visible[index]);
-            };
+                    dialog.Close((visible[index], exportOnly));
+            }
+            open.Click += (_, _) => ChooseSnapshot(false);
+            export.Click += (_, _) => ChooseSnapshot(true);
             newer.Click += async (_, _) => await ChangePage(page - 1);
             older.Click += async (_, _) => await ChangePage(page + 1);
             Refresh();
@@ -3428,12 +3433,17 @@ public partial class MainWindow : Window
             navigation.Children.Add(newer); navigation.Children.Add(pageLabel); navigation.Children.Add(older);
             content.Children.Add(navigation);
             var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
-            actions.Children.Add(open); actions.Children.Add(close);
+            actions.Children.Add(open); actions.Children.Add(export); actions.Children.Add(close);
             content.Children.Add(actions);
             dialog.Content = content;
-            var selected = await dialog.ShowDialog<CutProjectArchiveEntry?>(this);
-            if (selected is null) return;
-            var loaded = await System.Threading.Tasks.Task.Run(() => archive.Open(selected.Id));
+            var selected = await dialog.ShowDialog<(CutProjectArchiveEntry Entry, bool ExportOnly)?>(this);
+            if (selected is not { } choice) return;
+            if (choice.ExportOnly)
+            {
+                await ExportArchiveCopyAsync(archive, choice.Entry);
+                return;
+            }
+            var loaded = await System.Threading.Tasks.Task.Run(() => archive.Open(choice.Entry.Id));
             RequireCurrentProjectOperation(snapshot);
             if (!await ConfirmReplaceActiveDxfProjectAsync(alwaysConfirm: true)) return;
             RequireCurrentProjectOperation(snapshot);
@@ -3447,6 +3457,35 @@ public partial class MainWindow : Window
             StatusText.Text = "Открытие из архива отклонено: " + ex.Message;
         }
         finally { _archiveBusy = false; }
+    }
+
+    private async System.Threading.Tasks.Task ExportArchiveCopyAsync(
+        CutProjectArchive archive, CutProjectArchiveEntry entry)
+    {
+        try
+        {
+            var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Сохранить копию архивного проекта",
+                SuggestedFileName = "AI-CutPro-archive-copy.json",
+                DefaultExtension = "json",
+                FileTypeChoices = [new FilePickerFileType("Проект AI CutPro") { Patterns = ["*.json"] }]
+            });
+            if (target is null)
+            {
+                StatusText.Text = "Сохранение копии архива отменено.";
+                return;
+            }
+            var path = target.TryGetLocalPath()
+                ?? throw new IOException("Для копии архива нужен новый локальный файл .json.");
+            var name = await System.Threading.Tasks.Task.Run(() => archive.ExportCopy(entry.Id, path));
+            StatusText.Text = $"Копия архивного проекта «{name}» сохранена. Текущий проект и архив не изменены.";
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
+                                   or UnauthorizedAccessException or NotSupportedException)
+        {
+            StatusText.Text = "Сохранение копии архива отклонено: " + ex.Message;
+        }
     }
 
     private void TabClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

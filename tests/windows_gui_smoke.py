@@ -3331,12 +3331,45 @@ def probe_local_project_archive(executable, restart_executable=None):
         search.iface_value.SetValue(second.upper())
         wait(lambda: item(second) and not item(first), "only the second matching project")
         wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
-                             if b.window_text() == "Открыть копию проекта"), "stale selection disabled")
+                             if b.window_text() in ("Открыть копию проекта", "Сохранить копию в файл")), "stale selection disabled")
         search.iface_value.SetValue("archive-smoke-no-match-" + base)
         status(archive, "Нет совпадений на этой странице.")
         search.iface_value.SetValue(first.upper())
         wait(lambda: item(first) and not item(second), "only the older matching project")
         item(first).click_input()
+        if restart_executable is not None:
+            from tempfile import TemporaryDirectory
+            from windows_dxf_picker import choose_dxf
+
+            with TemporaryDirectory(prefix="aicutpro-archive-export-") as directory:
+                copied = pathlib.Path(directory) / "older-copy.json"
+                title = "Сохранить копию архивного проекта"
+                click(archive, "Сохранить копию в файл")
+                choose_dxf(windows, wait, title, copied, key="{ESC}")
+                status(main, "Сохранение копии архива отменено.")
+                if list(copied.parent.iterdir()) or name_field().iface_value.CurrentValue != replacement_name:
+                    raise RuntimeError("Canceling archive copy created a file or replaced the working project")
+                click(main, "Архив")
+                archive = wait(archive_now, "archive before saving a copy")
+                wait(lambda: item(first), "exact older project for export").click_input()
+                click(archive, "Сохранить копию в файл")
+                choose_dxf(windows, wait, title, copied)
+                status(main, f"Копия архивного проекта «{first}» сохранена.")
+                expected = next(file.read_bytes() for file in snapshots if first.encode("ascii") in file.read_bytes())
+                if (copied.read_bytes() != expected or name_field().iface_value.CurrentValue != replacement_name or
+                        any(w.window_text().endswith("Подтверждение смены проекта") for w in windows())):
+                    raise RuntimeError("Export did not retain the exact older snapshot or changed the current project")
+                click(main, "Открыть проект (.json)")
+                choose_dxf(windows, wait, "Открыть рабочий проект AI CutPro", copied)
+                status(main, f"Проект «{first}» открыт:")
+                wait(lambda: name_field().iface_value.CurrentValue == first, "archive copy reopened as normal JSON")
+                if any(hashlib.sha256(file.read_bytes()).hexdigest() != digest
+                       for file, digest in snapshots.items()):
+                    raise RuntimeError("Export or reopen changed a source snapshot")
+                print("GUI local project archive export PASS: native cancel, byte-identical copy, ordinary reopen, archive untouched")
+            click(main, "Архив")
+            archive = wait(archive_now, "archive after exporting a copy")
+            wait(lambda: item(first), "exact older project for opening").click_input()
         click(archive, "Открыть копию проекта")
         confirmation = wait(lambda: next((w for w in windows()
                                           if "Подтверждение смены проекта" in w.window_text()), None),
@@ -3383,7 +3416,7 @@ def probe_local_project_archive(executable, restart_executable=None):
             click(archive, "Более новые")
             status(archive, "Страница 1 из")
             wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
-                                 if b.window_text() == "Открыть копию проекта"), "stale page selection cleared")
+                                 if b.window_text() in ("Открыть копию проекта", "Сохранить копию в файл")), "stale page selection cleared")
             click(archive, "Более старые")
             status(archive, "Страница 2 из")
             wait(lambda: item(first), "exact older project").click_input()
