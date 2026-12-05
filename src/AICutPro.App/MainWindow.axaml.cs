@@ -3408,7 +3408,7 @@ public partial class MainWindow : Window
             var recent = await System.Threading.Tasks.Task.Run(() => catalog.ReadPage(0));
             var dialog = new Window
             {
-                Title = "AI CutPro | Локальный архив проектов", Width = 620, Height = 470,
+                Title = "AI CutPro | Локальный архив проектов", Width = 650, Height = 510,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var search = new TextBox { Name = "ArchiveSearchBox", MaxLength = 200,
@@ -3422,37 +3422,64 @@ public partial class MainWindow : Window
             var export = new Button { Content = "Сохранить копию в файл", IsEnabled = false };
             var newer = new Button { Content = "Более новые" };
             var older = new Button { Content = "Более старые" };
+            var searchAll = new Button { Content = "Искать по всему архиву", Margin = new Thickness(8, 0, 0, 0) };
             IReadOnlyList<CutProjectArchiveEntry> visible = [];
-            int page = 0;
-            bool loading = false;
+            CutProjectArchiveSearch? searchResult = null;
+            int page = 0, resultPage = 0;
+            bool loading = false, dismissed = false;
+            System.Threading.CancellationTokenSource? searchCancellation = null;
+            dialog.Closed += (_, _) =>
+            {
+                dismissed = true;
+                searchCancellation?.Cancel();
+            };
+
+            int ActivePage() => searchResult is null ? page : resultPage;
+            int ActivePageCount() => searchResult is { } result
+                ? Math.Max(1, (result.Matches.Count + CutProjectArchive.RecentLimit - 1) / CutProjectArchive.RecentLimit)
+                : catalog.PageCount;
             void UpdateSelection() =>
                 open.IsEnabled = export.IsEnabled =
                     !loading && list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
             void UpdateNavigation()
             {
-                pageLabel.Text = $"Страница {page + 1} из {catalog.PageCount}";
-                newer.IsEnabled = !loading && page > 0;
-                older.IsEnabled = !loading && page + 1 < catalog.PageCount;
+                pageLabel.Text = $"Страница {ActivePage() + 1} из {ActivePageCount()}";
+                newer.IsEnabled = !loading && ActivePage() > 0;
+                older.IsEnabled = !loading && ActivePage() + 1 < ActivePageCount();
+                searchAll.IsEnabled = searchCancellation is not null ||
+                    (!loading && !string.IsNullOrWhiteSpace(search.Text));
             }
             void Refresh()
             {
                 list.SelectedIndex = -1;
                 UpdateSelection();
-                visible = recent.Find(search.Text);
+                visible = searchResult is { } result
+                    ? result.Matches.Skip(resultPage * CutProjectArchive.RecentLimit)
+                        .Take(CutProjectArchive.RecentLimit).ToArray()
+                    : recent.Find(search.Text);
                 list.ItemsSource = visible.Select(item =>
                     item.SavedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture) +
                     $"   {item.Name}   ·   {item.Material}" +
                     (item.OrderNumber is { } orderNumber ? $"   ·   Заказ {orderNumber}" : "")).ToArray();
-                var result = recent.Entries.Count == 0 ? "Нет читаемых снимков." :
-                    visible.Count == 0 ? "Нет совпадений на этой странице." :
-                    $"Показано снимков: {visible.Count} из {recent.Entries.Count}.";
-                summary.Text = result + (recent.Unreadable > 0
-                    ? $" Не удалось прочитать: {recent.Unreadable}." : "");
+                var message = searchResult is { } all
+                    ? $"Совпадений во всём архиве: {all.Matches.Count}. Проверено файлов: {all.Scanned}."
+                    : recent.Entries.Count == 0 ? "Нет читаемых снимков." :
+                        visible.Count == 0 ? "Нет совпадений на этой странице." :
+                        $"Показано снимков: {visible.Count} из {recent.Entries.Count}.";
+                var unreadable = searchResult?.Unreadable ?? recent.Unreadable;
+                summary.Text = message + (unreadable > 0 ? $" Не удалось прочитать: {unreadable}." : "");
             }
             async System.Threading.Tasks.Task ChangePage(int requested)
             {
-                if (loading || requested == page || requested < 0 || requested >= catalog.PageCount)
+                if (loading || requested == ActivePage() || requested < 0 || requested >= ActivePageCount())
                     return;
+                if (searchResult is not null)
+                {
+                    resultPage = requested;
+                    Refresh();
+                    UpdateNavigation();
+                    return;
+                }
                 loading = true;
                 list.SelectedIndex = -1;
                 UpdateSelection();
@@ -3474,7 +3501,61 @@ public partial class MainWindow : Window
                     UpdateNavigation();
                 }
             }
-            search.TextChanged += (_, _) => { if (!loading) Refresh(); };
+            search.TextChanged += (_, _) =>
+            {
+                if (loading) return;
+                searchResult = null;
+                resultPage = 0;
+                Refresh();
+                UpdateNavigation();
+            };
+            searchAll.Click += async (_, _) =>
+            {
+                if (searchCancellation is { } pending)
+                {
+                    pending.Cancel();
+                    return;
+                }
+                if (loading || search.Text is not { } query || string.IsNullOrWhiteSpace(query)) return;
+                using var cancellation = new System.Threading.CancellationTokenSource();
+                searchCancellation = cancellation;
+                searchAll.Content = "Отменить поиск";
+                loading = true;
+                search.IsEnabled = list.IsEnabled = false;
+                list.SelectedIndex = -1;
+                UpdateSelection();
+                UpdateNavigation();
+                summary.Text = "Ищу во всём локальном архиве…";
+                string? outcome = null;
+                try
+                {
+                    var found = await System.Threading.Tasks.Task.Run(() => catalog.Search(query, cancellation.Token));
+                    cancellation.Token.ThrowIfCancellationRequested();
+                    if (!dismissed)
+                    {
+                        searchResult = found;
+                        resultPage = 0;
+                    }
+                }
+                catch (OperationCanceledException) { outcome = "Поиск отменён."; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+                {
+                    outcome = "Поиск по архиву отклонён. " + ex.Message;
+                }
+                finally
+                {
+                    searchCancellation = null;
+                    loading = false;
+                    if (!dismissed)
+                    {
+                        searchAll.Content = "Искать по всему архиву";
+                        search.IsEnabled = list.IsEnabled = true;
+                        Refresh();
+                        UpdateNavigation();
+                        if (outcome is not null) summary.Text = outcome + " " + summary.Text;
+                    }
+                }
+            };
             list.SelectionChanged += (_, _) => UpdateSelection();
             void ChooseSnapshot(bool exportOnly)
             {
@@ -3484,15 +3565,19 @@ public partial class MainWindow : Window
             }
             open.Click += (_, _) => ChooseSnapshot(false);
             export.Click += (_, _) => ChooseSnapshot(true);
-            newer.Click += async (_, _) => await ChangePage(page - 1);
-            older.Click += async (_, _) => await ChangePage(page + 1);
+            newer.Click += async (_, _) => await ChangePage(ActivePage() - 1);
+            older.Click += async (_, _) => await ChangePage(ActivePage() + 1);
             Refresh();
             UpdateNavigation();
             var close = new Button { Content = "Закрыть архив" };
             close.Click += (_, _) => dialog.Close(null);
             var content = new StackPanel { Spacing = 8, Margin = new Thickness(14) };
             content.Children.Add(new TextBlock { Text = "Поиск на текущей странице. Дата: ДД.ММ.ГГГГ или ГГГГ-ММ-ДД." });
-            content.Children.Add(search);
+            var searchRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            searchRow.Children.Add(search);
+            Grid.SetColumn(searchAll, 1);
+            searchRow.Children.Add(searchAll);
+            content.Children.Add(searchRow);
             content.Children.Add(summary);
             content.Children.Add(list);
             var navigation = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };

@@ -7,6 +7,7 @@ public sealed record CutProjectArchiveEntry(string Id, DateTimeOffset SavedAtUtc
 {
     public string? OrderNumber { get; init; }
 }
+public sealed record CutProjectArchiveSearch(IReadOnlyList<CutProjectArchiveEntry> Matches, int Scanned, int Unreadable);
 public sealed record CutProjectArchiveRecent(IReadOnlyList<CutProjectArchiveEntry> Entries, int Unreadable)
 {
     public IReadOnlyList<CutProjectArchiveEntry> Find(string? query)
@@ -120,14 +121,32 @@ public sealed class CutProjectArchive(string directory)
 
         public int PageCount => _known.Length == 0 ? 1 : 1 + (_known.Length - 1) / RecentLimit;
 
-        public CutProjectArchiveRecent ReadPage(int pageIndex)
+        public CutProjectArchiveSearch Search(string query, CancellationToken cancellationToken = default)
         {
+            if (string.IsNullOrWhiteSpace(query) || query.Length > 200)
+                throw new FormatException("Для поиска по архиву введите от 1 до 200 символов.");
+            var matches = new List<CutProjectArchiveEntry>();
+            var unreadable = 0;
+            for (var index = 0; index < PageCount; index++)
+            {
+                var page = ReadPage(index, cancellationToken);
+                matches.AddRange(page.Find(query));
+                unreadable += page.Unreadable;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return new(matches.AsReadOnly(), _known.Length, unreadable);
+        }
+
+        public CutProjectArchiveRecent ReadPage(int pageIndex, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             if (pageIndex < 0 || pageIndex >= PageCount)
                 throw new ArgumentOutOfRangeException(nameof(pageIndex));
             var entries = new List<CutProjectArchiveEntry>(RecentLimit);
             int unreadable = 0;
             foreach (var item in _known.Skip(pageIndex * RecentLimit).Take(RecentLimit))
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     var project = _archive.Open(item.Id);

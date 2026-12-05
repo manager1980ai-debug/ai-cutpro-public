@@ -7157,6 +7157,21 @@ try
            laterArchive.CaptureCatalog().ReadPage(1).Entries.Count == 2 &&
            firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
         "An added snapshot does not reorder pages already captured or change archived bytes");
+    var all = catalog.Search(projectWithDxf.Name.ToUpperInvariant());
+    Assert(all.Scanned == 32 && all.Unreadable == 1 && all.Matches.Count == 31 &&
+           all.Matches.Last().Id == firstSnapshot.Id &&
+           !catalog.Search("absent-exact-archive-name").Matches.Any() &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
+        "Archive-wide matching omitted an older result, picked a post-capture snapshot, or changed source bytes");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    try
+    {
+        _ = catalog.Search(projectWithDxf.Name, cancelled.Token);
+        throw new Exception("Cancelled archive-wide search was reported as complete");
+    }
+    catch (OperationCanceledException) { }
+    Console.WriteLine("Local archive wide search PASS: frozen catalog, all pages, corrupt isolation and cancellation");
     Console.WriteLine("Local archive pages PASS: older exact snapshot, fault isolation, stable index");
 
 
