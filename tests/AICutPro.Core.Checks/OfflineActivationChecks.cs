@@ -91,5 +91,62 @@ internal static class OfflineActivationChecks
         }
         catch (CryptographicException) { }
         Console.WriteLine("Offline activation verifier PASS: trusted signature, product/install binding, dates, tiers, features and strict JSON");
+        TestCache(verifier, valid, Signed(original, untrustedSigner), installation, start, end);
+
+    }
+
+    private static void TestCache(OfflineActivationVerifier verifier, byte[] valid, byte[] badSignature,
+        Guid installation, DateTimeOffset start, DateTimeOffset end)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "aicutpro-dpapi-test-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(folder, "entitlement.dat");
+        var cache = new WindowsOfflineActivationCache(path, verifier);
+        if (!OperatingSystem.IsWindows())
+        {
+            if (cache.Read(installation, start).Status != OfflineActivationCacheStatus.UnsupportedPlatform ||
+                cache.SaveNew(valid, installation, start).Status != OfflineActivationCacheStatus.UnsupportedPlatform ||
+                Directory.Exists(folder))
+                throw new Exception("A non-Windows host did not refuse the protected cache without writing.");
+            Console.WriteLine("Offline activation cache platform guard PASS: non-Windows refuses without files");
+            return;
+        }
+
+        static void Check(bool condition, string message)
+        {
+            if (!condition) throw new Exception(message);
+        }
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Check(cache.Read(installation, start).Status == OfflineActivationCacheStatus.Missing, "Missing cache isn't distinct.");
+            Check(cache.SaveNew(badSignature, installation, start) is
+                { Status: OfflineActivationCacheStatus.Rejected, Verification: OfflineActivationStatus.InvalidSignature, Claims: null }
+                && !File.Exists(path), "An invalid response was saved.");
+            Check(cache.SaveNew(valid, installation, start) is { Status: OfflineActivationCacheStatus.Stored, Claims: null },
+                "Valid signed test document was not protected.");
+            var disk = File.ReadAllBytes(path);
+            Check(disk.Length > 0 && !disk.SequenceEqual(valid) &&
+                !Encoding.UTF8.GetString(disk).Contains("payload", StringComparison.Ordinal),
+                "Protected cache stored plaintext.");
+            var reopened = new WindowsOfflineActivationCache(path, verifier);
+            Check(reopened.Read(installation, start) is { Status: OfflineActivationCacheStatus.Verified,
+                Claims: { Tier: ActivationTier.Workshop, MachineSlots: 5 } }, "Protected document couldn't be read back.");
+            Check(reopened.Read(installation, end) is { Status: OfflineActivationCacheStatus.Rejected,
+                Verification: OfflineActivationStatus.Expired, Claims: null }, "Expiry wasn't rechecked on read.");
+            Check(reopened.Read(Guid.NewGuid(), start) is { Status: OfflineActivationCacheStatus.Rejected,
+                Verification: OfflineActivationStatus.WrongInstallation, Claims: null }, "Installation wasn't rechecked.");
+            var noTrust = new WindowsOfflineActivationCache(path, new OfflineActivationVerifier(new Dictionary<string, byte[]>()));
+            Check(noTrust.Read(installation, start) is { Status: OfflineActivationCacheStatus.Rejected,
+                Verification: OfflineActivationStatus.UnknownKey, Claims: null }, "Trust changes weren't rechecked.");
+            Check(reopened.SaveNew(valid, installation, start).Status == OfflineActivationCacheStatus.Existing
+                && File.ReadAllBytes(path).SequenceEqual(disk), "Cache was silently replaced.");
+            var altered = disk.ToArray();
+            altered[^1] ^= 0xff;
+            File.WriteAllBytes(path, altered);
+            Check(reopened.Read(installation, start) is { Status: OfflineActivationCacheStatus.StorageError, Claims: null }
+                && File.ReadAllBytes(path).SequenceEqual(altered), "Unreadable cache was accepted or changed.");
+            Console.WriteLine("Offline activation Windows DPAPI PASS: current user cache, revalidation, expiry and no replacement");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
     }
 }
