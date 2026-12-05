@@ -3448,6 +3448,30 @@ def probe_local_project_archive(executable, restart_executable=None):
             wait(lambda: item(first) and not item(second), "only the older matching project")
         item(first).click_input()
         if restart_executable is not None:
+            click(archive, "Выбрать базовый снимок")
+            status(archive, "Базовый снимок: " + first)
+            search.iface_value.SetValue(second_order)
+            wait(lambda: item(second) and not item(first), "select another version across archive filters")
+            wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
+                                 if b.window_text() == "Сравнить с базовым"), "stale comparison target disabled")
+            item(second).click_input()
+            click(archive, "Сравнить с базовым")
+            difference = wait(lambda: next((w for w in windows()
+                              if "Различия архивных снимков" in w.window_text()), None), "archive comparison")
+            status(difference, "Номер заказа: «" + first_order + "» → «" + second_order + "».")
+            status(difference, "Ни один снимок не открыт и не изменён.")
+            click(difference, "Закрыть сравнение снимков")
+            status(archive, "Базовый снимок: " + first)
+            click(archive, "Снять выбор")
+            status(archive, "Базовый снимок не выбран.")
+            search.iface_value.SetValue(first_order)
+            wait(lambda: item(first) and not item(second), "restore first snapshot for export")
+            item(first).click_input()
+            if (name_field().iface_value.CurrentValue != replacement_name or
+                    any(hashlib.sha256(file.read_bytes()).hexdigest() != digest
+                        for file, digest in snapshots.items())):
+                raise RuntimeError("Archive comparison changed active project or saved source bytes")
+            print("GUI local archive comparison PASS: two versions across search, original working project and bytes")
             from tempfile import TemporaryDirectory
             from windows_dxf_picker import choose_dxf
 

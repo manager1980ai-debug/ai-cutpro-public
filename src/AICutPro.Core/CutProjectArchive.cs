@@ -63,6 +63,15 @@ public sealed class CutProjectArchive(string directory)
 
     public CutProject Open(string id) => CutProjectSerializer.Deserialize(ReadSnapshot(id));
 
+    /// <summary>Compare two persisted versions; never open either as the working project.</summary>
+    public IReadOnlyList<string> Compare(string baselineId, string candidateId)
+    {
+        if (string.Equals(baselineId, candidateId, StringComparison.Ordinal))
+            throw new ArgumentException("Для сравнения выберите два разных снимка.");
+        return CutProjectArchiveComparison.Describe(Open(baselineId), Open(candidateId));
+    }
+
+
     /// <summary>Copy a validated snapshot without reopening it or replacing any file.</summary>
     public string ExportCopy(string id, string destination)
     {

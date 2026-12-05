@@ -3408,7 +3408,7 @@ public partial class MainWindow : Window
             var recent = await System.Threading.Tasks.Task.Run(() => catalog.ReadPage(0));
             var dialog = new Window
             {
-                Title = "AI CutPro | Локальный архив проектов", Width = 650, Height = 510,
+                Title = "AI CutPro | Локальный архив проектов", Width = 690, Height = 575,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var search = new TextBox { Name = "ArchiveSearchBox", MaxLength = 200,
@@ -3420,6 +3420,11 @@ public partial class MainWindow : Window
             var pageLabel = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var open = new Button { Content = "Открыть копию проекта", IsEnabled = false };
             var export = new Button { Content = "Сохранить копию в файл", IsEnabled = false };
+            var pin = new Button { Content = "Выбрать базовый снимок", IsEnabled = false };
+            var compare = new Button { Content = "Сравнить с базовым", IsEnabled = false };
+            var unpin = new Button { Content = "Снять выбор", IsEnabled = false };
+            var pinnedLabel = new TextBlock { Text = "Базовый снимок не выбран.", TextWrapping = TextWrapping.Wrap };
+            CutProjectArchiveEntry? pinned = null;
             var newer = new Button { Content = "Более новые" };
             var older = new Button { Content = "Более старые" };
             var searchAll = new Button { Content = "Искать по всему архиву", Margin = new Thickness(8, 0, 0, 0) };
@@ -3438,9 +3443,77 @@ public partial class MainWindow : Window
             int ActivePageCount() => searchResult is { } result
                 ? Math.Max(1, (result.Matches.Count + CutProjectArchive.RecentLimit - 1) / CutProjectArchive.RecentLimit)
                 : catalog.PageCount;
-            void UpdateSelection() =>
-                open.IsEnabled = export.IsEnabled =
-                    !loading && list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
+            CutProjectArchiveEntry? SelectedEntry() => list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count
+                ? visible[list.SelectedIndex] : null;
+            void UpdateSelection()
+            {
+                var selectedEntry = SelectedEntry();
+                open.IsEnabled = export.IsEnabled = pin.IsEnabled = !loading && selectedEntry is not null;
+                compare.IsEnabled = !loading && pinned is not null && selectedEntry is not null && pinned.Id != selectedEntry.Id;
+                unpin.IsEnabled = !loading && pinned is not null;
+            }
+            static string Identify(CutProjectArchiveEntry entry) => entry.Name + " · " +
+                entry.SavedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " · ID " + entry.Id;
+            pin.Click += (_, _) =>
+            {
+                if (loading || SelectedEntry() is not { } entry) return;
+                pinned = entry;
+                pinnedLabel.Text = "Базовый снимок: " + Identify(entry);
+                UpdateSelection();
+            };
+            unpin.Click += (_, _) =>
+            {
+                pinned = null;
+                pinnedLabel.Text = "Базовый снимок не выбран.";
+                UpdateSelection();
+            };
+            compare.Click += async (_, _) =>
+            {
+                if (loading || pinned is not { } baseline || SelectedEntry() is not { } target || baseline.Id == target.Id) return;
+                var prior = summary.Text;
+                loading = true;
+                list.IsEnabled = search.IsEnabled = false;
+                UpdateSelection();
+                UpdateNavigation();
+                summary.Text = "Перечитываю оба архивных снимка…";
+                try
+                {
+                    var differences = await System.Threading.Tasks.Task.Run(() => archive.Compare(baseline.Id, target.Id));
+                    if (dismissed) return;
+                    var comparison = new Window
+                    {
+                        Title = "AI CutPro | Различия архивных снимков", Width = 670, Height = 470,
+                        WindowStartupLocation = WindowStartupLocation.CenterOwner
+                    };
+                    var details = new StackPanel { Margin = new Thickness(14), Spacing = 8 };
+                    void AddText(string text) => details.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+                    AddText("Базовый: " + Identify(baseline));
+                    AddText("Выбранный: " + Identify(target));
+                    AddText("Сравнение сохранённых данных. Ни один снимок не открыт и не изменён.");
+                    if (differences.Count == 0) AddText("Различий в сохранённых полях проекта не найдено.");
+                    foreach (var difference in differences) AddText(difference);
+                    var closeComparison = new Button { Content = "Закрыть сравнение снимков" };
+                    closeComparison.Click += (_, _) => comparison.Close();
+                    details.Children.Add(closeComparison);
+                    comparison.Content = new ScrollViewer { Content = details };
+                    await comparison.ShowDialog(dialog);
+                    summary.Text = prior;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+                {
+                    if (!dismissed) summary.Text = "Сравнение отклонено: " + ex.Message;
+                }
+                finally
+                {
+                    loading = false;
+                    if (!dismissed)
+                    {
+                        search.IsEnabled = list.IsEnabled = true;
+                        UpdateSelection();
+                        UpdateNavigation();
+                    }
+                }
+            };
             void UpdateNavigation()
             {
                 pageLabel.Text = $"Страница {ActivePage() + 1} из {ActivePageCount()}";
@@ -3586,7 +3659,11 @@ public partial class MainWindow : Window
             var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
             actions.Children.Add(open); actions.Children.Add(export); actions.Children.Add(close);
             content.Children.Add(actions);
-            dialog.Content = content;
+            var comparisonActions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            comparisonActions.Children.Add(pin); comparisonActions.Children.Add(compare); comparisonActions.Children.Add(unpin);
+            content.Children.Add(comparisonActions);
+            content.Children.Add(pinnedLabel);
+            dialog.Content = new ScrollViewer { Content = content };
             var selected = await dialog.ShowDialog<(CutProjectArchiveEntry Entry, bool ExportOnly)?>(this);
             if (selected is not { } choice) return;
             if (choice.ExportOnly)

@@ -7101,6 +7101,21 @@ try
            recent.Entries.Single(entry => entry.Id == firstSnapshot.Id).OrderNumber is null,
         "Archive search combines order, date and material without inventing legacy orders or dropping leading zeros");
     Console.WriteLine("Local project archive order search PASS: optional JSON order, exact date, legacy and combined terms");
+    var comparisonBytes = File.ReadAllBytes(Path.Combine(archivePath, secondSnapshot.Id + ".json"));
+    var diffSnapshots = laterArchive.Compare(firstSnapshot.Id, secondSnapshot.Id);
+    Assert(diffSnapshots.Any(s => s.StartsWith("Название:")) &&
+           diffSnapshots.Any(s => s == $"Номер заказа: не задано → «{archiveOrder}».") &&
+           diffSnapshots.Any(s => s.Contains("Тестовый Титан")) &&
+           !diffSnapshots.Any(s => s.StartsWith("Исходное содержимое") || s.StartsWith("Встроенный DXF")) &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)) &&
+           comparisonBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(archivePath, secondSnapshot.Id + ".json"))),
+        "Archive comparison reports persisted fields without modifying either saved version");
+    try
+    {
+        _ = laterArchive.Compare(firstSnapshot.Id, firstSnapshot.Id);
+        throw new Exception("Archive comparison accepted two identical IDs");
+    }
+    catch (ArgumentException) { }
     try
     {
         archive.Save(projectWithDxf with { ThicknessMm = double.NaN });
@@ -7109,6 +7124,12 @@ try
     catch (FormatException) { }
     var corruptPath = Path.Combine(archivePath, secondSnapshot.Id + ".json");
     File.WriteAllBytes(corruptPath, [0xff, 0xff, 0x80]);
+    try
+    {
+        _ = laterArchive.Compare(firstSnapshot.Id, secondSnapshot.Id);
+        throw new Exception("Archive comparison accepted a damaged snapshot");
+    }
+    catch (ArgumentException) { }
     var damaged = laterArchive.ListRecent();
     Assert(damaged.Entries.Single().Id == firstSnapshot.Id && damaged.Unreadable == 1 &&
            firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)) &&
@@ -7161,7 +7182,10 @@ try
            earlierPage.Entries.Single().Id == firstSnapshot.Id && earlierPage.Unreadable == 1 &&
            earlierPage.Find(projectWithDxf.Name.ToUpperInvariant()).Single().Id == firstSnapshot.Id,
         "An exact old snapshot outside the 30 newest is available, and damage stays page-local");
-    laterArchive.Save(projectWithDxf);
+    var sameFields = laterArchive.Save(projectWithDxf);
+    Assert(laterArchive.Compare(firstSnapshot.Id, sameFields.Id).Count == 0,
+        "Separate archive records with identical saved fields have no reported differences");
+    Console.WriteLine("Local archive comparison PASS: exact versions, equal values, damaged refusal and unchanged bytes");
     Assert(catalog.ReadPage(1).Entries.Single().Id == firstSnapshot.Id &&
            laterArchive.CaptureCatalog().ReadPage(1).Entries.Count == 2 &&
            firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
