@@ -85,7 +85,7 @@ string[] knownDiagnosticCodes =
     "DXF-1001", "DXF-1002", "DXF-1003", "DXF-1004", "DXF-1005", "DXF-1006",
     "DXF-1007", "DXF-1008", "DXF-1099", "DXF-2001", "DXF-2002", "DXF-2003",
     "DXF-2004", "DXF-2005", "DXF-2006", "DXF-2007",
-    "GEO-3001", "GEO-3002", "GEO-3003", "GEO-3004", "GEO-3005", "GEO-3099"
+    "GEO-3001", "GEO-3002", "GEO-3003", "GEO-3004", "GEO-3005", "GEO-3006", "GEO-3099"
 ];
 Assert(diagnosticCodes.Distinct(StringComparer.Ordinal).Count() == diagnosticCodes.Length &&
        knownDiagnosticCodes.All(code => diagnosticCodes.Contains(code, StringComparer.Ordinal)) &&
@@ -179,8 +179,20 @@ foreach (var (issue, code) in geometryCases)
            explanation.Contains(issue, StringComparison.Ordinal),
            "Geometry warning keeps a stable identifier, advice, and original detail");
 }
-Assert(DxfDiagnosticCatalog.All.Count(e => e.Code.StartsWith("GEO-", StringComparison.Ordinal)) == 6,
-       "Geometry diagnostic catalogue includes the distinct ambiguous-connection entry");
+Assert(DxfDiagnosticCatalog.All.Count(e => e.Code.StartsWith("GEO-", StringComparison.Ordinal)) == 7,
+       "Geometry diagnostic catalogue includes distinct ambiguous-connection and short-edge entries");
+
+foreach (var (length, expected) in new[] { (0.0, "GEO-3099"), (double.NaN, "GEO-3099"),
+                                          (0.005, "GEO-3006"), (0.01, "GEO-3006"),
+                                          (0.02, "GEO-3001") })
+{
+    var edge = new DxfLine("Duplicate: Open chain", new Point2(0, 0), new Point2(length, 0));
+    var assembly = MixedContourAssembler.Assemble([edge], 0.01);
+    Assert(!assembly.Complete && assembly.ClosedPaths.Count == 0 &&
+           DxfDiagnosticCatalog.CreateDocumentFinding(new DxfImportResult([edge], [], 4),
+               assembly.Warnings.Single(), DxfDiagnosticSeverity.Warning).Help.Code == expected,
+           $"Short LINE diagnostics must distinguish invalid, nonzero at tolerance, and open LINE ({length:R}).");
+}
 
 // End-to-end geometry warnings must distinguish an open path from a branch.
 var branchShapes = new DxfShape[]

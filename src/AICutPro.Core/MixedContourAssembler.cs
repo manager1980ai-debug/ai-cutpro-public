@@ -4,7 +4,21 @@ namespace AICutPro.Core;
 public sealed record MixedContourAssembly(
     IReadOnlyList<PreviewPath> ClosedPaths,
     IReadOnlyList<string> Warnings,
-    bool Complete);
+    bool Complete)
+{
+    internal DxfShortLineToleranceException? ShortLine { get; init; }
+}
+
+/// <summary>A nonzero LINE cannot be assembled at the explicitly selected endpoint tolerance.</summary>
+public sealed class DxfShortLineToleranceException(
+    string layer, int entityNumber, double lengthMm, double toleranceMm) : FormatException(
+        FormattableString.Invariant($"LINE entity #{entityNumber}, length {lengthMm:R} mm, tolerance {toleranceMm:R} mm: nonzero LINE at or below join tolerance."))
+{
+    public string Layer { get; } = layer;
+    public int EntityNumber { get; } = entityNumber;
+    public double LengthMm { get; } = lengthMm;
+    public double ToleranceMm { get; } = toleranceMm;
+}
 
 /// <summary>
 /// Joins explicit DXF LINE and ARC segments by their analytical endpoints, without replacing
@@ -31,7 +45,8 @@ public static class MixedContourAssembler
         ArgumentNullException.ThrowIfNull(shapes);
         if (!Finite(toleranceMm) || toleranceMm <= 0 || toleranceMm > 1)
             throw new ArgumentOutOfRangeException(nameof(toleranceMm));
-        var relevant=shapes.Where(s=>s is DxfLine or DxfArc or DxfBulgedPolyline or DxfCircle or DxfPolyline).ToArray();
+        var relevant=shapes.Select((shape, index) => (Shape: shape, Number: index + 1))
+            .Where(item => item.Shape is DxfLine or DxfArc or DxfBulgedPolyline or DxfCircle or DxfPolyline).ToArray();
         if(relevant.Length>10000)
             return new([],["Too many segments for bounded contour inspection."],false);
         if(relevant.Length==0) return new([],[],true);
@@ -39,12 +54,12 @@ public static class MixedContourAssembler
         var paths = new List<PreviewPath>();
         var warnings = new List<string>();
         var tol2=toleranceMm*toleranceMm;
-        foreach(var group in relevant.GroupBy(s=>s.Layer,StringComparer.Ordinal))
+        foreach(var group in relevant.GroupBy(item=>item.Shape.Layer,StringComparer.Ordinal))
         {
             try
             {
                 var edges = new List<Edge>();
-                foreach(var shape in group)
+                foreach(var (shape, number) in group)
                 {
                     if(shape is DxfLine line)
                     {
@@ -52,9 +67,19 @@ public static class MixedContourAssembler
                             throw new FormatException("Too many segments for preview.");
                         var a=new PreviewPoint(line.Start.X,line.Start.Y);
                         var b=new PreviewPoint(line.End.X,line.End.Y);
-                        if(!Finite(a.X)||!Finite(a.Y)||!Finite(b.X)||!Finite(b.Y)||
-                           Dist2(a,b)<=tol2)
+                        if(!Finite(a.X)||!Finite(a.Y)||!Finite(b.X)||!Finite(b.Y)||a==b)
                             throw new FormatException("Invalid or degenerate LINE.");
+                        if (Dist2(a,b)<=tol2)
+                        {
+                            // Scale before squaring so a representable nonzero edge
+                            // is not described as zero when the squared length underflows.
+                            var dx = Math.Abs(b.X-a.X);
+                            var dy = Math.Abs(b.Y-a.Y);
+                            var max = Math.Max(dx, dy);
+                            var ratio = Math.Min(dx, dy)/max;
+                            throw new DxfShortLineToleranceException(group.Key, number,
+                                max*Math.Sqrt(1+ratio*ratio), toleranceMm);
+                        }
                         edges.Add(new(new PreviewLine(a,b),a,b));
                     }
                     else if (shape is DxfPolyline straight)
@@ -246,7 +271,7 @@ public static class MixedContourAssembler
             catch(Exception ex) when (ex is FormatException or ArgumentException)
             {
                 warnings.Add($"Layer {group.Key}: {ex.Message}");
-                return new([],warnings,false);
+                return new([],warnings,false) { ShortLine = ex as DxfShortLineToleranceException };
             }
         }
         // Separate rings can each be simple while crossing or touching one another.

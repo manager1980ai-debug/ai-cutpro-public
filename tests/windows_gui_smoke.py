@@ -1914,7 +1914,8 @@ def probe_native_m5_base_r2004(executable, source):
         open_dxf(source)
         status(main, "версия: AC1018", "ANSI_936", "Дуги ARC ещё не допущены")
         save()
-        status(main, "Сохранение DXF отклонено:", "Invalid or degenerate LINE")
+        status(main, "Сохранение DXF отклонено:", "GEO-3006", "(LINE), слой «0»",
+               "длина ", "мм при допуске", "Геометрия и настройки не изменены.")
         if output.exists() or any(w.window_text() == "Сохранить аналитические DXF-контуры" for w in windows()):
             raise RuntimeError("R2004 short edges were silently accepted at the default join tolerance")
 

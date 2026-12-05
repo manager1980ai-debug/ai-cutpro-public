@@ -104,6 +104,11 @@ public static class DxfDiagnosticCatalog
             "The contour branches or has multiple possible connections. This does not prove that any segment is redundant.",
             "Проверьте указанный слой и определите нужные соединения. Не удаляйте отрезки как дубли и не замыкайте контур автоматически: для ремонта нужна однозначная геометрия.",
             "Check the reported layer and establish the intended connections. Do not remove segments as duplicates or auto-close the contour; repair needs unambiguous geometry.", false),
+        new("GEO-3006", "Длина отрезка не превышает допуск стыковки", "LINE length does not exceed join tolerance",
+            "Концы отрезка различаются, но при выбранном допуске стыковки программа не может подтвердить его как отдельное ребро.",
+            "The endpoints differ, but this join tolerance cannot verify the LINE as a separate edge.",
+            "Сверьте длину отрезка в исходном чертеже и проверьте выбранный допуск. Геометрия и настройки не изменены.",
+            "Review the source LINE length and the selected tolerance. Geometry and settings were not changed.", false),
         new("GEO-3099", "Геометрия не прошла проверку", "Geometry preflight rejected",
             "Проверка не смогла подтвердить корректность геометрии для дальнейшей обработки.",
             "The preflight could not establish that geometry is valid for further processing.",
@@ -135,6 +140,8 @@ public static class DxfDiagnosticCatalog
     public static DxfDiagnosticHelp Classify(Exception error)
     {
         ArgumentNullException.ThrowIfNull(error);
+        if (error is DxfShortLineToleranceException)
+            return ByCode("GEO-3006");
         if (error is CirclePlacementRejectedException)
             return ByCode("GEO-3004");
         if (error is DxfForeignFormatException)
@@ -183,6 +190,8 @@ public static class DxfDiagnosticCatalog
             return ByCode("DXF-2003");
         // The contour assembler appends these fixed reasons after the layer
         // name. Classify them before scanning words that may occur in that name.
+        if (issue.EndsWith(": nonzero LINE at or below join tolerance.", StringComparison.Ordinal))
+            return ByCode("GEO-3006");
         if (issue.EndsWith("Branching segment graph.", StringComparison.OrdinalIgnoreCase) ||
             issue.EndsWith("Ambiguous endpoint clustering.", StringComparison.OrdinalIgnoreCase) ||
             issue.EndsWith("Ambiguous continuation.", StringComparison.OrdinalIgnoreCase))

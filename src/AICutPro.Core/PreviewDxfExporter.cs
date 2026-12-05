@@ -37,6 +37,8 @@ public static class PreviewDxfExporter
                (DxfLine or DxfArc or DxfCircle or DxfBulgedPolyline or DxfPolyline)))
             throw new FormatException("DXF contains unsupported geometry.");
         var assembly=MixedContourAssembler.Assemble(document.Shapes,toleranceMm);
+        if (assembly.ShortLine is { } shortLine)
+            throw shortLine;
         if(!assembly.Complete || assembly.ClosedPaths.Count==0)
             throw new FormatException("DXF contour assembly incomplete: " +
                 string.Join("; ",assembly.Warnings));

@@ -40,7 +40,14 @@ internal static class M5BaseDxfChecks
             _ = PreviewDxfExporter.ValidateDocument(doc, 0.01);
             throw new Exception("Two very short original edges were accepted at the default join tolerance.");
         }
-        catch (FormatException error) when (error.Message.Contains("Invalid or degenerate LINE", StringComparison.Ordinal)) { }
+        catch (DxfShortLineToleranceException error)
+        {
+            Assert(error.Layer == "0" && error.EntityNumber > 0 &&
+                   doc.Shapes[error.EntityNumber - 1] is DxfLine line && line.Layer == "0" &&
+                   Math.Abs(error.LengthMm - 0.01) < 1e-10 && error.LengthMm <= error.ToleranceMm &&
+                   error.ToleranceMm == 0.01 && DxfDiagnosticCatalog.Classify(error).Code == "GEO-3006",
+                "M5Stack BaseX default refusal must identify the nonzero edge and tolerance.");
+        }
         foreach (var tolerance in new[] { 0.0001, 0.001 })
         {
             var paths = PreviewDxfExporter.ValidateDocument(doc, tolerance);

@@ -2687,7 +2687,12 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException or UnauthorizedAccessException)
         {
-            StatusText.Text = "Сохранение DXF отклонено: " + ex.Message;
+            StatusText.Text = "Сохранение DXF отклонено: " +
+                (ex is DxfShortLineToleranceException shortLine
+                    ? $"GEO-3006. Объект №{shortLine.EntityNumber} (LINE), слой «{shortLine.Layer}»: " +
+                      $"длина {shortLine.LengthMm:R} мм при допуске {shortLine.ToleranceMm:R} мм. " +
+                      DxfDiagnosticCatalog.ByCode("GEO-3006").AdviceRu
+                    : ex.Message);
         }
     }
 
