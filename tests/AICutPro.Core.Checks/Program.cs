@@ -1257,6 +1257,7 @@ Assert(new[]{
 }.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.CopyLayout is null),
     "Insufficient clearance and out-of-range values fail without a partial result");
 Console.WriteLine("DXF display clearance PASS: custom envelope positions, unchanged rings, atomic refusal");
+DxfScreenRecipeChecks.Run();
 var mixedDisplay = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100));
 Assert(mixedDisplay.IsReadyForDisplay && !mixedDisplay.CanStartMachine &&
        mixedDisplay.CopyLayout is { SourceNames: { } sourceNames } mixedLayout &&

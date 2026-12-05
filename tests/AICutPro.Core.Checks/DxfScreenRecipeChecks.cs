@@ -1,0 +1,74 @@
+using System.Text;
+using AICutPro.Core;
+
+internal static class DxfScreenRecipeChecks
+{
+    internal static void Run()
+    {
+        static void Ensure(bool condition, string message)
+        {
+            if (!condition) throw new Exception(message);
+        }
+        static void Refuses(Action action, string message)
+        {
+            try { action(); }
+            catch (FormatException) { return; }
+            throw new Exception(message);
+        }
+        static byte[] Drawing(int width, int height, int cx) => Encoding.ASCII.GetBytes(FormattableString.Invariant(
+            $"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nMODEL\n90\n4\n70\n1\n10\n0\n20\n0\n10\n{width}\n20\n0\n10\n{width}\n20\n{height}\n10\n0\n20\n{height}\n0\nCIRCLE\n8\nMODEL\n10\n{cx}\n20\n10\n40\n3\n0\nENDSEC\n0\nEOF\n"));
+        var tall = Drawing(55, 100, 12);
+        var shortPart = Drawing(40, 45, 15);
+        var sourceCopies = new[] { tall.ToArray(), shortPart.ToArray() };
+        DxfScreenRecipeSelection[] inputs = [
+            new("Высокая.dxf", tall, 1, true),
+            new("Малая.dxf", shortPart, 2),
+        ];
+        var (recipe, original) = DxfScreenRecipeCodec.Capture(inputs, new(108, 110), 0.02, 4, true);
+        var json = DxfScreenRecipeCodec.Serialize(recipe);
+        var text = Encoding.UTF8.GetString(json);
+        var decoded = DxfScreenRecipeCodec.Deserialize(json);
+        Ensure(decoded.WidthMm == 108 && decoded.HeightMm == 110 && decoded.ToleranceMm == 0.02 &&
+            decoded.ClearanceMm == 4 && decoded.AllowQuarterTurn &&
+            decoded.Sources.SequenceEqual(recipe.Sources) && decoded.Sources[0].KeepSourceOrientation &&
+            decoded.Sources[1].Quantity == 2 &&
+            !text.Contains("LWPOLYLINE", StringComparison.Ordinal) &&
+            !text.Contains("ENTITIES", StringComparison.Ordinal),
+            "Recipe retains only explicitly confirmed settings and source identifiers.");
+        var preview = DxfScreenRecipeCodec.Replay(decoded, [shortPart, tall]);
+        Ensure(original.CopyLayout != null && preview.CopyLayout != null &&
+            preview.CopyLayout.Copies.SequenceEqual(original.CopyLayout.Copies) &&
+            preview.CopyLayout.Copies.Select(c => c.SourceNumber).SequenceEqual([1, 2, 2]) &&
+            preview.Frames.Count == 6 && !preview.CanStartMachine &&
+            preview.Frames.Zip(original.Frames).All(pair =>
+                pair.First.CopyNumber == pair.Second.CopyNumber && pair.First.Depth == pair.Second.Depth &&
+                pair.First.ParentIndex == pair.Second.ParentIndex && pair.First.Polyline.SequenceEqual(pair.Second.Polyline)),
+            "Out-of-order selection repeats the exact screen layout, holes and source identities.");
+        var modified = shortPart.Concat(new byte[] { (byte)'\n' }).ToArray();
+        Refuses(() => DxfScreenRecipeCodec.Replay(decoded, [tall, modified]),
+            "A byte-different DXF was accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Replay(decoded, [tall, tall]),
+            "A duplicated selection substituted for a different source.");
+        Refuses(() => DxfScreenRecipeCodec.Replay(decoded with { LayoutSha256 = new('0', 64) }, [shortPart, tall]),
+            "A changed layout fingerprint was accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Replay(decoded with { ClearanceMm = 3 }, [shortPart, tall]),
+            "Changed placements were silently accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Capture(inputs, new(106, 110), 0.02, 4, false),
+            "An incomplete layout was captured.");
+        Refuses(() => DxfScreenRecipeCodec.Capture([inputs[0] with { Name = "../lost.dxf" }, inputs[1]],
+            new(108, 110), 0.02, 4, true), "A filename containing a path was retained.");
+        Refuses(() => DxfScreenRecipeCodec.Deserialize(Encoding.UTF8.GetBytes(text.Replace(
+            "\"version\": 1,", "\"version\": 1, \"version\": 1,"))), "Duplicate JSON member accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Deserialize(Encoding.UTF8.GetBytes(text.Replace(
+            "\"version\": 1,", "\"version\": 2,"))), "Unknown recipe version accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Deserialize(Encoding.UTF8.GetBytes(text.Replace(
+            "\"version\": 1,", "\"version\": 1, \"unknown\": 1,"))), "Unknown JSON member accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Deserialize(Encoding.UTF8.GetBytes(text.Replace(
+            "\"clearanceMm\": 4,", ""))), "Missing required JSON member accepted.");
+        Refuses(() => DxfScreenRecipeCodec.Deserialize(new byte[DxfScreenRecipeCodec.MaxRecipeBytes + 1]),
+            "Oversize recipe accepted.");
+        Ensure(tall.SequenceEqual(sourceCopies[0]) && shortPart.SequenceEqual(sourceCopies[1]),
+            "Recipe capture or replay changed supplied source bytes.");
+        Console.WriteLine("DXF screen recipe PASS: reordered exact sources, repeated layout, strict JSON and atomic refusal");
+    }
+}
