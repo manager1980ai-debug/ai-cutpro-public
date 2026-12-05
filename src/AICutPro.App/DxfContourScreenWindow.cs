@@ -16,7 +16,8 @@ public sealed class DxfContourScreenWindow : Window
 {
     public DxfContourScreenWindow(DxfVirtualContourResult preview, Sheet sheet,
         Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
-        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null, Func<bool>? stillCurrent = null)
+        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null, Func<bool>? stillCurrent = null,
+        bool offerLinkToProject = false, bool replacesProjectRecipe = false)
     {
         Title = "AI CutPro | Экранные контуры DXF";
         Width = 850;
@@ -339,6 +340,35 @@ public sealed class DxfContourScreenWindow : Window
                 }
             };
             commands.Children.Add(save);
+            if (offerLinkToProject)
+            {
+                var link = new Button
+                {
+                    Content = replacesProjectRecipe ? "Заменить раскладку проекта" : "Связать с проектом",
+                    Margin = close.Margin
+                };
+                link.Click += async (_, _) =>
+                {
+                    if (!link.IsEnabled || !save.IsEnabled) return;
+                    link.IsEnabled = save.IsEnabled = false;
+                    saveStatus.IsVisible = false;
+                    try
+                    {
+                        var recipe = await createRecipe();
+                        if (!IsVisible || stillCurrent?.Invoke() == false) return;
+                        _ = DxfScreenRecipeCodec.Serialize(recipe);
+                        Close(recipe);
+                    }
+                    catch (Exception ex) when (ex is System.IO.IOException or FormatException or ArgumentException
+                        or InvalidOperationException or NotSupportedException)
+                    {
+                        saveStatus.Text = "Раскладка не связана с проектом. " + ex.Message;
+                        saveStatus.IsVisible = true;
+                    }
+                    finally { link.IsEnabled = save.IsEnabled = true; }
+                };
+                commands.Children.Add(link);
+            }
         }
         if (compareSheet is not null)
         {

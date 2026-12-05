@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private NestingResult _result = ShelfNester.Arrange(SampleJob.Sheet, SampleJob.Parts);
     private int _step;
     private CutProject _project = CutProject.CreateDefault();
+    private bool _screenRecipeDirty;
     private int _selectedProjectPart;
     private bool _refreshingProjectParts;
     private WorkspaceGeometry _workspace = WorkspaceGeometry.Default;
@@ -622,9 +623,11 @@ public partial class MainWindow : Window
     private async System.Threading.Tasks.Task ShowGuardedDxfScreenAsync(
         DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent,
         Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
-        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null)
+        Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null,
+        bool offerLinkToProject = false)
     {
-        var window = new DxfContourScreenWindow(result, sheet, compareSheet, createRecipe, stillCurrent);
+        var window = new DxfContourScreenWindow(result, sheet, compareSheet, createRecipe, stillCurrent,
+            offerLinkToProject, _project.ScreenLayoutRecipe is not null);
         // A pending file operation may complete even when the owner is modal.
         var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         guard.Tick += (_, _) =>
@@ -633,7 +636,17 @@ public partial class MainWindow : Window
                 window.Close();
         };
         guard.Start();
-        try { await window.ShowDialog(this); }
+        try
+        {
+            var linked = await window.ShowDialog<DxfScreenRecipe?>(this);
+            if (linked is not null && stillCurrent())
+            {
+                _project = _project with { ScreenLayoutRecipe = linked };
+                _screenRecipeDirty = true;
+                StatusText.Text = "Раскладка связана с рабочим проектом. Сохраните проект, чтобы записать связь. " +
+                    "Исходные DXF не встроены.";
+            }
+        }
         finally { guard.Stop(); }
     }
 
@@ -742,7 +755,7 @@ public partial class MainWindow : Window
                         return new DxfVirtualContourResult([], 0, ["Лист выходит за границы текущего виртуального стола."]);
                     return DxfVirtualContourPreview.BuildBatch(comparedInputs, alternate, tolerance, allowQuarterTurn, clearance);
                 }), () => System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Capture(recipeSelections,
-                    sheet, tolerance, clearance, allowQuarterTurn).Recipe));
+                    sheet, tolerance, clearance, allowQuarterTurn).Recipe), offerLinkToProject: true);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
@@ -770,7 +783,27 @@ public partial class MainWindow : Window
         return buffer.ToArray();
     }
 
-    private async void ReplayDxfScreenRecipeClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    private async void ReplayDxfScreenRecipeClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await ReplayDxfScreenRecipeAsync(fromProject: false);
+
+    private async void ReplayProjectDxfScreenRecipeClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await ReplayDxfScreenRecipeAsync(fromProject: true);
+
+    private void RemoveProjectDxfScreenRecipeClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_dxfContourScreenBusy) return;
+        if (_project.ScreenLayoutRecipe is null)
+        {
+            StatusText.Text = "С проектом не связана экранная раскладка.";
+            return;
+        }
+        _project = _project with { ScreenLayoutRecipe = null };
+        _screenRecipeDirty = true;
+        StatusText.Text = "Раскладка отвязана от рабочего проекта. Сохраните проект, чтобы записать изменение. " +
+            "Исходники и сохранённые копии не изменены.";
+    }
+
+    private async System.Threading.Tasks.Task ReplayDxfScreenRecipeAsync(bool fromProject)
     {
         if (_dxfContourScreenBusy) return;
         var workspace = _workspace;
@@ -781,24 +814,37 @@ public partial class MainWindow : Window
         _dxfContourScreenBusy = true;
         try
         {
-            var chosen = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            DxfScreenRecipe recipe;
+            if (fromProject)
             {
-                Title = "Открыть настройки экранной раскладки",
-                AllowMultiple = false,
-                FileTypeFilter = [new FilePickerFileType("Настройки только для экрана (JSON)")
-                    { Patterns = ["*.json"] }]
-            });
-            if (!StillCurrent()) return;
-            if (chosen.Count == 0)
-            {
-                StatusText.Text = "Открытие настроек раскладки отменено.";
-                return;
+                if (project.ScreenLayoutRecipe is not { } linked)
+                {
+                    StatusText.Text = "С проектом не связана экранная раскладка.";
+                    return;
+                }
+                recipe = linked;
             }
-            if (chosen.Count != 1) throw new FormatException("Выберите один файл настроек раскладки.");
-            var json = await ReadChosenScreenFileAsync(chosen[0], DxfScreenRecipeCodec.MaxRecipeBytes,
-                "Файл настроек экранной раскладки не может быть больше 32 КБ.");
-            var recipe = await System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Deserialize(json));
-            if (!StillCurrent()) return;
+            else
+            {
+                var chosen = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "Открыть настройки экранной раскладки",
+                    AllowMultiple = false,
+                    FileTypeFilter = [new FilePickerFileType("Настройки только для экрана (JSON)")
+                        { Patterns = ["*.json"] }]
+                });
+                if (!StillCurrent()) return;
+                if (chosen.Count == 0)
+                {
+                    StatusText.Text = "Открытие настроек раскладки отменено.";
+                    return;
+                }
+                if (chosen.Count != 1) throw new FormatException("Выберите один файл настроек раскладки.");
+                var json = await ReadChosenScreenFileAsync(chosen[0], DxfScreenRecipeCodec.MaxRecipeBytes,
+                    "Файл настроек экранной раскладки не может быть больше 32 КБ.");
+                recipe = await System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Deserialize(json));
+                if (!StillCurrent()) return;
+            }
             if (recipe.WidthMm > workspace.Table.WidthMm || recipe.HeightMm > workspace.Table.HeightMm)
                 throw new FormatException("Сохранённый лист выходит за границы текущего виртуального стола.");
             StatusText.Text = $"Выберите {recipe.Sources.Count} исходных DXF. " +
@@ -833,7 +879,7 @@ public partial class MainWindow : Window
             if (!StillCurrent()) return;
             StatusText.Text = "Экранная раскладка повторена. Активный чертёж, лист и проект не изменены.";
             await ShowGuardedDxfScreenAsync(replay, new Sheet(recipe.WidthMm, recipe.HeightMm), StillCurrent,
-                createRecipe: () => System.Threading.Tasks.Task.FromResult(recipe));
+                createRecipe: () => System.Threading.Tasks.Task.FromResult(recipe), offerLinkToProject: !fromProject);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
@@ -3122,7 +3168,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Закройте редактор назначений DXF перед сменой проекта.";
             return false;
         }
-        if (!alwaysConfirm && _dxfPreview is null)
+        if (!alwaysConfirm && _dxfPreview is null && !_screenRecipeDirty)
             return true;
         var dialog = new Window
         {
@@ -3162,7 +3208,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Закройте редактор DXF перед созданием другого проекта.";
             return;
         }
-        if (_dxfPreview is not null)
+        if (_dxfPreview is not null || _screenRecipeDirty)
         {
             ProjectReplacePanel.IsVisible = true;
             StatusText.Text = "Подтвердите создание нового проекта или отмените переход.";
@@ -3174,7 +3220,7 @@ public partial class MainWindow : Window
     private void CancelNewProjectClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         ProjectReplacePanel.IsVisible = false;
-        StatusText.Text = "Смена проекта отменена. Текущий DXF сохранён в рабочем окне.";
+        StatusText.Text = "Смена проекта отменена. Текущий проект не изменён.";
     }
 
     private void ConfirmNewProjectClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -3195,6 +3241,7 @@ public partial class MainWindow : Window
         {
             _selectedProjectPart = 0;
             AdoptProject(CutProject.CreateDefault());
+            _screenRecipeDirty = false;
             StatusText.Text = "Создан новый редактируемый проект. CAM и резка не доступны.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
@@ -3248,6 +3295,7 @@ public partial class MainWindow : Window
                 return;
             }
             _project = candidate;
+            _screenRecipeDirty = false;
             StatusText.Text = candidate.DxfWorkspace is null
                 ? "Проект сохранён в JSON без DXF. Команд станку нет."
                 : "Проект, исходный DXF и назначения сохранены в одном JSON. Команд станку нет.";
@@ -3293,6 +3341,7 @@ public partial class MainWindow : Window
             RequireCurrentProjectOperation(snapshot);
             _selectedProjectPart = 0;
             AdoptProject(loaded);
+            _screenRecipeDirty = false;
             StatusText.Text = $"Проект «{loaded.Name}» открыт: {loaded.Parts.Count} деталей, лист {loaded.Sheet.WidthMm:0.###} × {loaded.Sheet.HeightMm:0.###} мм.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
@@ -3324,7 +3373,10 @@ public partial class MainWindow : Window
                 throw new FormatException("Импортированный DXF ещё не включён в проект. Сохранение остановлено во избежание потери чертежа.");
             var candidate = ReadProjectFields();
             var archive = LocalArchive();
+            var workingProject = _project;
             var saved = await System.Threading.Tasks.Task.Run(() => archive.Save(candidate));
+            if (ReferenceEquals(workingProject, _project))
+                _screenRecipeDirty = false;
             StatusText.Text = $"Снимок проекта «{saved.Name}» сохранён в локальном архиве. " +
                 "Предыдущие снимки не заменены. Команд станку нет.";
         }
@@ -3455,6 +3507,7 @@ public partial class MainWindow : Window
             RequireCurrentProjectOperation(snapshot);
             _selectedProjectPart = 0;
             AdoptProject(loaded);
+            _screenRecipeDirty = false;
             StatusText.Text = $"Открыта копия проекта «{loaded.Name}». Архивный снимок не изменён.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException

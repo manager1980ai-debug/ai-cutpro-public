@@ -26,6 +26,25 @@ public sealed record DxfScreenRecipe(
     [property: JsonRequired] IReadOnlyList<DxfScreenRecipeSource> Sources,
     [property: JsonRequired] string LayoutSha256);
 
+/// <summary>Embedded projects use the same strict JSON recipe as the standalone file.</summary>
+public sealed class EmbeddedScreenRecipeConverter : JsonConverter<DxfScreenRecipe>
+{
+    public override DxfScreenRecipe Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        var raw = document.RootElement.GetRawText();
+        if (raw.Length > DxfScreenRecipeCodec.MaxRecipeBytes)
+            throw new FormatException("Файл настроек экранной раскладки не может быть больше 32 КБ.");
+        return DxfScreenRecipeCodec.Deserialize(System.Text.Encoding.UTF8.GetBytes(raw));
+    }
+
+    public override void Write(Utf8JsonWriter writer, DxfScreenRecipe value, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.Parse(DxfScreenRecipeCodec.Serialize(value));
+        document.RootElement.WriteTo(writer);
+    }
+}
+
 public static class DxfScreenRecipeCodec
 {
     private const string RecipeKind = "ai-cutpro-screen-layout";

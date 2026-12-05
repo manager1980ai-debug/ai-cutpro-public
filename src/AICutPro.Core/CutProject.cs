@@ -22,6 +22,10 @@ public sealed record CutProject(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OrderNumber { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(EmbeddedScreenRecipeConverter))]
+    public DxfScreenRecipe? ScreenLayoutRecipe { get; init; }
+
     public static CutProject CreateDefault() =>
         new(CurrentFormatVersion, "Новый проект", new Sheet(3000, 1500),
             [new Part("Кронштейн", 180, 220, 10)], "Не задан", 1);
@@ -105,6 +109,8 @@ public static class CutProjectSerializer
             throw new FormatException("Некорректные параметры материала.");
         if (project.VirtualTable is not null && project.ResolveVirtualWorkspace().Validate().Count > 0)
             throw new FormatException("Некорректный виртуальный стол или лист не помещается на столе.");
+        if (project.ScreenLayoutRecipe is not null)
+            _ = DxfScreenRecipeCodec.Serialize(project.ScreenLayoutRecipe);
         if (project.DxfWorkspace is not null)
             CutProjectDxfWorkspaceCodec.Validate(project.DxfWorkspace, project.Sheet);
     }

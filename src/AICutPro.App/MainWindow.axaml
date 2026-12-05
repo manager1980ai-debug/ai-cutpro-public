@@ -44,7 +44,7 @@
           <Button Content="Применить параметры проекта" Click="ApplyProjectClicked"/>
           <Button Content="Создать новый проект" Click="NewProjectClicked"/>
           <StackPanel x:Name="ProjectReplacePanel" IsVisible="False" Spacing="6">
-            <TextBlock Text="Открытый DXF может содержать несохранённые назначения. Создать новый проект без сохранения текущего?"
+            <TextBlock Text="Текущий проект может содержать несохранённые назначения или экранную раскладку. Создать новый проект без сохранения текущего?"
                        TextWrapping="Wrap" Foreground="#E8F4FF"/>
             <Button Content="Отменить смену проекта" Click="CancelNewProjectClicked"/>
             <Button Content="Подтвердить новый проект без сохранения" Click="ConfirmNewProjectClicked"/>
@@ -87,6 +87,12 @@
           </Button>
           <Button Click="ReplayDxfScreenRecipeClicked" AutomationProperties.AutomationId="OpenDxfLayoutRecipeButton">
             <TextBlock Text="Открыть настройки раскладки" TextWrapping="Wrap" MaxWidth="154"/>
+          </Button>
+          <Button Click="ReplayProjectDxfScreenRecipeClicked" AutomationProperties.AutomationId="ReplayProjectLayoutRecipeButton">
+            <TextBlock Text="Повторить раскладку проекта" TextWrapping="Wrap" MaxWidth="154"/>
+          </Button>
+          <Button Click="RemoveProjectDxfScreenRecipeClicked" AutomationProperties.AutomationId="RemoveProjectLayoutRecipeButton">
+            <TextBlock Text="Отвязать раскладку от проекта" TextWrapping="Wrap" MaxWidth="154"/>
           </Button>
           <Button Content="Проверить точные дубли LINE" Click="ReviewDuplicateLinesClicked"/>
           <TextBox x:Name="GapRepairLimitBox" AutomationProperties.AutomationId="GapRepairLimitBox" Watermark="Предел разрыва, мм (до 1)"/>

@@ -93,6 +93,32 @@ internal static class DxfScreenRecipeChecks
             catch (IOException) { }
             Ensure(File.ReadAllBytes(path).SequenceEqual(json) && Directory.EnumerateFiles(folder).Count() == 1,
                 "The saved recipe was changed or an extra file was left behind.");
+            var project = CutProject.CreateDefault() with { ScreenLayoutRecipe = recipe };
+            var projectText = CutProjectSerializer.Serialize(project);
+            var projectPath = Path.Combine(folder, "project.json");
+            var archive = new CutProjectArchive(Path.Combine(folder, "archive"));
+            CutProjectFile.Save(projectPath, project);
+            var loaded = CutProjectSerializer.Deserialize(File.ReadAllText(projectPath));
+            var first = archive.Save(project);
+            var second = archive.Save(project with { ScreenLayoutRecipe = null });
+            var restored = archive.Open(first.Id).ScreenLayoutRecipe;
+            Ensure(loaded.ScreenLayoutRecipe is { } embedded && restored is not null &&
+                DxfScreenRecipeCodec.Serialize(embedded).SequenceEqual(json) &&
+                DxfScreenRecipeCodec.Serialize(restored).SequenceEqual(json) &&
+                !DxfScreenRecipeCodec.Replay(restored, [shortPart, tall]).CanStartMachine &&
+                archive.Open(second.Id).ScreenLayoutRecipe is null &&
+                CutProjectSerializer.Deserialize(CutProjectSerializer.Serialize(CutProject.CreateDefault()))
+                    .ScreenLayoutRecipe is null,
+                "Linked recipe did not round-trip through project JSON and independent archive snapshots.");
+            Refuses(() => CutProjectSerializer.Deserialize(projectText.Replace(
+                "\"version\": 1,", "\"version\": 1, \"path\": \"ignored.dxf\",")),
+                "Embedded recipe accepted an external path.");
+            Refuses(() => CutProjectSerializer.Deserialize(projectText.Replace(
+                "\"clearanceMm\": 4,", "")), "Embedded recipe accepted missing settings.");
+            Refuses(() => CutProjectSerializer.Deserialize(projectText.Replace(
+                "\"version\": 1,", "\"version\": 1," + new string(' ', DxfScreenRecipeCodec.MaxRecipeBytes))),
+                "Embedded recipe accepted more than 32 KiB.");
+            Console.WriteLine("Project screen recipe PASS: exact JSON and archive, old projects, strict embedded scope");
             Console.WriteLine("DXF screen recipe file PASS: bounded JSON, stale save refused, no overwrite or temp");
         }
         finally { Directory.Delete(folder, recursive: true); }

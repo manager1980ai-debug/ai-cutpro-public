@@ -1037,6 +1037,59 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                     or any(path.read_bytes() != content for path, content in originals.items())):
                 raise RuntimeError("Recipe replay changed the active project, source, settings or recipe bytes")
             print("GUI DXF layout recipe PASS: native cancel/save/reopen, byte mismatch refused, project unchanged")
+
+            click(main, "Создать новый проект")
+            click(main, "Подтвердить новый проект без сохранения")
+            status(main, "Создан новый редактируемый проект.")
+            replay_button = "ReplayProjectLayoutRecipeButton"
+            by_id(main, "Button", replay_button).iface_invoke.Invoke()
+            status(main, "С проектом не связана экранная раскладка.")
+            select_recipe()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", free_files)
+            screen = wait(screen_now, "verified recipe to link")
+            click(screen, "Связать с проектом")
+            wait(lambda: screen_now() is None, "linked layout closed")
+            status(main, "Раскладка связана с рабочим проектом.")
+            project_file = directory / "native-project-with-recipe.json"
+            project_file.unlink(missing_ok=True)
+            click(main, "Сохранить проект (.json)")
+            choose_dxf(windows, wait, "Сохранить рабочий проект AI CutPro", project_file)
+            status(main, "Проект сохранён в JSON без DXF.")
+            project_data = project_file.read_bytes()
+            linked = json.loads(project_data).get("ScreenLayoutRecipe")
+            if linked != recipe or b"LWPOLYLINE" in project_data:
+                raise RuntimeError("The project omitted the exact recipe or embedded source DXFs")
+
+            click(main, "Создать новый проект")
+            status(main, "Создан новый редактируемый проект.")
+            by_id(main, "Button", replay_button).iface_invoke.Invoke()
+            status(main, "С проектом не связана экранная раскладка.")
+            click(main, "Открыть проект (.json)")
+            choose_dxf(windows, wait, "Открыть рабочий проект AI CutPro", project_file)
+            status(main, "открыт: 1 деталей")
+            by_id(main, "Button", replay_button).iface_invoke.Invoke()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", (altered, *free_files[1:]))
+            status(main, "Изменён или не выбран исходный DXF")
+            if screen_now() is not None:
+                raise RuntimeError("An altered source was accepted by the project recipe")
+            by_id(main, "Button", replay_button).iface_invoke.Invoke()
+            choose_dxf(windows, wait, "Выбрать исходные DXF для повтора", tuple(reversed(free_files)))
+            screen = wait(screen_now, "repeated layout from JSON project")
+            status(screen, "Лист 109 × 110 мм. Материальные контуры: 3; вырезы: 3.")
+            click(screen, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "project layout closed")
+            by_id(main, "Button", "RemoveProjectLayoutRecipeButton").iface_invoke.Invoke()
+            status(main, "Раскладка отвязана от рабочего проекта.")
+            click(main, "Создать новый проект")
+            status(main, "Подтвердите создание нового проекта или отмените переход.")
+            click(main, "Отменить смену проекта")
+            status(main, "Смена проекта отменена.")
+            by_id(main, "Button", replay_button).iface_invoke.Invoke()
+            status(main, "С проектом не связана экранная раскладка.")
+            if (project_file.read_bytes() != project_data or output.read_bytes() != data
+                    or any(path.read_bytes() != content for path, content in originals.items())):
+                raise RuntimeError("Link, replay or unlink changed a saved project, recipe file or DXF source")
+            print("GUI project screen recipe PASS: link, project Save/Open, exact DXFs, unlink and no file writes")
             return
 
         if quantities:
