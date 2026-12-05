@@ -40,15 +40,34 @@
 ```sh
 python tests/stage2_evidence.py --lattepanda /path/lattepanda.dxf --framedeck /path/framedeck.dxf \
   --platez /path/platez.dxf --keycool /path/keycool.dxf --turing /path/turing.dxf \
-  --ribbon /path/ribbon.dxf --out /path/new-stage2-evidence
+  --ribbon /path/ribbon.dxf --m5-base /path/m5-base.dxf --out /path/new-stage2-evidence
 ```
 
 Сценарий записывает SHA, версии инструментов, суммы всех входных оригиналов,
-логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Флаг `--platez` включает дополнительную проверку безопасного отказа в тех же журналах. Ubuntu CI передаёт все шесть входов. Ubuntu CI сохраняет только
+логи со своими SHA-256 и результаты шести шагов в `evidence.json`. Флаг `--platez` включает дополнительную проверку безопасного отказа в тех же журналах. Ubuntu CI передаёт все семь входов. Ubuntu CI сохраняет только
 JSON и текстовые логи в артефакт AI-CutPro-Stage2-Headless-Evidence. [№672](https://github.com/manager1980ai-debug/ai-cutpro-public/actions/runs/47296652526) подтвердил этот прогон; SHA кандидата и суммы шести логов сверены с манифестом артефакта. Отсутствие
 обязательного сигнала, несовпадение оригинала, изменение ревизии или сбой шага
 считаются ошибкой. `passed-headless` не заменяет нативные тесты Windows и
 ручную приёмку; результаты связываются с той же ревизией.
+
+### Проверка уже скачанного ZIP
+
+Для полного корпуса с семью оригиналами скачайте `AI-CutPro-Stage2-Headless-Evidence`
+из нужного запуска GitHub Actions. Возьмите полный SHA коммита и digest SHA-256
+ZIP из метаданных **того же запуска и артефакта**, не из самого архива.
+
+```sh
+python tests/verify_stage2_evidence.py ./AI-CutPro-Stage2-Headless-Evidence.zip \
+  --commit EXPECTED_COMMIT_SHA --sha256 EXPECTED_ZIP_SHA256
+```
+
+Команда работает офлайн на стандартном Python 3.9+ без установки CAD-библиотек
+и без распаковки на диск. Проверяются точная ревизия, состав ZIP, семь SHA
+закреплённых оригиналов в манифесте, исходы и контрольные строки шести шагов.
+Ошибочный, неполный или изменённый пакет отклоняется. Это проверка
+предоставленного доказательства по доверенным метаданным, не повтор тестов
+и не замена Windows UI, ручной или станочной приёмки. Старые ZIP, созданные
+до включения M5Stack, не входят в контракт этой команды.
 
 ## Недостающий корпус B3 и сквозные проверки
 

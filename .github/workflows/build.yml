@@ -71,6 +71,9 @@ jobs:
             ${{ runner.temp }}/stage2-evidence/*.log
           if-no-files-found: error
           retention-days: 14
+      - name: Test the downloaded DXF evidence verification contract
+        if: matrix.os == 'ubuntu-latest'
+        run: python tests/test_verify_stage2_evidence.py
       - name: Verify the portable preview archive contract
         if: matrix.os == 'ubuntu-latest'
         run: python tests/windows_portable_preview_check.py
