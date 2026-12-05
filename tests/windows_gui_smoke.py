@@ -3341,8 +3341,16 @@ def probe_local_project_archive(executable, restart_executable=None):
             from tempfile import TemporaryDirectory
             from windows_dxf_picker import choose_dxf
 
-            with TemporaryDirectory(prefix="aicutpro-archive-export-") as directory:
+            # Exercise the native keyboard picker in this test's own folder.
+            # Windows TEMP can use an 8.3 alias containing "~"; type_keys
+            # interprets that character as Enter before the filename is typed.
+            export_root = pathlib.Path.cwd().resolve() / "dist"
+            export_root.mkdir(exist_ok=True)
+            with TemporaryDirectory(prefix="aicutpro-archive-export-", dir=export_root) as directory:
                 copied = pathlib.Path(directory) / "older-copy.json"
+                if any(char in str(copied) for char in "~+^%{}"):
+                    raise RuntimeError(f"Native archive test path cannot be typed safely: {copied!s}")
+                print(f"Native archive copy target: {copied!s}", flush=True)
                 title = "Сохранить копию архивного проекта"
                 click(archive, "Сохранить копию в файл")
                 choose_dxf(windows, wait, title, copied, key="{ESC}")
