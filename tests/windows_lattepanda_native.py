@@ -9,6 +9,7 @@ import time
 from pywinauto import Desktop
 
 from external_corpus_audit import verify_external_native_saves
+from fetch_framedeck_dxf import SHA256 as FRAMEDECK_SHA256
 from fetch_keycool_dxf import SHA256 as KEYCOOL_SHA256
 from fetch_lattepanda_dxf import SHA256
 from fetch_turing_dxf import SHA256 as TURING_SHA256
@@ -17,7 +18,11 @@ from windows_dxf_picker import choose_dxf
 
 
 def probe(executable, source, directory, fixture="lattepanda"):
-    if fixture == "ribbon":
+    if fixture == "framedeck":
+        name, version, expected_hash = "Framedeck J2", "AC1014", FRAMEDECK_SHA256
+        rings, area = 3, "367.977"
+        original_position = ("X 102.522…137; Y 105.5…130",)
+    elif fixture == "ribbon":
         name, version, expected_hash = "Ribbon Synth", "AC1021", RIBBON_SHA256
         rings, area, hole_diameter = 17, "19231.749", "Ø 4 мм: 8 шт."
         original_position = ("X -90…90; Y -55…55",)
@@ -108,9 +113,30 @@ def probe(executable, source, directory, fixture="lattepanda"):
     try:
         main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                     "main window")
-        if fixture in ("keycool", "turing", "ribbon"):
+        if fixture in ("framedeck", "keycool", "turing", "ribbon"):
             set_offset("DxfToleranceBox", "0.0001")
         open_dxf(source, version, original_position)
+        if fixture == "framedeck":
+            status("Допуск 0.0001 мм.")
+            click("Экранные контуры DXF")
+            screen = wait(lambda: next((w for w in windows()
+                                       if w.window_text() == "AI CutPro | Экранные контуры DXF"), None),
+                          "standalone Framedeck screen contours")
+            def screen_text(fragment):
+                wait(lambda: any(fragment in re.sub(r"(?<=\d),(?=\d)", ".", t.window_text())
+                                 for t in screen.descendants(control_type="Text")), fragment)
+            screen_text("Материальные контуры: 1; вырезы: 2. Чистая площадь: 367.977 мм².")
+            screen_text("На экране: 3 из 3 колец.")
+            close = wait(lambda: next((b for b in screen.descendants(control_type="Button")
+                                      if b.window_text() == "Закрыть контуры"), None), "close screen")
+            close.iface_invoke.Invoke()
+            wait(lambda: not any(w.window_text() == "AI CutPro | Экранные контуры DXF" for w in windows()),
+                 "Framedeck screen closed")
+            if source.read_bytes() != original:
+                raise RuntimeError("The Framedeck preview altered its original DXF")
+            print("GUI native Framedeck J2 R14 PASS: standalone Open, 1 outer ring, 2 cutouts, "
+                  "367.977 mm² on screen, source unchanged")
+            return
         x = set_offset("ExportMoveXBox", dx)
         y = set_offset("ExportMoveYBox", dy)
         click("Применить перенос X/Y")
@@ -149,8 +175,8 @@ def probe(executable, source, directory, fixture="lattepanda"):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     flags = sys.argv[3:]
-    if flags not in ([], ["--keycool"], ["--turing"], ["--ribbon"]):
-        raise SystemExit("Expected executable source [--keycool | --turing | --ribbon]")
+    if flags not in ([], ["--keycool"], ["--turing"], ["--ribbon"], ["--framedeck"]):
+        raise SystemExit("Expected executable source [--keycool | --turing | --ribbon | --framedeck]")
     fixture = flags[0][2:] if flags else "lattepanda"
     executable, source = (Path(arg).resolve(strict=True) for arg in sys.argv[1:3])
     directory = (Path.cwd() / "dist" / (fixture + "-native")).resolve()

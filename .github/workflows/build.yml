@@ -139,6 +139,10 @@ jobs:
         if: matrix.os == 'windows-latest'
         timeout-minutes: 3
         run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/turing-back.dxf --turing
+      - name: Windows native standalone Open and analytic area of Framedeck J2 R14
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 2
+        run: python tests/windows_lattepanda_native.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe external-dxf-fixtures/input/framedeck-case-j2.dxf --framedeck
       - name: Windows native Open, editing and Save on Ribbon Synth R2007 LINE and ARC
         if: matrix.os == 'windows-latest'
         timeout-minutes: 3
