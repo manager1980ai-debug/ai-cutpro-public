@@ -624,10 +624,10 @@ public partial class MainWindow : Window
         DxfVirtualContourResult result, Sheet sheet, Func<bool> stillCurrent,
         Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
         Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null,
-        bool offerLinkToProject = false)
+        bool offerLinkToProject = false, bool savedSheet = false)
     {
         var window = new DxfContourScreenWindow(result, sheet, compareSheet, createRecipe, stillCurrent,
-            offerLinkToProject, _project.ScreenLayoutRecipe is not null);
+            offerLinkToProject, _project.ScreenLayoutRecipe is not null, savedSheet);
         // A pending file operation may complete even when the owner is modal.
         var guard = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         guard.Tick += (_, _) =>
@@ -875,11 +875,19 @@ public partial class MainWindow : Window
                 if (!StillCurrent()) return;
                 originals.Add(bytes);
             }
-            var replay = await System.Threading.Tasks.Task.Run(() => DxfScreenRecipeCodec.Replay(recipe, originals));
+            var (replay, compare) = await System.Threading.Tasks.Task.Run(() =>
+                DxfScreenRecipeCodec.PrepareReplay(recipe, originals));
             if (!StillCurrent()) return;
             StatusText.Text = "Экранная раскладка повторена. Активный чертёж, лист и проект не изменены.";
             await ShowGuardedDxfScreenAsync(replay, new Sheet(recipe.WidthMm, recipe.HeightMm), StillCurrent,
-                createRecipe: () => System.Threading.Tasks.Task.FromResult(recipe), offerLinkToProject: !fromProject);
+                alternate => System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (alternate.WidthMm > workspace.Table.WidthMm || alternate.HeightMm > workspace.Table.HeightMm)
+                        return new DxfVirtualContourResult([], 0, ["Лист выходит за границы текущего виртуального стола."]);
+                    return compare(alternate);
+                }),
+                createRecipe: () => System.Threading.Tasks.Task.FromResult(recipe),
+                offerLinkToProject: !fromProject, savedSheet: true);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
             or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)

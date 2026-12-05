@@ -17,7 +17,7 @@ public sealed class DxfContourScreenWindow : Window
     public DxfContourScreenWindow(DxfVirtualContourResult preview, Sheet sheet,
         Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>>? compareSheet = null,
         Func<System.Threading.Tasks.Task<DxfScreenRecipe>>? createRecipe = null, Func<bool>? stillCurrent = null,
-        bool offerLinkToProject = false, bool replacesProjectRecipe = false)
+        bool offerLinkToProject = false, bool replacesProjectRecipe = false, bool savedSheet = false)
     {
         Title = "AI CutPro | Экранные контуры DXF";
         Width = 850;
@@ -373,7 +373,7 @@ public sealed class DxfContourScreenWindow : Window
         if (compareSheet is not null)
         {
             var compare = new Button { Content = "Сравнить размеры листа", Margin = close.Margin };
-            compare.Click += async (_, _) => await CompareSheetAsync(preview, sheet, compareSheet);
+            compare.Click += async (_, _) => await CompareSheetAsync(preview, sheet, compareSheet, savedSheet);
             commands.Children.Add(compare);
         }
         Grid.SetRow(commands, 2);
@@ -383,7 +383,7 @@ public sealed class DxfContourScreenWindow : Window
     }
 
     private async System.Threading.Tasks.Task CompareSheetAsync(DxfVirtualContourResult original, Sheet sheet,
-        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>> evaluate)
+        Func<Sheet, System.Threading.Tasks.Task<DxfVirtualContourResult>> evaluate, bool savedSheet)
     {
         var dialog = new Window
         {
@@ -397,7 +397,8 @@ public sealed class DxfContourScreenWindow : Window
                 "Это оценка экранной раскладки, не оптимальный раскрой. Проект не изменяется.",
             TextWrapping = TextWrapping.Wrap
         };
-        var current = new TextBlock { Text = DxfScreenLayoutReport.DescribeSheetOption("Текущий", sheet, original),
+        var current = new TextBlock { Text = DxfScreenLayoutReport.DescribeSheetOption(
+            savedSheet ? "Сохранённый" : "Текущий", sheet, original),
             TextWrapping = TextWrapping.Wrap };
         var width = new TextBox { Text = Fmt(sheet.WidthMm), MaxLength = 24 };
         var height = new TextBox { Text = Fmt(sheet.HeightMm), MaxLength = 24 };

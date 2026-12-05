@@ -76,13 +76,20 @@ public static class DxfScreenRecipeCodec
         var recipe = new DxfScreenRecipe(RecipeKind, Version, sheet.WidthMm, sheet.HeightMm,
             toleranceMm, clearanceMm, allowQuarterTurn, Array.AsReadOnly(sources), new string('0', 64));
         Validate(recipe);
-        var preview = Build(recipe, supplied.Select(s => s.Bytes).ToArray());
+        var preview = BuildBaseline(recipe, ReadInputs(recipe, supplied.Select(s => s.Bytes).ToArray()));
         return (recipe with { LayoutSha256 = Fingerprint(preview) }, preview);
     }
 
     /// <summary>Rebuilds from explicitly selected bytes, in saved order even if picked out of order.</summary>
     public static DxfVirtualContourResult Replay(DxfScreenRecipe recipe,
-        IReadOnlyList<ReadOnlyMemory<byte>> selectedSources)
+        IReadOnlyList<ReadOnlyMemory<byte>> selectedSources) => PrepareReplay(recipe, selectedSources).Preview;
+
+    /// <summary>
+    /// After source and saved placement verification, compares alternate sizes with the same in-memory
+    /// documents, quantity, orientation and clearance. It does not update the recipe.
+    /// </summary>
+    public static (DxfVirtualContourResult Preview, Func<Sheet, DxfVirtualContourResult> Compare)
+        PrepareReplay(DxfScreenRecipe recipe, IReadOnlyList<ReadOnlyMemory<byte>> selectedSources)
     {
         Validate(recipe);
         ArgumentNullException.ThrowIfNull(selectedSources);
@@ -98,10 +105,14 @@ public static class DxfScreenRecipeCodec
                 throw new FormatException($"Изменён или не выбран исходный DXF «{source.Name}».");
             ordered.Add(content);
         }
-        var preview = Build(recipe, ordered);
+        var inputs = ReadInputs(recipe, ordered);
+        var preview = BuildBaseline(recipe, inputs);
         if (!string.Equals(Fingerprint(preview), recipe.LayoutSha256, StringComparison.Ordinal))
             throw new FormatException("Раскладка отличается от сохранённой. Постройте и проверьте новую раскладку.");
-        return preview;
+        var tolerance = recipe.ToleranceMm;
+        var turn = recipe.AllowQuarterTurn;
+        var clearance = recipe.ClearanceMm;
+        return (preview, alternate => DxfVirtualContourPreview.BuildBatch(inputs, alternate, tolerance, turn, clearance));
     }
 
     public static byte[] Serialize(DxfScreenRecipe recipe)
@@ -231,11 +242,13 @@ public static class DxfScreenRecipeCodec
         }).ToArray();
     }
 
-    private static DxfVirtualContourResult Build(DxfScreenRecipe recipe, IReadOnlyList<byte[]> originals)
-    {
-        var inputs = recipe.Sources.Select((source, i) => new DxfDisplayInput(source.Name,
+    private static DxfDisplayInput[] ReadInputs(DxfScreenRecipe recipe, IReadOnlyList<byte[]> originals) =>
+        recipe.Sources.Select((source, i) => new DxfDisplayInput(source.Name,
             DxfFileReader.Read(originals[i]).Document, source.Quantity)
             { KeepSourceOrientation = source.KeepSourceOrientation }).ToArray();
+
+    private static DxfVirtualContourResult BuildBaseline(DxfScreenRecipe recipe, DxfDisplayInput[] inputs)
+    {
         var preview = DxfVirtualContourPreview.BuildBatch(inputs, new Sheet(recipe.WidthMm, recipe.HeightMm),
             recipe.ToleranceMm, recipe.AllowQuarterTurn, recipe.ClearanceMm);
         if (!preview.IsReadyForDisplay || preview.CanStartMachine || preview.CopyLayout is null)

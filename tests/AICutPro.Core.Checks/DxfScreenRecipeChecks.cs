@@ -44,6 +44,22 @@ internal static class DxfScreenRecipeChecks
                 pair.First.CopyNumber == pair.Second.CopyNumber && pair.First.Depth == pair.Second.Depth &&
                 pair.First.ParentIndex == pair.Second.ParentIndex && pair.First.Polyline.SequenceEqual(pair.Second.Polyline)),
             "Out-of-order selection repeats the exact screen layout, holes and source identities.");
+        var temporary = tall.ToArray();
+        var verified = DxfScreenRecipeCodec.PrepareReplay(decoded, [shortPart, temporary]);
+        Array.Clear(temporary); // comparing uses only the snapshot that passed verification
+        var larger = verified.Compare(new(160, 130));
+        var smaller = verified.Compare(new(70, 60));
+        Ensure(larger.CopyLayout is { MarginAndGapMm: 4 } alternative &&
+            alternative.Copies.Select(c => c.SourceNumber).SequenceEqual([1, 2, 2]) &&
+            !alternative.Copies[0].QuarterTurn && larger.Frames.Count == 6 &&
+            Math.Abs(larger.NetAreaMm2 - original.NetAreaMm2) < 1e-10 &&
+            larger.SheetMetrics!.PartAreaPercent < original.SheetMetrics!.PartAreaPercent &&
+            smaller.CopyLayout is null && smaller.Frames.Count == 0 && !smaller.IsReadyForDisplay &&
+            !larger.CanStartMachine && DxfScreenRecipeCodec.Serialize(decoded).SequenceEqual(json),
+            "An alternate sheet changed the verified settings, retained invalid placements, or used altered bytes.");
+        Refuses(() => DxfScreenRecipeCodec.PrepareReplay(decoded with { LayoutSha256 = new('0', 64) }, [shortPart, tall]),
+            "Alternate sheet comparison was exposed before verifying the baseline.");
+        Console.WriteLine("DXF verified recipe sheet comparison PASS: fixed sources, count and gap, fit and complete refusal");
         var modified = shortPart.Concat(new byte[] { (byte)'\n' }).ToArray();
         Refuses(() => DxfScreenRecipeCodec.Replay(decoded, [tall, modified]),
             "A byte-different DXF was accepted.");
