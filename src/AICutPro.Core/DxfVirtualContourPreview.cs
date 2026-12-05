@@ -134,7 +134,9 @@ public static class DxfDisplayInspection
 public static class DxfVirtualContourPreview
 {
     private const int MaxPoints = 200_000;
-    private const double DisplayClearanceMm = 5;
+    public const int DefaultDisplayClearanceMm = 5;
+    public const int MinDisplayClearanceMm = 1;
+    public const int MaxDisplayClearanceMm = 100;
     public const int MaxDisplayCopies = 25;
     public const int MaxDisplaySources = 8;
     private const double ScreenChordErrorMm = 0.1;
@@ -168,11 +170,12 @@ public static class DxfVirtualContourPreview
     }
 
     public static DxfVirtualContourResult BuildCopies(DxfImportResult document, Sheet sheet,
-        int copies, double toleranceMm = 0.01, bool allowQuarterTurn = false)
+        int copies, double toleranceMm = 0.01, bool allowQuarterTurn = false,
+        int clearanceMm = DefaultDisplayClearanceMm)
     {
         if (copies is < 1 or > MaxDisplayCopies)
             return Refuse($"Для раскладки укажите число копий от 1 до {MaxDisplayCopies}.");
-        return BuildPlaced([new("", document, copies)], sheet, toleranceMm, false, allowQuarterTurn);
+        return BuildPlaced([new("", document, copies)], sheet, toleranceMm, false, allowQuarterTurn, clearanceMm);
     }
 
     /// <summary>
@@ -180,19 +183,22 @@ public static class DxfVirtualContourPreview
     /// No leads, common edges, methods of cutting, motion or machine output.
     /// </summary>
     public static DxfVirtualContourResult BuildBatch(IReadOnlyList<DxfDisplayInput> inputs, Sheet sheet,
-        double toleranceMm = 0.01, bool allowQuarterTurn = false)
+        double toleranceMm = 0.01, bool allowQuarterTurn = false,
+        int clearanceMm = DefaultDisplayClearanceMm)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         if (inputs.Count is < 2 or > MaxDisplaySources)
             return Refuse($"Выберите от 2 до {MaxDisplaySources} чертежей.");
-        return BuildPlaced(inputs, sheet, toleranceMm, true, allowQuarterTurn);
+        return BuildPlaced(inputs, sheet, toleranceMm, true, allowQuarterTurn, clearanceMm);
     }
 
     private static DxfVirtualContourResult BuildPlaced(IReadOnlyList<DxfDisplayInput> inputs, Sheet sheet,
-        double toleranceMm, bool batch, bool allowQuarterTurn)
+        double toleranceMm, bool batch, bool allowQuarterTurn, int clearanceMm)
     {
         if (!ValidSheet(sheet, toleranceMm))
             return Refuse("Размер листа для предпросмотра не подтверждён.");
+        if (clearanceMm is < MinDisplayClearanceMm or > MaxDisplayClearanceMm)
+            return Refuse($"Укажите целые экранные поля и зазоры от {MinDisplayClearanceMm} до {MaxDisplayClearanceMm} мм.");
         if (inputs.Any(input => input.Quantity is < 1 or > MaxDisplayCopies) ||
             inputs.Sum(input => input.Quantity) > MaxDisplayCopies)
             return Refuse($"В экранной раскладке допускается от 1 до {MaxDisplayCopies} копий всего.");
@@ -209,7 +215,7 @@ public static class DxfVirtualContourPreview
             catch (FormatException error) { return SourceError(i, error.Message); }
         }
 
-        const double gap = DisplayClearanceMm;
+        double gap = clearanceMm;
         var rightLimit = sheet.WidthMm - gap;
         var topLimit = sheet.HeightMm - gap;
         var originalOrder = inputs.SelectMany((input, i) => Enumerable.Repeat(i, input.Quantity))

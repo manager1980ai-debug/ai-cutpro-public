@@ -74,6 +74,9 @@
                    Text="2" Watermark="Экранных копий (1–25)"/>
           <CheckBox x:Name="DxfDisplayQuarterTurnBox" AutomationProperties.AutomationId="DxfDisplayQuarterTurnBox"
                     IsChecked="False" Content="Разрешить 90° на экране"/>
+          <TextBlock Text="Поля и зазоры на экране (мм)" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+          <TextBox x:Name="DxfDisplayClearanceBox" AutomationProperties.AutomationId="DxfDisplayClearanceBox"
+                   Text="5" Watermark="1–100 мм, только экран"/>
           <Button Content="Разместить копии DXF (экран)" Click="ShowDxfCopiesScreenClicked"/>
           <Button Content="Разместить разные DXF (экран)" Click="ShowDxfBatchScreenClicked"/>
           <Button Click="ShowDxfBatchQuantitiesScreenClicked" AutomationProperties.AutomationId="DxfBatchQuantitiesButton">

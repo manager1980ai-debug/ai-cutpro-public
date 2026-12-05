@@ -776,6 +776,26 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
             if target.read_bytes() != original:
                 raise RuntimeError("Quarter turn changed source DXF")
             print("GUI DXF display quarter turn PASS: unchecked refusal, explicit 90°, rendered shell and hole")
+            gap = control("Edit", "DxfDisplayClearanceBox")
+            gap.iface_value.SetValue("101")
+            click(main, "Разместить копии DXF (экран)")
+            status(main, "укажите целые поля и зазоры от 1 до 100 мм")
+            gap.iface_value.SetValue("6")
+            click(main, "Разместить копии DXF (экран)")
+            status(main, "Габариты чертежа с полями не помещаются на листе.")
+            if find_window("Экранные контуры DXF"):
+                raise RuntimeError("Too-small sheet exposed a result at the requested clearance")
+            gap.iface_value.SetValue("4")
+            click(main, "Разместить копии DXF (экран)")
+            turned = await_value(lambda: find_window("Экранные контуры DXF"), "custom-gap screen")
+            status(turned, "Поля и зазоры 4 мм.")
+            status(turned, "Материальные контуры: 1; вырезы: 1.")
+            await_value(drawn_rotated_rings, "custom-gap shell and hole drawn")
+            click(turned, "Закрыть контуры")
+            await_value(lambda: not find_window("Экранные контуры DXF"), "custom-gap screen closed")
+            if target.read_bytes() != original:
+                raise RuntimeError("Changing display clearance changed the input")
+            print("GUI DXF display clearance PASS: invalid refused, 6 mm no fit, 4 mm complete, input unchanged")
             return
         click(main, "Экранные контуры DXF")
         screen = await_value(lambda: find_window("Экранные контуры DXF"), "separate preview window")
@@ -925,6 +945,10 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
     def screen_now():
         return next((w for w in windows() if "Экранные контуры DXF" in w.window_text()), None)
 
+    def by_id(window, kind, automation_id):
+        return wait(lambda: next((c for c in window.descendants(control_type=kind)
+                    if c.element_info.automation_id == automation_id), None), automation_id)
+
     def pick(*paths):
         click(main, "Разместить разные DXF (экран)")
         choose_dxf(windows, wait, "Выбрать DXF для экранной раскладки", paths)
@@ -933,10 +957,6 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
         main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
         status(main, "DXF:")
         if quantities:
-            def by_id(window, kind, automation_id):
-                return wait(lambda: next((c for c in window.descendants(control_type=kind)
-                            if c.element_info.automation_id == automation_id), None), automation_id)
-
             by_id(main, "Edit", "SheetWidthBox").iface_value.SetValue("145")
             by_id(main, "Edit", "SheetHeightBox").iface_value.SetValue("110")
             click(main, "Применить размеры")
@@ -1015,10 +1035,6 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             print("GUI DXF display mixed quantities PASS: input limits, 2+1 copies, original identities and cancellation")
             return
         if orientations:
-            def by_id(window, kind, automation_id):
-                return wait(lambda: next((c for c in window.descendants(control_type=kind)
-                            if c.element_info.automation_id == automation_id), None), automation_id)
-
             by_id(main, "Edit", "SheetWidthBox").iface_value.SetValue("105")
             by_id(main, "Edit", "SheetHeightBox").iface_value.SetValue("110")
             click(main, "Применить размеры")
@@ -1268,6 +1284,31 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             if screen_now() is not None or any(p.read_bytes() != content for p, content in originals.items()):
                 raise RuntimeError("Fallback showed a partial layout or changed an input")
             print("GUI DXF display free rectangles PASS: three native inputs and holes, exact gap, full refusal")
+            field = by_id(main, "Edit", "DxfDisplayClearanceBox")
+            field.iface_value.SetValue("4")
+            pick(*free_files)
+            screen = wait(screen_now, "free-rectangle fallback with requested clearance")
+            status(screen, "Поля и зазоры 4 мм.")
+            status(screen, "Материальные контуры: 3; вырезы: 3.")
+            click(screen, "Сравнить размеры листа")
+            comparison = wait(lambda: next((w for w in windows()
+                              if "Сравнение листов" in w.window_text()), None), "custom clearance comparison")
+            status(comparison, "Текущий лист 109 × 110 мм. Размещений: 3;")
+            width_box = by_id(comparison, "Edit", "DxfCompareSheetWidth")
+            width_box.iface_value.SetValue("106")
+            click(comparison, "Проверить другой лист")
+            status(comparison, "Другой лист 106 × 110 мм. Раскладка отклонена.")
+            width_box.iface_value.SetValue("108")
+            click(comparison, "Проверить другой лист")
+            status(comparison, "Другой лист 108 × 110 мм. Размещений: 3;")
+            status(comparison, "экранные поля и зазоры: 4 мм.")
+            click(comparison, "Закрыть сравнение")
+            status(screen, "Материальные контуры: 3; вырезы: 3.")
+            click(screen, "Закрыть контуры")
+            wait(lambda: screen_now() is None, "custom batch screen closed")
+            if any(path.read_bytes() != content for path, content in originals.items()):
+                raise RuntimeError("Measured batch clearance changed an input")
+            print("GUI DXF batch clearance comparison PASS: same 4 mm, full refusal, unchanged drawings")
             return
         if height_rows:
             for automation_id, value in (("SheetWidthBox", "1150"), ("SheetHeightBox", "1050")):

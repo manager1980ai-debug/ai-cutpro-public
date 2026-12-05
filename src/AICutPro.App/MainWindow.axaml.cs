@@ -553,6 +553,15 @@ public partial class MainWindow : Window
         await ShowDxfContourScreenAsync(copies);
     }
 
+    private bool TryGetScreenClearance(out int clearanceMm) =>
+        int.TryParse(DxfDisplayClearanceBox.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture,
+            out clearanceMm) && clearanceMm is >= DxfVirtualContourPreview.MinDisplayClearanceMm
+            and <= DxfVirtualContourPreview.MaxDisplayClearanceMm;
+
+    private void RejectScreenClearance() =>
+        StatusText.Text = $"Экранная раскладка: укажите целые поля и зазоры от " +
+            $"{DxfVirtualContourPreview.MinDisplayClearanceMm} до {DxfVirtualContourPreview.MaxDisplayClearanceMm} мм.";
+
     private async System.Threading.Tasks.Task ShowDxfContourScreenAsync(int? copies)
     {
         if (_dxfContourScreenBusy)
@@ -568,12 +577,19 @@ public partial class MainWindow : Window
             StatusText.Text = "Экранные контуры DXF недоступны: проверьте допуск стыковки.";
             return;
         }
+        int clearance = DxfVirtualContourPreview.DefaultDisplayClearanceMm;
+        if (copies is not null && !TryGetScreenClearance(out clearance))
+        {
+            RejectScreenClearance();
+            return;
+        }
         var sheet = _workspace.MaterialSheet;
         var allowQuarterTurn = DxfDisplayQuarterTurnBox.IsChecked == true;
         bool StillCurrent() => ReferenceEquals(document, _dxfPreview) &&
             !ReferenceEquals(document, _dxfContourScreenRejectedDocument) && sheet == _workspace.MaterialSheet &&
             TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance &&
             (copies is null || (allowQuarterTurn == (DxfDisplayQuarterTurnBox.IsChecked == true) &&
+                TryGetScreenClearance(out var activeClearance) && activeClearance == clearance &&
                 int.TryParse(DxfDisplayCopiesBox.Text, NumberStyles.None,
                 CultureInfo.InvariantCulture, out var activeCopies) && activeCopies == copies));
 
@@ -582,7 +598,7 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Проверяю экранные контуры DXF.";
             var result = await System.Threading.Tasks.Task.Run(() => copies is { } count
-                ? DxfVirtualContourPreview.BuildCopies(document, sheet, count, tolerance, allowQuarterTurn)
+                ? DxfVirtualContourPreview.BuildCopies(document, sheet, count, tolerance, allowQuarterTurn, clearance)
                 : DxfVirtualContourPreview.Build(document, sheet, tolerance));
             if (!StillCurrent())
                 return;
@@ -634,6 +650,11 @@ public partial class MainWindow : Window
             StatusText.Text = "Экранная раскладка DXF: проверьте допуск стыковки.";
             return;
         }
+        if (!TryGetScreenClearance(out var clearance))
+        {
+            RejectScreenClearance();
+            return;
+        }
         var workspace = _workspace;
         var sheet = workspace.MaterialSheet;
         var allowQuarterTurn = DxfDisplayQuarterTurnBox.IsChecked == true;
@@ -642,6 +663,7 @@ public partial class MainWindow : Window
         bool StillCurrent() => workspace == _workspace && ReferenceEquals(project, _project) &&
             ReferenceEquals(activeDocument, _dxfPreview) &&
             allowQuarterTurn == (DxfDisplayQuarterTurnBox.IsChecked == true) &&
+            TryGetScreenClearance(out var activeClearance) && activeClearance == clearance &&
             TryParseGeometryTolerance(DxfToleranceBox.Text, out var activeTolerance) && activeTolerance == tolerance;
         var sourceNumber = 0;
         _dxfContourScreenBusy = true;
@@ -696,7 +718,7 @@ public partial class MainWindow : Window
                     };
             }
             var result = await System.Threading.Tasks.Task.Run(() =>
-                DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance, allowQuarterTurn));
+                DxfVirtualContourPreview.BuildBatch(inputs, sheet, tolerance, allowQuarterTurn, clearance));
             if (!StillCurrent()) return;
             if (!result.IsReadyForDisplay)
             {
@@ -712,7 +734,7 @@ public partial class MainWindow : Window
                 {
                     if (alternate.WidthMm > workspace.Table.WidthMm || alternate.HeightMm > workspace.Table.HeightMm)
                         return new DxfVirtualContourResult([], 0, ["Лист выходит за границы текущего виртуального стола."]);
-                    return DxfVirtualContourPreview.BuildBatch(comparedInputs, alternate, tolerance, allowQuarterTurn);
+                    return DxfVirtualContourPreview.BuildBatch(comparedInputs, alternate, tolerance, allowQuarterTurn, clearance);
                 }));
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException

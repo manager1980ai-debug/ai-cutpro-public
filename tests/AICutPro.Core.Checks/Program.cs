@@ -1239,6 +1239,24 @@ Assert(refusedLayouts.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.
 Console.WriteLine("DXF display copies PASS: analytic envelope, separate hole ownership, two rows and all-or-nothing refusal");
 
 var mixedInputs = new DxfDisplayInput[] { new("panel.dxf", screenDoc), new("arc.dxf", explicitArcScreenDoc) };
+var screenGap = DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 4, clearanceMm: 4);
+Assert(screenGap.IsReadyForDisplay && screenGap.CopyLayout is { MarginAndGapMm: 4 } screenGapLayout &&
+       screenGapLayout.Copies.SequenceEqual(new DxfDisplayCopy[] {
+           new(1, 4, 4, 84, 64), new(2, 88, 4, 168, 64),
+           new(3, 4, 68, 84, 128), new(4, 88, 68, 168, 128) }) &&
+       Math.Abs(screenGap.NetAreaMm2 - fourCopies.NetAreaMm2) < 1e-8 && screenGap.Frames.Count == 8,
+    "Custom clearance changes placement and preserves every contour and area");
+var batchGap = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100), clearanceMm: 4);
+Assert(batchGap.IsReadyForDisplay && batchGap.CopyLayout is { MarginAndGapMm: 4 } gapBatchLayout &&
+       gapBatchLayout.Copies.All(c => c.MinX >= 4 && c.MinY >= 4 && c.MaxX <= 96 && c.MaxY <= 96),
+    "Batch uses the same explicit screen-only clearance");
+Assert(new[]{
+    DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 4, clearanceMm: 6),
+    DxfVirtualContourPreview.BuildCopies(screenDoc, new Sheet(175, 135), 1, clearanceMm: 0),
+    DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100), clearanceMm: 101),
+}.All(r => !r.IsReadyForDisplay && r.Frames.Count == 0 && r.CopyLayout is null),
+    "Insufficient clearance and out-of-range values fail without a partial result");
+Console.WriteLine("DXF display clearance PASS: custom envelope positions, unchanged rings, atomic refusal");
 var mixedDisplay = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100));
 Assert(mixedDisplay.IsReadyForDisplay && !mixedDisplay.CanStartMachine &&
        mixedDisplay.CopyLayout is { SourceNames: { } sourceNames } mixedLayout &&
@@ -1465,6 +1483,14 @@ Console.WriteLine("DXF screen mixed quantities PASS: stable copies, per-source h
            DxfScreenLayoutReport.Describe(freeFit, new(110, 110)).Contains("Способ: запасная раскладка по свободным прямоугольникам") &&
            !noFit.IsReadyForDisplay && noFit.Frames.Count == 0 && noFit.CopyLayout is null,
         "Free rectangles fit three named parts beside a tall panel without losing holes, declining undersized sheet");
+    var clearanceFallback = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(108, 110), clearanceMm: 4);
+    var clearanceTooNarrow = DxfVirtualContourPreview.BuildBatch(sideColumn, new Sheet(106, 110), clearanceMm: 4);
+    Assert(clearanceFallback.CopyLayout is { MarginAndGapMm: 4, FreeRectanglesFallback: true } gapFallback &&
+           gapFallback.Copies.SequenceEqual([new(1, 4, 4, 59, 104, 1),
+                                            new(2, 63, 4, 103, 49, 2),
+                                            new(3, 63, 53, 103, 98, 3)]) &&
+           !clearanceTooNarrow.IsReadyForDisplay && clearanceTooNarrow.Frames.Count == 0,
+        "An exact custom clearance is used by the free-rectangle fallback and narrower comparison");
     var rotationColumn = new DxfDisplayInput[] { new("Tall.dxf", ScreenPanel("60", "100")) { KeepSourceOrientation = true },
         new("Wide.dxf", ScreenPanel("77", "25")), new("Short.dxf", ScreenPanel("25", "18")) { KeepSourceOrientation = true } };
     var rotatedColumn = DxfVirtualContourPreview.BuildBatch(rotationColumn, new Sheet(105, 110), allowQuarterTurn: true);
