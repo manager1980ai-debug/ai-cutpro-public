@@ -1153,8 +1153,22 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
                         status(picker, "Выбрано размещение №2.")
                         click(picker, "Выбрать копию")
                     else:
-                        mouse.click(coords=(round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
-                                            round((rect.top + rect.bottom) / 2 + (225 - point.y) * scale)))
+                        at = (round((rect.left + rect.right) / 2 + (point.x - 395) * scale),
+                              round((rect.top + rect.bottom) / 2 + (225 - point.y) * scale))
+                        if number == 3:
+                            status(screen, "Масштаб: 100 %.")
+                            mouse.scroll(coords=at, wheel_dist=1)
+                            status(screen, "Масштаб: 125 %.")
+                            dragged = (at[0] - 82, at[1] - 24)
+                            mouse.press(button="middle", coords=at)
+                            mouse.move(coords=dragged)
+                            mouse.release(button="middle", coords=dragged)
+                            mouse.click(coords=dragged)
+                            status(screen, f"Размещение №{number}. Источник №{number} ({source.name}).")
+                            click(screen, "Вписать лист")
+                            status(screen, "Масштаб: 100 %.")
+                            print("GUI original DXF layout zoom PASS: anchored wheel, middle drag, correct hit, fit")
+                        mouse.click(coords=at)
                     status(screen, f"Размещение №{number}. Источник №{number} ({source.name}).")
                     if number == 2:
                         print("GUI original DXF copy keyboard PASS: cancel preserves old selection and keyboard selects copy 2")

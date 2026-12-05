@@ -94,6 +94,28 @@ public sealed class DxfContourScreenWindow : Window
         var drawing = new ContourDrawing(preview, sheet) { Margin = new Thickness(0, 10), ClipToBounds = true };
         Grid.SetRow(drawing, 1);
         body.Children.Add(drawing);
+        var zoomRow = new WrapPanel();
+        var zoomIn = new Button { Content = "+", Margin = new Thickness(0, 0, 6, 0) };
+        var zoomOut = new Button { Content = "−", Margin = new Thickness(0, 0, 6, 0) };
+        var zoomReset = new Button { Content = "Вписать лист", Margin = new Thickness(0, 0, 8, 0) };
+        Avalonia.Automation.AutomationProperties.SetName(zoomIn, "Увеличить вид");
+        Avalonia.Automation.AutomationProperties.SetName(zoomOut, "Уменьшить вид");
+        ToolTip.SetTip(zoomIn, "Увеличить вид");
+        ToolTip.SetTip(zoomOut, "Уменьшить вид");
+        var zoomLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        foreach (var control in new Control[] { zoomIn, zoomOut, zoomReset, zoomLabel }) zoomRow.Children.Add(control);
+        void RefreshZoom()
+        {
+            zoomLabel.Text = $"Масштаб: {drawing.Zoom * 100:0} %. Колесо: масштаб; средняя или правая кнопка: сдвиг.";
+            zoomIn.IsEnabled = drawing.Zoom < 8;
+            zoomOut.IsEnabled = zoomReset.IsEnabled = drawing.Zoom > 1;
+        }
+        drawing.ZoomChanged += RefreshZoom;
+        zoomIn.Click += (_, _) => drawing.ZoomBy(1.25);
+        zoomOut.Click += (_, _) => drawing.ZoomBy(1 / 1.25);
+        zoomReset.Click += (_, _) => drawing.FitView();
+        header.Children.Add(zoomRow);
+        RefreshZoom();
         var playback = new DxfContourScreenPlayback(preview);
         const string inspectPrompt = "Нажмите на материал детали, чтобы посмотреть её параметры.";
         var inspection = new TextBlock { Text = inspectPrompt, TextWrapping = TextWrapping.Wrap };
@@ -551,6 +573,11 @@ public sealed class DxfContourScreenWindow : Window
         private static readonly Pen SelectedPen = new(new SolidColorBrush(Color.FromRgb(255, 206, 105)), 2);
         private int _visibleCount;
         private DxfDisplaySelection? _selection;
+        private Vector _pan;
+        private IPointer? _drag;
+        private Point _lastDrag;
+        public double Zoom { get; private set; } = 1;
+        public event Action? ZoomChanged;
         public int? FocusedCopy { get; private set; }
 
         public void ToggleFocus()
@@ -578,17 +605,97 @@ public sealed class DxfContourScreenWindow : Window
             protected override string GetAutomationIdCore() => "DxfScreenDrawing";
         }
 
+        private Point Center => new(Bounds.Width / 2, Bounds.Height / 2);
+        private double FitScale => Math.Max(0, Math.Min((Bounds.Width - 36) / sheet.WidthMm,
+            (Bounds.Height - 36) / sheet.HeightMm));
+
         private (double Scale, double Left, double Top, double Height) Viewport()
         {
-            var scale = Math.Min((Bounds.Width - 36) / sheet.WidthMm, (Bounds.Height - 36) / sheet.HeightMm);
+            var scale = FitScale * Zoom;
             var height = scale * sheet.HeightMm;
-            return (scale, (Bounds.Width - scale * sheet.WidthMm) / 2, (Bounds.Height - height) / 2, height);
+            var offset = BoundedPan(_pan, scale);
+            return (scale, (Bounds.Width - scale * sheet.WidthMm) / 2 + offset.X,
+                (Bounds.Height - height) / 2 + offset.Y, height);
+        }
+
+        private Vector BoundedPan(Vector offset, double scale)
+        {
+            if (Zoom <= 1 || scale <= 0) return default;
+            static double Limit(double view, double size) => Math.Max(0, (view + size) / 2 - Math.Min(60, Math.Min(view, size) / 2));
+            return new(Math.Clamp(offset.X, -Limit(Bounds.Width, scale * sheet.WidthMm), Limit(Bounds.Width, scale * sheet.WidthMm)),
+                Math.Clamp(offset.Y, -Limit(Bounds.Height, scale * sheet.HeightMm), Limit(Bounds.Height, scale * sheet.HeightMm)));
+        }
+
+        public void ZoomBy(double factor, Point? at = null)
+        {
+            var next = Math.Clamp(Zoom * factor, 1, 8);
+            if (Math.Abs(next - Zoom) < 1e-8) return;
+            if (next <= 1) { FitView(); return; }
+            var oldOffset = BoundedPan(_pan, FitScale * Zoom);
+            var anchor = (at ?? Center) - Center;
+            var ratio = next / Zoom;
+            Zoom = next;
+            _pan = BoundedPan((oldOffset * ratio) + (anchor * (1 - ratio)), FitScale * Zoom);
+            ZoomChanged?.Invoke();
+            InvalidateVisual();
+        }
+
+        public void FitView()
+        {
+            Zoom = 1;
+            _pan = default;
+            ZoomChanged?.Invoke();
+            InvalidateVisual();
+        }
+
+        protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+        {
+            base.OnPointerWheelChanged(e);
+            if (e.Delta.Y == 0) return;
+            ZoomBy(e.Delta.Y > 0 ? 1.25 : 1 / 1.25, e.GetPosition(this));
+            e.Handled = true;
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+            if (e.Pointer != _drag) return;
+            var position = e.GetPosition(this);
+            var scale = FitScale * Zoom;
+            _pan = BoundedPan(BoundedPan(_pan, scale) + (position - _lastDrag), scale);
+            _lastDrag = position;
+            InvalidateVisual();
+            e.Handled = true;
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            base.OnPointerReleased(e);
+            if (e.Pointer != _drag) return;
+            _drag = null;
+            e.Pointer.Capture(null);
+            e.Handled = true;
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            base.OnPointerCaptureLost(e);
+            if (e.Pointer == _drag) _drag = null;
         }
 
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
             base.OnPointerPressed(e);
-            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || preview.CopyLayout is null || FocusedCopy is not null)
+            var state = e.GetCurrentPoint(this);
+            if (Zoom > 1 && (state.Properties.IsMiddleButtonPressed || state.Properties.IsRightButtonPressed))
+            {
+                _drag = e.Pointer;
+                _lastDrag = state.Position;
+                e.Pointer.Capture(this);
+                e.Handled = true;
+                return;
+            }
+            if (!state.Properties.IsLeftButtonPressed || preview.CopyLayout is null || FocusedCopy is not null)
                 return;
             var (scale, left, top, height) = Viewport();
             if (scale <= 0) return;
