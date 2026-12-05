@@ -52,7 +52,16 @@ public sealed class OfflineActivationVerifier
         }
     }
 
-    public OfflineActivationResult Verify(ReadOnlyMemory<byte> envelope, Guid installationId, DateTimeOffset utcNow)
+    public OfflineActivationResult Verify(ReadOnlyMemory<byte> envelope, Guid installationId, DateTimeOffset utcNow) =>
+        VerifyCore(envelope, installationId, utcNow, allowExpiredBaseline: false);
+
+    // Not an entitlement check. A cryptographically valid expired response can
+    // identify the previous license for renewal, but never activate features.
+    internal OfflineActivationResult VerifyRenewalBaseline(ReadOnlyMemory<byte> envelope, Guid installationId,
+        DateTimeOffset utcNow) => VerifyCore(envelope, installationId, utcNow, allowExpiredBaseline: true);
+
+    private OfflineActivationResult VerifyCore(ReadOnlyMemory<byte> envelope, Guid installationId,
+        DateTimeOffset utcNow, bool allowExpiredBaseline)
     {
         static OfflineActivationResult Reject(OfflineActivationStatus reason) => new(reason, null);
         if (installationId == Guid.Empty || envelope.Length is < 1 or > MaxEnvelopeBytes)
@@ -100,7 +109,7 @@ public sealed class OfflineActivationVerifier
             var features = ReadFeatures(body.GetProperty("features"));
             if (installation != installationId) return Reject(OfflineActivationStatus.WrongInstallation);
             if (utcNow < issuedFor) return Reject(OfflineActivationStatus.NotYetValid);
-            if (utcNow >= expiry) return Reject(OfflineActivationStatus.Expired);
+            if (!allowExpiredBaseline && utcNow >= expiry) return Reject(OfflineActivationStatus.Expired);
             return new(OfflineActivationStatus.Valid,
                 new(license, installation, tier, slots, issuedFor, expiry, features, keyId!));
         }

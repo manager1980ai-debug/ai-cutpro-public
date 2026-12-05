@@ -20,12 +20,12 @@ internal static class OfflineActivationChecks
             ["v1"] = oldTrust, ["v2"] = replacementSigner.ExportSubjectPublicKeyInfo()
         });
         Array.Clear(oldTrust); // later changes to the caller's key array must not change trust
-        string Payload(string tier = "Workshop", int slots = 5, string id = "v1", long? expires = null) =>
+        string Payload(string tier = "Workshop", int slots = 5, string id = "v1", long? expires = null, long? begins = null) =>
             JsonSerializer.Serialize(new
             {
                 product = "AI-CutPro", schema = 1, algorithm = "ES256", keyId = id,
                 licenseId = license.ToString("D"), installationId = installation.ToString("D"),
-                tier, machineSlots = slots, validFromUtc = start.ToUnixTimeSeconds(),
+                tier, machineSlots = slots, validFromUtc = begins ?? start.ToUnixTimeSeconds(),
                 expiresAtUtc = expires ?? end.ToUnixTimeSeconds(), features = new[] { "cad", "import", "simulation" }
             });
         static byte[] Sign(string json, ECDsa key) => key.SignData(Encoding.UTF8.GetBytes(json),
@@ -92,6 +92,13 @@ internal static class OfflineActivationChecks
         catch (CryptographicException) { }
         Console.WriteLine("Offline activation verifier PASS: trusted signature, product/install binding, dates, tiers, features and strict JSON");
         TestCache(verifier, valid, Signed(original, untrustedSigner), installation, start, end);
+        var renewalStart = end.ToUnixTimeSeconds();
+        var renewalEnd = end.AddYears(1).ToUnixTimeSeconds();
+        var renewal = Payload(expires: renewalEnd, begins: renewalStart);
+        TestStagedRenewal(verifier, valid, Signed(renewal),
+            Signed(Payload("Factory", 50, expires: renewalEnd, begins: renewalStart)),
+            Signed(Replace(renewal, license.ToString("D"), Guid.NewGuid().ToString("D"))),
+            installation, start, end);
 
     }
 
@@ -149,4 +156,62 @@ internal static class OfflineActivationChecks
         }
         finally { Directory.Delete(folder, recursive: true); }
     }
+    private static void TestStagedRenewal(OfflineActivationVerifier verifier, byte[] original,
+        byte[] later, byte[] changedTier, byte[] differentLicense, Guid installation, DateTimeOffset start, DateTimeOffset end)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "aicutpro-dpapi-renewal-" + Guid.NewGuid().ToString("N"));
+        var active = Path.Combine(folder, "active.dat");
+        var staged = Path.Combine(folder, "renewal.dat");
+        var cache = new WindowsOfflineActivationCache(active, verifier);
+        if (!OperatingSystem.IsWindows())
+        {
+            if (cache.StageRenewal(staged, later, installation, end).Status != OfflineActivationCacheStatus.UnsupportedPlatform
+                || Directory.Exists(folder))
+                throw new Exception("Staging on a non-Windows host did not refuse without writing.");
+            Console.WriteLine("Offline activation staged renewal guard PASS: non-Windows refuses without files");
+            return;
+        }
+
+        static void Check(bool condition, string message)
+        {
+            if (!condition) throw new Exception(message);
+        }
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Check(cache.StageRenewal(staged, later, installation, end).Status == OfflineActivationCacheStatus.Missing,
+                "A missing activation became a renewal baseline.");
+            Check(cache.SaveNew(original, installation, start).Status == OfflineActivationCacheStatus.Stored,
+                "Could not stage original test activation.");
+            var before = File.ReadAllBytes(active);
+            Check(cache.StageRenewal(staged, original, installation, start).Status == OfflineActivationCacheStatus.RenewalMismatch,
+                "A matching or earlier expiry was accepted.");
+            Check(cache.StageRenewal(staged, later, installation, end.AddTicks(-1)) is
+                { Status: OfflineActivationCacheStatus.Rejected, Verification: OfflineActivationStatus.NotYetValid, Claims: null }
+                && !File.Exists(staged), "Future renewal became available before its signed activation window.");
+            Check(cache.StageRenewal(staged, changedTier, installation, end).Status == OfflineActivationCacheStatus.RenewalMismatch,
+                "A changed tier was accepted as an ordinary renewal.");
+            Check(cache.StageRenewal(staged, differentLicense, installation, end).Status == OfflineActivationCacheStatus.RenewalMismatch,
+                "A different license was accepted as a renewal.");
+            Check(cache.StageRenewal(staged, later, Guid.NewGuid(), end) is { Status: OfflineActivationCacheStatus.Rejected,
+                Verification: OfflineActivationStatus.WrongInstallation, Claims: null }
+                && !File.Exists(staged), "Wrong-installation renewal wrote a file.");
+            Check(cache.StageRenewal(active, later, installation, end).Status == OfflineActivationCacheStatus.Existing
+                && File.ReadAllBytes(active).SequenceEqual(before), "Active cache was replaced.");
+            Check(cache.StageRenewal(staged, later, installation, end) is { Status: OfflineActivationCacheStatus.Stored, Claims: null },
+                "Valid renewal for the expired baseline wasn't staged.");
+            var stagedBefore = File.ReadAllBytes(staged);
+            var candidate = new WindowsOfflineActivationCache(staged, verifier);
+            Check(candidate.Read(installation, end) is { Status: OfflineActivationCacheStatus.Verified, Claims: { } grant }
+                && grant.ExpiresAtUtc == end.AddYears(1), "Staged cache did not revalidate.");
+            Check(cache.Read(installation, end) is { Status: OfflineActivationCacheStatus.Rejected,
+                Verification: OfflineActivationStatus.Expired, Claims: null } && File.ReadAllBytes(active).SequenceEqual(before),
+                "Staging the renewal silently granted new rights in the active cache.");
+            Check(cache.StageRenewal(staged, later, installation, end).Status == OfflineActivationCacheStatus.Existing
+                && File.ReadAllBytes(staged).SequenceEqual(stagedBefore), "Repeated staging replaced the candidate.");
+            Console.WriteLine("Offline activation Windows staged renewal PASS: same license, later expiry and active cache untouched");
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
 }

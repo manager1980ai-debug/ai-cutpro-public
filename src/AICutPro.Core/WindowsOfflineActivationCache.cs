@@ -4,7 +4,7 @@ namespace AICutPro.Core;
 
 public enum OfflineActivationCacheStatus
 {
-    Stored, Verified, Missing, Existing, Rejected, StorageError, UnsupportedPlatform
+    Stored, Verified, Missing, Existing, Rejected, StorageError, UnsupportedPlatform, RenewalMismatch
 }
 
 /// <summary>Claims are exposed only by reading and successfully revalidating the cache.</summary>
@@ -61,8 +61,39 @@ public sealed class WindowsOfflineActivationCache
         finally { CryptographicOperations.ZeroMemory(snapshot); }
     }
 
+    /// <summary>
+    /// Stage a signed renewal in a separate new file; does not promote or replace the active cache.
+    /// The caller must explicitly request staging and choose a destination.
+    /// </summary>
+    public OfflineActivationCacheResult StageRenewal(string destination, ReadOnlyMemory<byte> response,
+        Guid installation, DateTimeOffset utcNow)
+    {
+        if (!OperatingSystem.IsWindows()) return new(OfflineActivationCacheStatus.UnsupportedPlatform);
+        if (response.Length is < 1 or > OfflineActivationVerifier.MaxEnvelopeBytes)
+            return new(OfflineActivationCacheStatus.Rejected, OfflineActivationStatus.InvalidDocument);
+        byte[] snapshot = response.ToArray();
+        try
+        {
+            var next = _verifier.Verify(snapshot, installation, utcNow);
+            if (next.Claims is not { } renewed)
+                return new(OfflineActivationCacheStatus.Rejected, next.Status);
+            var baseline = ReadCore(installation, utcNow, renewalBaseline: true);
+            if (baseline.Claims is not { } previous)
+                return new(baseline.Status, baseline.Verification);
+            if (renewed.LicenseId != previous.LicenseId || renewed.Tier != previous.Tier ||
+                renewed.MachineSlots != previous.MachineSlots || !renewed.Features.ToHashSet().SetEquals(previous.Features) ||
+                renewed.ValidFromUtc < previous.ValidFromUtc || renewed.ExpiresAtUtc <= previous.ExpiresAtUtc)
+                return new(OfflineActivationCacheStatus.RenewalMismatch);
+            return new WindowsOfflineActivationCache(destination, _verifier).SaveNew(snapshot, installation, utcNow);
+        }
+        finally { CryptographicOperations.ZeroMemory(snapshot); }
+    }
+
     /// <summary>Recheck the signature, product, installation and validity window on every read.</summary>
-    public OfflineActivationCacheResult Read(Guid installation, DateTimeOffset utcNow)
+    public OfflineActivationCacheResult Read(Guid installation, DateTimeOffset utcNow) =>
+        ReadCore(installation, utcNow, renewalBaseline: false);
+
+    private OfflineActivationCacheResult ReadCore(Guid installation, DateTimeOffset utcNow, bool renewalBaseline)
     {
         if (!OperatingSystem.IsWindows()) return new(OfflineActivationCacheStatus.UnsupportedPlatform);
         byte[]? response = null;
@@ -73,7 +104,9 @@ public sealed class WindowsOfflineActivationCache
                 return new(OfflineActivationCacheStatus.StorageError);
             var protectedBytes = ActivationLocalFile.ReadBounded(_path, MaxProtectedBytes);
             response = ProtectedData.Unprotect(protectedBytes, Entropy, DataProtectionScope.CurrentUser);
-            var checkedResponse = _verifier.Verify(response, installation, utcNow);
+            var checkedResponse = renewalBaseline
+                ? _verifier.VerifyRenewalBaseline(response, installation, utcNow)
+                : _verifier.Verify(response, installation, utcNow);
             return checkedResponse.Status == OfflineActivationStatus.Valid
                 ? new(OfflineActivationCacheStatus.Verified, checkedResponse.Status, checkedResponse.Claims)
                 : new(OfflineActivationCacheStatus.Rejected, checkedResponse.Status);
