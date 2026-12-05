@@ -3284,10 +3284,18 @@ def probe_local_project_archive(executable, restart_executable=None):
         def name_field():
             return next((f for f in main.descendants(control_type="Edit")
                          if f.element_info.automation_id == "ProjectNameBox"), None)
-        for label in (first, second):
+        def order_field():
+            return next((f for f in main.descendants(control_type="Edit")
+                         if f.element_info.automation_id == "ProjectOrderBox"), None)
+
+        first_order, second_order = "ORD-0007/A", "ORD-0700/B"
+        for label, order in ((first, first_order), (second, second_order)):
             field = wait(name_field, "project name")
             field.iface_value.SetValue(label)
             wait(lambda: field.iface_value.CurrentValue == label, label)
+            order_edit = wait(order_field, "order number")
+            order_edit.iface_value.SetValue(order)
+            wait(lambda: order_edit.iface_value.CurrentValue == order, order)
             click(main, "Сохранить")
             status(main, f"Снимок проекта «{label}» сохранён в локальном архиве.")
         if restart_executable is not None:
@@ -3334,8 +3342,16 @@ def probe_local_project_archive(executable, restart_executable=None):
                              if b.window_text() in ("Открыть копию проекта", "Сохранить копию в файл")), "stale selection disabled")
         search.iface_value.SetValue("archive-smoke-no-match-" + base)
         status(archive, "Нет совпадений на этой странице.")
-        search.iface_value.SetValue(first.upper())
-        wait(lambda: item(first) and not item(second), "only the older matching project")
+        if restart_executable is not None:
+            first_file = next(file for file in snapshots if first.encode("ascii") in file.read_bytes())
+            saved_day = datetime.strptime(first_file.name[:15], "%Y%m%dT%H%M%S").replace(tzinfo=UTC).astimezone()
+            search.iface_value.SetValue(first_order.lower() + " 1900-01-01")
+            status(archive, "Нет совпадений на этой странице.")
+            search.iface_value.SetValue(first_order.lower() + " " + saved_day.strftime("%Y-%m-%d"))
+            wait(lambda: item(first) and not item(second), "combined order and date for the exact older snapshot")
+        else:
+            search.iface_value.SetValue(first.upper())
+            wait(lambda: item(first) and not item(second), "only the older matching project")
         item(first).click_input()
         if restart_executable is not None:
             from tempfile import TemporaryDirectory
@@ -3371,6 +3387,8 @@ def probe_local_project_archive(executable, restart_executable=None):
                 choose_dxf(windows, wait, "Открыть рабочий проект AI CutPro", copied)
                 status(main, f"Проект «{first}» открыт:")
                 wait(lambda: name_field().iface_value.CurrentValue == first, "archive copy reopened as normal JSON")
+                wait(lambda: order_field().iface_value.CurrentValue == first_order, "original order in copied JSON")
+                print("GUI local project archive order search PASS: combined order and date, leading zeros retained on reopen")
                 if any(hashlib.sha256(file.read_bytes()).hexdigest() != digest
                        for file, digest in snapshots.items()):
                     raise RuntimeError("Export or reopen changed a source snapshot")

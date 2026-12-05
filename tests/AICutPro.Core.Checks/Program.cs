@@ -6988,8 +6988,22 @@ Assert(directEditHistory.CurrentWorkspace == directEditWorkspace,
 var plainProject = CutProject.CreateDefault();
 var plainCopy = CutProjectSerializer.Deserialize(
     CutProjectSerializer.Serialize(plainProject));
-Assert(plainCopy.DxfWorkspace is null,
-    "Existing project files without DXF workspace remain compatible");
+Assert(plainCopy.DxfWorkspace is null && plainCopy.OrderNumber is null &&
+       !CutProjectSerializer.Serialize(plainProject).Contains(nameof(CutProject.OrderNumber), StringComparison.Ordinal),
+    "Legacy projects without an order number or DXF still open without invented data");
+const string archiveOrder = "ЗК-0007/1.Я";
+var orderProject = projectWithDxf with { OrderNumber = archiveOrder };
+Assert(CutProjectSerializer.Deserialize(CutProjectSerializer.Serialize(orderProject)).OrderNumber == archiveOrder,
+    "Order number keeps case, separators and leading zeros through JSON");
+foreach (var invalidOrder in new[] { "", "A B", "A\nB", "A\u202eB", new string('A', 65) })
+{
+    try
+    {
+        _ = CutProjectSerializer.Serialize(orderProject with { OrderNumber = invalidOrder });
+        throw new Exception("Invalid order number was accepted");
+    }
+    catch (FormatException) { }
+}
 // A1: exercise actual filesystem persistence independently of native pickers.
 // A rejected snapshot must leave an existing valid project untouched.
 var persistenceDirectory = Path.Combine(Path.GetTempPath(),
@@ -7048,7 +7062,7 @@ try
     var firstSnapshot = archive.Save(projectWithDxf);
     var firstArchiveFile = Path.Combine(archivePath, firstSnapshot.Id + ".json");
     var firstArchiveBytes = File.ReadAllBytes(firstArchiveFile);
-    var secondSnapshot = archive.Save(renamedProject with { Material = "Тестовый Титан" });
+    var secondSnapshot = archive.Save(renamedProject with { Material = "Тестовый Титан", OrderNumber = archiveOrder });
     var laterArchive = new CutProjectArchive(archivePath);
     var recent = laterArchive.ListRecent();
     Assert(firstSnapshot.Id != secondSnapshot.Id && recent.Unreadable == 0 && recent.Entries.Count == 2 &&
@@ -7061,7 +7075,21 @@ try
            recent.Find("тЕсТоВыЙ ТИТАН").Single().Id == secondSnapshot.Id &&
            recent.Find(renamedProject.Name + "   ТИТАН").Single().Id == secondSnapshot.Id &&
            recent.Find(secondSnapshot.Id).Count == 0 && recent.Find("нет-совпадений").Count == 0,
-        "Archive search is case-insensitive, matches name and material only, and retains exact snapshot identity");
+        "Archive search is case-insensitive, matches name and material, and retains exact snapshot identity");
+    var snapshotLocalDate = secondSnapshot.SavedAtUtc.ToLocalTime();
+    var isoArchiveDay = snapshotLocalDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    var displayArchiveDay = snapshotLocalDate.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture);
+    Assert(secondSnapshot.OrderNumber == archiveOrder &&
+           laterArchive.Open(secondSnapshot.Id).OrderNumber == archiveOrder &&
+           recent.Find("зк-0007/1.я ТИТАН " + isoArchiveDay).Single().Id == secondSnapshot.Id &&
+           recent.Find(archiveOrder + " " + displayArchiveDay).Single().Id == secondSnapshot.Id &&
+           recent.Find(archiveOrder + " 1900-01-01").Count == 0 &&
+           recent.Find("ЗК-007/1.Я").Count == 0 &&
+           new CutProjectArchiveRecent([recent.Entries[0] with { Name = "Дата 1900-01-01" }], 0)
+               .Find("1900-01-01").Count == 0 &&
+           recent.Entries.Single(entry => entry.Id == firstSnapshot.Id).OrderNumber is null,
+        "Archive search combines order, date and material without inventing legacy orders or dropping leading zeros");
+    Console.WriteLine("Local project archive order search PASS: optional JSON order, exact date, legacy and combined terms");
     try
     {
         archive.Save(projectWithDxf with { ThicknessMm = double.NaN });

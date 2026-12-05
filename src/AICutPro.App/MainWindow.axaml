@@ -27,6 +27,8 @@
           <TextBlock Text="Толщина: 5 мм" Foreground="White"/>
           <TextBlock Text="Проект A1 (данные листа и деталей, без CAM)" Foreground="#E8F4FF" FontWeight="Bold" TextWrapping="Wrap"/>
           <TextBox x:Name="ProjectNameBox" Text="Новый проект" Watermark="Название проекта"/>
+          <TextBox x:Name="ProjectOrderBox" AutomationProperties.AutomationId="ProjectOrderBox"
+                   AutomationProperties.Name="Номер заказа" Watermark="Номер заказа (необязательно)"/>
           <TextBox x:Name="ProjectMaterialBox" Text="Не задан" Watermark="Материал"/>
           <TextBox x:Name="ProjectThicknessBox" Text="1" Watermark="Толщина, мм"/>
           <TextBlock Text="Детали проекта: выбор, добавление и удаление" Foreground="#E8F4FF" TextWrapping="Wrap"/>

@@ -17,6 +17,10 @@ public sealed record CutProject(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Sheet? VirtualTable = null)
 {
     public const int CurrentFormatVersion = 1;
+    public const int MaxOrderNumberLength = 64;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OrderNumber { get; init; }
 
     public static CutProject CreateDefault() =>
         new(CurrentFormatVersion, "Новый проект", new Sheet(3000, 1500),
@@ -83,6 +87,10 @@ public static class CutProjectSerializer
             throw new FormatException("Неподдерживаемая версия файла проекта.");
         if (string.IsNullOrWhiteSpace(project.Name) || project.Name.Length > 200)
             throw new FormatException("Некорректное название проекта.");
+        if (project.OrderNumber is { } order &&
+            (order.Length is < 1 or > CutProject.MaxOrderNumberLength ||
+             !order.All(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '/' or '.')))
+            throw new FormatException("Номер заказа: от 1 до 64 символов, только буквы, цифры и знаки - _ / .");
         if (project.Sheet is null || !Positive(project.Sheet.WidthMm) || !Positive(project.Sheet.HeightMm))
             throw new FormatException("Некорректный размер листа.");
         if (project.Parts is null || project.Parts.Count is < 1 or > 10000)

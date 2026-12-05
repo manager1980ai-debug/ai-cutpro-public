@@ -3,17 +3,29 @@ using System.Text;
 
 namespace AICutPro.Core;
 
-public sealed record CutProjectArchiveEntry(string Id, DateTimeOffset SavedAtUtc, string Name, string Material);
+public sealed record CutProjectArchiveEntry(string Id, DateTimeOffset SavedAtUtc, string Name, string Material)
+{
+    public string? OrderNumber { get; init; }
+}
 public sealed record CutProjectArchiveRecent(IReadOnlyList<CutProjectArchiveEntry> Entries, int Unreadable)
 {
     public IReadOnlyList<CutProjectArchiveEntry> Find(string? query)
     {
         if (string.IsNullOrWhiteSpace(query))
             return Entries;
-        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        return Entries.Where(entry => terms.All(term =>
-            entry.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-            entry.Material.Contains(term, StringComparison.OrdinalIgnoreCase))).ToArray();
+        string[] dateFormats = ["yyyy-MM-dd", "dd.MM.yyyy"];
+        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(text => (Text: text, Day: DateOnly.TryParseExact(text, dateFormats,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : (DateOnly?)null))
+            .ToArray();
+        return Entries.Where(entry =>
+        {
+            var savedDay = DateOnly.FromDateTime(entry.SavedAtUtc.LocalDateTime);
+            return terms.All(term => term.Day is { } day ? day == savedDay :
+                entry.Name.Contains(term.Text, StringComparison.OrdinalIgnoreCase) ||
+                entry.Material.Contains(term.Text, StringComparison.OrdinalIgnoreCase) ||
+                entry.OrderNumber?.Contains(term.Text, StringComparison.OrdinalIgnoreCase) == true);
+        }).ToArray();
     }
 }
 
@@ -35,7 +47,7 @@ public sealed class CutProjectArchive(string directory)
         var id = now.ToString(TimestampPattern, CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(_directory);
         CutProjectFile.WriteSnapshot(Path.Combine(_directory, id + ".json"), json, overwrite: false);
-        return new(id, now, project.Name, project.Material);
+        return new(id, now, project.Name, project.Material) { OrderNumber = project.OrderNumber };
     }
 
     private static bool TryParseId(string id, out DateTimeOffset timestamp)
@@ -119,7 +131,8 @@ public sealed class CutProjectArchive(string directory)
                 try
                 {
                     var project = _archive.Open(item.Id);
-                    entries.Add(new(item.Id, item.Time, project.Name, project.Material));
+                    entries.Add(new(item.Id, item.Time, project.Name, project.Material)
+                        { OrderNumber = project.OrderNumber });
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
                 {

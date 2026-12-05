@@ -2943,6 +2943,7 @@ public partial class MainWindow : Window
     private void ShowProjectFields(CutProject project)
     {
         ProjectNameBox.Text = project.Name;
+        ProjectOrderBox.Text = project.OrderNumber ?? "";
         ProjectMaterialBox.Text = project.Material;
         ProjectThicknessBox.Text = project.ThicknessMm.ToString("R", CultureInfo.InvariantCulture);
         _refreshingProjectParts = true;
@@ -3052,9 +3053,11 @@ public partial class MainWindow : Window
         var parts = _project.Parts.ToList();
         parts[_selectedProjectPart] = new Part(ProjectPartNameBox.Text?.Trim() ?? "",
             width, height, quantity);
+        var order = ProjectOrderBox.Text?.Trim();
         var candidate = _project with
         {
             Name = ProjectNameBox.Text?.Trim() ?? "",
+            OrderNumber = string.IsNullOrEmpty(order) ? null : order,
             Material = ProjectMaterialBox.Text?.Trim() ?? "",
             ThicknessMm = thickness,
             Sheet = new Sheet(sheetWidth, sheetHeight),
@@ -3348,8 +3351,8 @@ public partial class MainWindow : Window
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var search = new TextBox { Name = "ArchiveSearchBox", MaxLength = 200,
-                Watermark = "Поиск на странице по названию или материалу" };
-            Avalonia.Automation.AutomationProperties.SetName(search, "Поиск по названию или материалу");
+                Watermark = "Название, материал, номер заказа или дата" };
+            Avalonia.Automation.AutomationProperties.SetName(search, "Поиск по названию, материалу, номеру заказа или дате");
             Avalonia.Automation.AutomationProperties.SetAutomationId(search, "ArchiveSearchBox");
             var list = new ListBox { Height = 230 };
             var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -3376,7 +3379,9 @@ public partial class MainWindow : Window
                 UpdateSelection();
                 visible = recent.Find(search.Text);
                 list.ItemsSource = visible.Select(item =>
-                    $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray();
+                    item.SavedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", CultureInfo.InvariantCulture) +
+                    $"   {item.Name}   ·   {item.Material}" +
+                    (item.OrderNumber is { } orderNumber ? $"   ·   Заказ {orderNumber}" : "")).ToArray();
                 var result = recent.Entries.Count == 0 ? "Нет читаемых снимков." :
                     visible.Count == 0 ? "Нет совпадений на этой странице." :
                     $"Показано снимков: {visible.Count} из {recent.Entries.Count}.";
@@ -3425,7 +3430,7 @@ public partial class MainWindow : Window
             var close = new Button { Content = "Закрыть архив" };
             close.Click += (_, _) => dialog.Close(null);
             var content = new StackPanel { Spacing = 8, Margin = new Thickness(14) };
-            content.Children.Add(new TextBlock { Text = "Поиск работает на текущей странице архива." });
+            content.Children.Add(new TextBlock { Text = "Поиск на текущей странице. Дата: ДД.ММ.ГГГГ или ГГГГ-ММ-ДД." });
             content.Children.Add(search);
             content.Children.Add(summary);
             content.Children.Add(list);
