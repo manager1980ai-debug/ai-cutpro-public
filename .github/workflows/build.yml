@@ -136,6 +136,10 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 3
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --binary-dxf-native
+      - name: Windows native DXF boundary for unitless R12 and verified R2004
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
+        timeout-minutes: 3
+        run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-smoke.png --legacy-dxf-native
       - name: Windows draws one verified DXF LINE crossing without editing it
         if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
         timeout-minutes: 2

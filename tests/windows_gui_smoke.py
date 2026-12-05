@@ -1736,6 +1736,91 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None, bin
             proc.kill()
 
 
+def probe_native_legacy_dxf(executable):
+    """Check that the actual old DXF revision does not imply a known scale."""
+    from legacy_dxf_control import build_legacy_dxf_pair, verify_legacy_geometry
+    from windows_dxf_picker import choose_dxf
+
+    unitless, mm = build_legacy_dxf_pair(pathlib.Path.cwd() / "dist" / "legacy-dxf")
+    original_bytes = {p: p.read_bytes() for p in (unitless, mm)}
+    output = mm.with_name("r2018-verified-copy.dxf")
+    output.unlink(missing_ok=True)
+    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+
+    def wait_for(check, title):
+        for _ in range(50):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Legacy DXF GUI: missing " + title)
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(owner, title):
+        wait_for(lambda: next((b for b in owner.descendants(control_type="Button")
+                              if b.window_text() == title and b.is_visible()), None),
+                 title).iface_invoke.Invoke()
+
+    def status(owner, *parts):
+        wait_for(lambda: any(all(part in t.window_text() for part in parts)
+                             for t in owner.descendants(control_type="Text")), " / ".join(parts))
+
+    try:
+        main = wait_for(lambda: next((w for w in windows()
+                                      if w.window_text().startswith("AI CutPro")), None), "main window")
+
+        def open_dxf(path):
+            click(main, "Открыть DXF (предпросмотр)")
+            choose_dxf(windows, wait_for, "Открыть DXF для просмотра", path)
+
+        def save_dxf():
+            click(main, "Сохранить проверенные контуры DXF")
+
+        open_dxf(unitless)
+        status(main, "версия: AC1009", "DXF: проверка геометрии НЕ пройдена",
+               "Единицы DXF не подтверждены как миллиметры")
+        save_dxf()
+        status(main, "Сохранение DXF отклонено:")
+        if any(w.window_text() == "Сохранить аналитические DXF-контуры" for w in windows()):
+            raise RuntimeError("Unitless R12 opened a verified Save picker")
+        if output.exists():
+            raise RuntimeError("Unitless R12 produced a verified output")
+
+        open_dxf(mm)
+        status(main, "версия: AC1018", "Геометрия прошла предварительную проверку", "100 × 80 мм")
+        save_dxf()
+        choose_dxf(windows, wait_for, "Сохранить аналитические DXF-контуры", output, "{ESC}")
+        status(main, "Сохранение DXF отменено")
+        if output.exists():
+            raise RuntimeError("Cancelled Save created a file")
+        save_dxf()
+        choose_dxf(windows, wait_for, "Сохранить аналитические DXF-контуры", output)
+        status(main, "DXF сохранён:", output.name)
+        verify_legacy_geometry(output, "AC1032", 4)
+        open_dxf(output)
+        status(main, "версия: AC1032", "Геометрия прошла предварительную проверку", "100 × 80 мм")
+        click(main, "Экранные контуры DXF")
+        preview = wait_for(lambda: next((w for w in windows()
+                                        if "Экранные контуры DXF" in w.window_text()), None), "legacy preview")
+        status(preview, "Материальные контуры: 1; вырезы: 1.")
+        if any(path.read_bytes() != content for path, content in original_bytes.items()):
+            raise RuntimeError("The original legacy DXF was modified")
+        print("GUI native legacy DXF PASS: R12 no inferred scale; R2004 exact R2018 Save and reopen")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_ambiguous_dxf_header(executable, units=False):
     """The actual import must not display decoded contours from conflicting metadata."""
     code, key = ("DXF-2002", "$INSUNITS") if units else ("DXF-1006", "$ACADVER")
@@ -3112,6 +3197,9 @@ def main() -> None:
         return
     if len(sys.argv) == 5 and sys.argv[3] == "--platez-native":
         probe_native_dxf_refusal(executable, platez_source=sys.argv[4])
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--legacy-dxf-native":
+        probe_native_legacy_dxf(executable)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--binary-dxf-native":
         probe_native_dxf_refusal(executable, binary=True)
