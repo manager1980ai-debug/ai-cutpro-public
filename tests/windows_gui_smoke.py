@@ -3028,6 +3028,7 @@ def probe_local_project_archive(executable, restart_executable=None):
         archive_path = pathlib.Path(os.environ["LOCALAPPDATA"]) / "AI CutPro" / "ProjectArchive"
         prior_names = {p.name for p in archive_path.glob("*.json")}
     corrupt_path = None
+    page_fixtures = []
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
     base = "archive-smoke-" + uuid.uuid4().hex[:8]
     first, second = base + "-first", base + "-second"
@@ -3116,7 +3117,7 @@ def probe_local_project_archive(executable, restart_executable=None):
         wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
                              if b.window_text() == "Открыть копию проекта"), "stale selection disabled")
         search.iface_value.SetValue("archive-smoke-no-match-" + base)
-        status(archive, "Нет совпадений среди недавних снимков.")
+        status(archive, "Нет совпадений на этой странице.")
         search.iface_value.SetValue(first.upper())
         wait(lambda: item(first) and not item(second), "only the older matching project")
         item(first).click_input()
@@ -3141,6 +3142,48 @@ def probe_local_project_archive(executable, restart_executable=None):
             if corrupt_path.read_bytes() != corrupt_bytes:
                 raise RuntimeError("The invalid snapshot was overwritten while opening a valid project")
             print("GUI local project archive damaged snapshot PASS: reported, unchanged, valid versions available")
+            # Use two real app-written snapshots. Copies of the newer one use
+            # test-owned IDs so the originals are beyond the first thirty.
+            payload = next(p.read_bytes() for p in snapshots if second.encode("ascii") in p.read_bytes())
+            for index in range(30):
+                path = archive_path / f"20800101T010000{index:07d}Z-{uuid.uuid4().hex}.json"
+                with path.open("xb") as file:
+                    page_fixtures.append(path)
+                    file.write(payload)
+            click(main, "Архив")
+            archive = wait(archive_now, "archive with earlier page")
+            status(archive, "Страница 1 из")
+            status(archive, "Показано снимков: 30 из 30.")
+            field = wait(lambda: next((f for f in archive.descendants(control_type="Edit")
+                                        if f.element_info.automation_id == "ArchiveSearchBox"), None),
+                         "page-bound archive search")
+            field.iface_value.SetValue(first.upper())
+            status(archive, "Нет совпадений на этой странице.")
+            click(archive, "Более старые")
+            status(archive, "Страница 2 из")
+            status(archive, "Не удалось прочитать: 1.")
+            wait(lambda: item(first) and not item(second), "original older copy resolved on page 2")
+            item(first).click_input()
+            click(archive, "Более новые")
+            status(archive, "Страница 1 из")
+            wait(lambda: not any(b.is_enabled() for b in archive.descendants(control_type="Button")
+                                 if b.window_text() == "Открыть копию проекта"), "stale page selection cleared")
+            click(archive, "Более старые")
+            status(archive, "Страница 2 из")
+            wait(lambda: item(first), "exact older project").click_input()
+            click(archive, "Открыть копию проекта")
+            confirmation = wait(lambda: next((w for w in windows()
+                                                if "Подтверждение смены проекта" in w.window_text()), None),
+                                "confirmation for a copy on an older page")
+            click(confirmation, "Продолжить без сохранения")
+            wait(lambda: archive_now() is None, "older page dialog closed")
+            status(main, f"Открыта копия проекта «{first}». Архивный снимок не изменён.")
+            if any(hashlib.sha256(p.read_bytes()).hexdigest() != digest for p, digest in snapshots.items()):
+                raise RuntimeError("Browsing old pages changed a snapshot")
+            if corrupt_path.read_bytes() != corrupt_bytes or any(p.read_bytes() != payload for p in page_fixtures):
+                raise RuntimeError("Browsing old pages changed test-owned archive records")
+            print("GUI local project archive pages PASS: older exact snapshot, stale selection cleared, originals intact")
+
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -3150,6 +3193,8 @@ def probe_local_project_archive(executable, restart_executable=None):
                 proc.kill()
         if corrupt_path is not None:
             corrupt_path.unlink(missing_ok=True)
+        for path in page_fixtures:
+            path.unlink(missing_ok=True)
 
 
 def main() -> None:

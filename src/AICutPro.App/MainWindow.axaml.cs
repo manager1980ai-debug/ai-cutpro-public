@@ -3218,20 +3218,32 @@ public partial class MainWindow : Window
         {
             var snapshot = CaptureProjectOperation();
             var archive = LocalArchive();
-            var recent = await System.Threading.Tasks.Task.Run(archive.ListRecent);
+            var catalog = await System.Threading.Tasks.Task.Run(archive.CaptureCatalog);
+            var recent = await System.Threading.Tasks.Task.Run(() => catalog.ReadPage(0));
             var dialog = new Window
             {
                 Title = "AI CutPro | Локальный архив проектов", Width = 620, Height = 470,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner
             };
             var search = new TextBox { Name = "ArchiveSearchBox", MaxLength = 200,
-                Watermark = "Поиск по названию или материалу" };
+                Watermark = "Поиск на странице по названию или материалу" };
             Avalonia.Automation.AutomationProperties.SetName(search, "Поиск по названию или материалу");
             Avalonia.Automation.AutomationProperties.SetAutomationId(search, "ArchiveSearchBox");
-            var list = new ListBox { Height = 250 };
+            var list = new ListBox { Height = 230 };
             var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var pageLabel = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
             var open = new Button { Content = "Открыть копию проекта", IsEnabled = false };
+            var newer = new Button { Content = "Более новые" };
+            var older = new Button { Content = "Более старые" };
             IReadOnlyList<CutProjectArchiveEntry> visible = [];
+            int page = 0;
+            bool loading = false;
+            void UpdateNavigation()
+            {
+                pageLabel.Text = $"Страница {page + 1} из {catalog.PageCount}";
+                newer.IsEnabled = !loading && page > 0;
+                older.IsEnabled = !loading && page + 1 < catalog.PageCount;
+            }
             void Refresh()
             {
                 list.SelectedIndex = -1;
@@ -3240,28 +3252,59 @@ public partial class MainWindow : Window
                 list.ItemsSource = visible.Select(item =>
                     $"{item.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}   {item.Name}   ·   {item.Material}").ToArray();
                 var result = recent.Entries.Count == 0 ? "Нет читаемых снимков." :
-                    visible.Count == 0 ? "Нет совпадений среди недавних снимков." :
+                    visible.Count == 0 ? "Нет совпадений на этой странице." :
                     $"Показано снимков: {visible.Count} из {recent.Entries.Count}.";
                 summary.Text = result + (recent.Unreadable > 0
                     ? $" Не удалось прочитать: {recent.Unreadable}." : "");
             }
-            search.TextChanged += (_, _) => Refresh();
+            async System.Threading.Tasks.Task ChangePage(int requested)
+            {
+                if (loading || requested == page || requested < 0 || requested >= catalog.PageCount)
+                    return;
+                loading = true;
+                list.SelectedIndex = -1;
+                open.IsEnabled = false;
+                list.IsEnabled = false;
+                search.IsEnabled = false;
+                summary.Text = "Читаю страницу архива…";
+                UpdateNavigation();
+                try
+                {
+                    recent = await System.Threading.Tasks.Task.Run(() => catalog.ReadPage(requested));
+                    page = requested;
+                    Refresh();
+                }
+                finally
+                {
+                    loading = false;
+                    list.IsEnabled = true;
+                    search.IsEnabled = true;
+                    UpdateNavigation();
+                }
+            }
+            search.TextChanged += (_, _) => { if (!loading) Refresh(); };
             list.SelectionChanged += (_, _) =>
-                open.IsEnabled = list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
+                open.IsEnabled = !loading && list.SelectedIndex >= 0 && list.SelectedIndex < visible.Count;
             open.Click += (_, _) =>
             {
                 var index = list.SelectedIndex;
-                if (index >= 0 && index < visible.Count)
+                if (!loading && index >= 0 && index < visible.Count)
                     dialog.Close(visible[index]);
             };
+            newer.Click += async (_, _) => await ChangePage(page - 1);
+            older.Click += async (_, _) => await ChangePage(page + 1);
             Refresh();
+            UpdateNavigation();
             var close = new Button { Content = "Закрыть архив" };
             close.Click += (_, _) => dialog.Close(null);
             var content = new StackPanel { Spacing = 8, Margin = new Thickness(14) };
-            content.Children.Add(new TextBlock { Text = "Поиск среди 30 недавних снимков." });
+            content.Children.Add(new TextBlock { Text = "Поиск работает на текущей странице архива." });
             content.Children.Add(search);
             content.Children.Add(summary);
             content.Children.Add(list);
+            var navigation = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            navigation.Children.Add(newer); navigation.Children.Add(pageLabel); navigation.Children.Add(older);
+            content.Children.Add(navigation);
             var actions = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
             actions.Children.Add(open); actions.Children.Add(close);
             content.Children.Add(actions);

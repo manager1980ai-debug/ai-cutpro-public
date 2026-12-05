@@ -7043,6 +7043,26 @@ try
     Assert(!Directory.EnumerateFiles(archivePath, ".aicutpro-*.tmp").Any(),
         "Archive has no staging files after successful or refused saves");
     Console.WriteLine("Local project archive PASS: independent snapshots, DXF and assignments, invalid entries retained");
+    for (int i = 0; i < CutProjectArchive.RecentLimit; i++)
+    {
+        var seed = Path.Combine(archivePath, $"20800101T010000{i:D7}Z-{Guid.NewGuid():N}.json");
+        File.WriteAllBytes(seed, firstArchiveBytes);
+    }
+    var catalog = laterArchive.CaptureCatalog();
+    var newestPage = catalog.ReadPage(0);
+    var earlierPage = catalog.ReadPage(1);
+    Assert(catalog.PageCount == 2 && newestPage.Entries.Count == 30 && newestPage.Unreadable == 0 &&
+           newestPage.Entries.All(entry => entry.Id != firstSnapshot.Id) &&
+           earlierPage.Entries.Single().Id == firstSnapshot.Id && earlierPage.Unreadable == 1 &&
+           earlierPage.Find(projectWithDxf.Name.ToUpperInvariant()).Single().Id == firstSnapshot.Id,
+        "An exact old snapshot outside the 30 newest is available, and damage stays page-local");
+    laterArchive.Save(projectWithDxf);
+    Assert(catalog.ReadPage(1).Entries.Single().Id == firstSnapshot.Id &&
+           laterArchive.CaptureCatalog().ReadPage(1).Entries.Count == 2 &&
+           firstArchiveBytes.SequenceEqual(File.ReadAllBytes(firstArchiveFile)),
+        "An added snapshot does not reorder pages already captured or change archived bytes");
+    Console.WriteLine("Local archive pages PASS: older exact snapshot, fault isolation, stable index");
+
 
 }
 finally

@@ -65,30 +65,55 @@ public sealed class CutProjectArchive(string directory)
         return CutProjectSerializer.Deserialize(Utf8.GetString(bytes));
     }
 
-    public CutProjectArchiveRecent ListRecent()
+    public CutProjectArchiveRecent ListRecent() => CaptureCatalog().ReadPage(0);
+
+    // Freeze identifiers for this dialog, so a save in another window cannot
+    // shift earlier results onto a later page. Only the selected page is read.
+    public Catalog CaptureCatalog()
     {
         if (!Directory.Exists(_directory))
-            return new([], 0);
+            return new(this, []);
         var known = Directory.EnumerateFiles(_directory, "*.json")
             .Select(Path.GetFileNameWithoutExtension).Where(id => id is not null)
             .Select(id => (Id: id!, Time: TryParseId(id!, out var time) ? time : (DateTimeOffset?)null))
             .Where(item => item.Time is not null)
             .OrderByDescending(item => item.Time).ThenByDescending(item => item.Id, StringComparer.Ordinal)
-            .Take(RecentLimit);
-        var entries = new List<CutProjectArchiveEntry>();
-        int unreadable = 0;
-        foreach (var item in known)
+            .Select(item => (item.Id, item.Time!.Value)).ToArray();
+        return new(this, known);
+    }
+
+    public sealed class Catalog
+    {
+        private readonly CutProjectArchive _archive;
+        private readonly (string Id, DateTimeOffset Time)[] _known;
+
+        internal Catalog(CutProjectArchive archive, (string Id, DateTimeOffset Time)[] known)
         {
-            try
-            {
-                var project = Open(item.Id);
-                entries.Add(new(item.Id, item.Time!.Value, project.Name, project.Material));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
-            {
-                unreadable++;
-            }
+            _archive = archive;
+            _known = known;
         }
-        return new(entries.AsReadOnly(), unreadable);
+
+        public int PageCount => _known.Length == 0 ? 1 : 1 + (_known.Length - 1) / RecentLimit;
+
+        public CutProjectArchiveRecent ReadPage(int pageIndex)
+        {
+            if (pageIndex < 0 || pageIndex >= PageCount)
+                throw new ArgumentOutOfRangeException(nameof(pageIndex));
+            var entries = new List<CutProjectArchiveEntry>(RecentLimit);
+            int unreadable = 0;
+            foreach (var item in _known.Skip(pageIndex * RecentLimit).Take(RecentLimit))
+            {
+                try
+                {
+                    var project = _archive.Open(item.Id);
+                    entries.Add(new(item.Id, item.Time, project.Name, project.Material));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+                {
+                    unreadable++;
+                }
+            }
+            return new(entries.AsReadOnly(), unreadable);
+        }
     }
 }
