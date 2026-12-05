@@ -2799,6 +2799,32 @@ foreach (var (fixtureName, width, height, ringCount, netArea) in new[]
                Math.Abs(restored.NetAreaMm2 - (10000 - 100 * Math.PI)) < 1e-8,
                "Native-path DXF round trip preserves boundary, hole and area; old/racing files and stale snapshots are protected");
         Console.WriteLine("DXF new-file export PASS: protected original, stale/race refusal, exact edited round trip");
+        var firstText = contents.Replace("\r\n", "\n", StringComparison.Ordinal);
+        var secondText = firstText.Replace("\n", "\r\n", StringComparison.Ordinal);
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            var contested = Path.Combine(testDir.FullName, $"parallel-{attempt}.dxf");
+            using var finish = new Barrier(2);
+            async Task<string?> WriteAtSameTime(string payload)
+            {
+                try
+                {
+                    await PreviewDxfFile.SaveNewAsync(contested, payload, () =>
+                    {
+                        if (!finish.SignalAndWait(TimeSpan.FromSeconds(15)))
+                            throw new TimeoutException("Two DXF exports did not reach publication.");
+                    });
+                    return payload;
+                }
+                catch (IOException) { return null; }
+            }
+            var completed = await Task.WhenAll(Task.Run(() => WriteAtSameTime(firstText)),
+                Task.Run(() => WriteAtSameTime(secondText)));
+            var winner = completed.OfType<string>().Single();
+            Assert(File.ReadAllText(contested) == winner && !Directory.EnumerateFiles(testDir.FullName, "*.tmp").Any(),
+                "Concurrent new-file DXF publication must expose exactly one complete, unmodified winner");
+        }
+        Console.WriteLine("Concurrent DXF new-file publication PASS: single winner, complete result and no staging residue");
     }
     finally { testDir.Delete(true); }
 }
@@ -7133,6 +7159,23 @@ try
         "Archive search combines order, date and material without inventing legacy orders or dropping leading zeros");
     Console.WriteLine("Local project archive order search PASS: optional JSON order, exact date, legacy and combined terms");
     var comparisonBytes = File.ReadAllBytes(Path.Combine(archivePath, secondSnapshot.Id + ".json"));
+    var contestedExport = Path.Combine(persistenceDirectory, "contested-archive-copy.json");
+    using (var begin = new Barrier(2))
+    {
+        Task<string?> ExportAtSameTime(string id) => Task.Run(() =>
+        {
+            if (!begin.SignalAndWait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Two archive exports did not reach publication.");
+            try { return laterArchive.ExportCopy(id, contestedExport); }
+            catch (IOException) { return null; }
+        });
+        var completed = await Task.WhenAll(ExportAtSameTime(firstSnapshot.Id), ExportAtSameTime(secondSnapshot.Id));
+        var winner = completed.OfType<string>().Single();
+        Assert(File.ReadAllBytes(contestedExport).SequenceEqual(
+                winner == projectWithDxf.Name ? firstArchiveBytes : comparisonBytes),
+            "Competing archive copies must retain exactly the winner's saved bytes");
+    }
+    Console.WriteLine("Concurrent archive copy publication PASS: exact single snapshot and no replacement");
     var diffSnapshots = laterArchive.Compare(firstSnapshot.Id, secondSnapshot.Id);
     Assert(diffSnapshots.Any(s => s.StartsWith("Название:")) &&
            diffSnapshots.Any(s => s == $"Номер заказа: не задано → «{archiveOrder}».") &&

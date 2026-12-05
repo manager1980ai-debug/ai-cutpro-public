@@ -38,11 +38,15 @@ public static class CutProjectFile
                 stream.Flush(flushToDisk: true);
             }
 
-            // Same-directory rename avoids cross-volume copy/truncation.
-            // If the filesystem refuses replacement, do not retry by deleting
-            // or truncating the existing destination.
-            File.Move(temporaryPath, fullPath, overwrite);
-            ownsTemporaryFile = false;
+            if (overwrite)
+            {
+                // Explicit Save/Save As may replace the destination; staging
+                // stays in its own directory to avoid copy or truncation.
+                File.Move(temporaryPath, fullPath, overwrite: true);
+                ownsTemporaryFile = false;
+            }
+            else
+                ownsTemporaryFile = !LocalAtomicFile.PublishStagedNew(temporaryPath, fullPath);
         }
         finally
         {

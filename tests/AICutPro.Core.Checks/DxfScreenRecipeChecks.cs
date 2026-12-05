@@ -127,6 +127,31 @@ internal static class DxfScreenRecipeChecks
             Ensure(!File.Exists(stalePath) && !Directory.EnumerateFiles(folder).Any(),
                 "A refused save leaked a staging or destination file.");
             DxfScreenRecipeCodec.SaveNewAsync(path, recipe).GetAwaiter().GetResult();
+            var otherRecipe = DxfScreenRecipeCodec.Capture(inputs, new(160, 130), 0.02, 4, true).Recipe;
+            var contested = Path.Combine(folder, "contested.json");
+            using (var finish = new Barrier(2))
+            {
+                async Task<DxfScreenRecipe?> WriteAtSameTime(DxfScreenRecipe item)
+                {
+                    var checks = 0;
+                    try
+                    {
+                        await DxfScreenRecipeCodec.SaveNewAsync(contested, item, () =>
+                        {
+                            if (++checks == 2 && !finish.SignalAndWait(TimeSpan.FromSeconds(15)))
+                                throw new TimeoutException("Two recipes did not reach publication.");
+                        });
+                        return item;
+                    }
+                    catch (IOException) { return null; }
+                }
+                var completed = Task.WhenAll(Task.Run(() => WriteAtSameTime(recipe)),
+                    Task.Run(() => WriteAtSameTime(otherRecipe))).GetAwaiter().GetResult();
+                Ensure(File.ReadAllBytes(contested).SequenceEqual(DxfScreenRecipeCodec.Serialize(
+                    completed.OfType<DxfScreenRecipe>().Single())), "One exact recipe must win without replacement.");
+                File.Delete(contested);
+            }
+            Console.WriteLine("Concurrent screen recipe publication PASS: one complete winner and no replacement");
             try
             {
                 DxfScreenRecipeCodec.SaveNewAsync(path, recipe with { ClearanceMm = 5 }).GetAwaiter().GetResult();

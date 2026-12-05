@@ -29,12 +29,11 @@ public static class PreviewDxfFile
             }
             // Recheck the UI snapshot at commit time, after asynchronous I/O.
             ensureCurrent?.Invoke();
-            try { File.Move(temp, path, overwrite: false); }
+            try { ownsTemp = !LocalAtomicFile.PublishStagedNew(temp, path); }
             catch (IOException) when (File.Exists(path) || Directory.Exists(path))
             {
                 throw new IOException("Файл уже существует. Выберите новое имя DXF.");
             }
-            ownsTemp = false;
         }
         finally
         {

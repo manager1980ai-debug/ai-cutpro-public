@@ -29,28 +29,35 @@ internal static class LocalAtomicFile
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            if (OperatingSystem.IsWindows())
-            {
-                File.Move(stage, full, overwrite: false);
-                ownsStage = false;
-            }
-            else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-            {
-                // A plain POSIX rename can overwrite a winner between a separate
-                // existence test and rename. link() creates the final name only
-                // if absent, atomically, on the same local filesystem.
-                var result = OperatingSystem.IsMacOS() ? LinkMacOS(stage, full) : LinkLinux(stage, full);
-                if (result != 0)
-                    throw new IOException("Не удалось создать новый файл без перезаписи.",
-                        new Win32Exception(Marshal.GetLastPInvokeError()));
-                // Both names point at the complete content; finally drops the temp name.
-            }
-            else
-                throw new PlatformNotSupportedException("Нет безопасной публикации файла на этой ОС.");
+            ownsStage = !PublishStagedNew(stage, full);
         }
         finally
         {
             if (ownsStage) File.Delete(stage);
         }
     }
+
+    /// <summary>
+    /// Publish a complete, closed sibling staging file to an unoccupied destination.
+    /// Returns true if staging was moved, false if the caller still owns its staging name.
+    /// </summary>
+    internal static bool PublishStagedNew(string stage, string full)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(stage, full, overwrite: false);
+            return true;
+        }
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            throw new PlatformNotSupportedException("Нет безопасной публикации файла на этой ОС.");
+
+        // A separate POSIX existence test followed by rename can overwrite a winner.
+        // link() atomically reserves the destination only if absent.
+        var result = OperatingSystem.IsMacOS() ? LinkMacOS(stage, full) : LinkLinux(stage, full);
+        if (result != 0)
+            throw new IOException("Не удалось создать новый файл без перезаписи.",
+                new Win32Exception(Marshal.GetLastPInvokeError()));
+        return false;
+    }
+
 }

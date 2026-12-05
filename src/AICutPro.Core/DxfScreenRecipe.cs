@@ -146,12 +146,11 @@ public static class DxfScreenRecipeCodec
                 await stream.FlushAsync();
             }
             ensureCurrent?.Invoke();
-            try { File.Move(temp, path, overwrite: false); }
+            try { ownsTemp = !LocalAtomicFile.PublishStagedNew(temp, path); }
             catch (IOException) when (File.Exists(path) || Directory.Exists(path))
             {
                 throw new IOException("Файл уже существует. Выберите новое имя для настроек раскладки.");
             }
-            ownsTemp = false;
         }
         finally
         {
