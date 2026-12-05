@@ -60,6 +60,32 @@ internal static class DxfScreenRecipeChecks
         Refuses(() => DxfScreenRecipeCodec.PrepareReplay(decoded with { LayoutSha256 = new('0', 64) }, [shortPart, tall]),
             "Alternate sheet comparison was exposed before verifying the baseline.");
         Console.WriteLine("DXF verified recipe sheet comparison PASS: fixed sources, count and gap, fit and complete refusal");
+        var baselineSheet = new Sheet(160, 130);
+        var bestSheet = new Sheet(108, 110);
+        var narrowSheet = new Sheet(70, 60);
+        var comparison = new DxfScreenSheetComparison(baselineSheet, larger);
+        comparison.Record(narrowSheet, smaller);
+        comparison.Record(bestSheet, original);
+        comparison.Record(bestSheet, original);
+        comparison.Record(baselineSheet, larger);
+        Ensure(comparison.Count == 2 && comparison.SmallestComplete() == bestSheet &&
+            comparison.Descriptions.Any(s => s.Contains("70 × 60 мм. Раскладка отклонена.")) &&
+            !comparison.CanCheck(new Sheet(double.NaN, 130)),
+            "Comparison counted duplicates or suggested a refused or invalid sheet.");
+        var justOne = original.CopyLayout! with { Copies = original.CopyLayout.Copies.Take(1).ToArray() };
+        comparison.Record(bestSheet, original with { CopyLayout = justOne });
+        Ensure(comparison.SmallestComplete() == baselineSheet, "A partial placement won the comparison.");
+        for (var n = 0; n < DxfScreenSheetComparison.MaxAlternatives - 2; n++)
+            comparison.Record(new Sheet(50 + n, 60), smaller);
+        Ensure(comparison.Count == 8 && !comparison.CanCheck(new Sheet(90, 60)) && comparison.CanCheck(bestSheet),
+            "Comparison limit blocked a refresh or admitted an unchecked ninth size.");
+        var tied = new DxfScreenSheetComparison(new Sheet(130, 160), verified.Compare(new Sheet(130, 160)));
+        tied.Record(baselineSheet, larger);
+        Ensure(tied.SmallestComplete() == new Sheet(130, 160), "Equal areas did not resolve by width then height.");
+        comparison.Clear();
+        Ensure(comparison.Count == 0 && comparison.SmallestComplete() == baselineSheet &&
+            DxfScreenRecipeCodec.Serialize(decoded).SequenceEqual(json), "Clearing alternatives changed the baseline.");
+        Console.WriteLine("DXF sheet comparison set PASS: complete fit only, duplicates, limit and reset");
         var modified = shortPart.Concat(new byte[] { (byte)'\n' }).ToArray();
         Refuses(() => DxfScreenRecipeCodec.Replay(decoded, [tall, modified]),
             "A byte-different DXF was accepted.");

@@ -387,7 +387,7 @@ public sealed class DxfContourScreenWindow : Window
     {
         var dialog = new Window
         {
-            Title = "AI CutPro | Сравнение листов", Width = 590, Height = 455,
+            Title = "AI CutPro | Сравнение листов", Width = 670, Height = 615,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 10 };
@@ -409,11 +409,36 @@ public sealed class DxfContourScreenWindow : Window
         Avalonia.Automation.AutomationProperties.SetName(height, "Высота другого листа, мм");
 
         var summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var alternatives = new DxfScreenSheetComparison(sheet, original);
+        var historyTitle = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var smallest = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var history = new StackPanel { Spacing = 6 };
+        var reset = new Button { Content = "Очистить варианты", IsEnabled = false };
+        void RefreshAlternatives()
+        {
+            historyTitle.Text = $"Проверенные варианты: {alternatives.Count} из {DxfScreenSheetComparison.MaxAlternatives}.";
+            history.Children.Clear();
+            foreach (var description in alternatives.Descriptions)
+                history.Children.Add(new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap });
+            var best = alternatives.SmallestComplete();
+            smallest.Text = best is null ? "Нет листа, на котором поместился весь набор."
+                : $"Наименьший по площади из проверенных листов: {Fmt(best.WidthMm)} × {Fmt(best.HeightMm)} мм"
+                    + (best == sheet ? " (исходный)." : ".");
+            reset.IsEnabled = alternatives.Count > 0;
+        }
+        reset.Click += (_, _) =>
+        {
+            alternatives.Clear();
+            summary.Text = "";
+            RefreshAlternatives();
+        };
+        RefreshAlternatives();
         var check = new Button { Content = "Проверить другой лист" };
         var close = new Button { Content = "Закрыть сравнение" };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(check);
         buttons.Children.Add(close);
+        buttons.Children.Add(reset);
         bool dismissed = false;
         dialog.Closed += (_, _) => dismissed = true;
         close.Click += (_, _) => dialog.Close();
@@ -433,14 +458,25 @@ public sealed class DxfContourScreenWindow : Window
                 summary.Text = "Введите два положительных размера в миллиметрах, не больше 100000.";
                 return;
             }
-            check.IsEnabled = width.IsEnabled = height.IsEnabled = false;
+            var alternative = new Sheet(w, h);
+            if (!alternatives.CanCheck(alternative))
+            {
+                summary.Text = "Проверено восемь других размеров. Очистите список, чтобы проверить новые.";
+                return;
+            }
+            check.IsEnabled = width.IsEnabled = height.IsEnabled = reset.IsEnabled = false;
             summary.Text = "Проверяю другой размер листа.";
             try
             {
-                var alternative = new Sheet(w, h);
                 var result = alternative == sheet ? original : await evaluate(alternative);
                 if (!dismissed)
-                    summary.Text = DxfScreenLayoutReport.DescribeSheetOption("Другой", alternative, result);
+                {
+                    alternatives.Record(alternative, result);
+                    RefreshAlternatives();
+                    summary.Text = alternative == sheet
+                        ? "Это исходный размер; он уже показан выше."
+                        : "Результат добавлен в список проверенных вариантов.";
+                }
             }
             catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
             {
@@ -448,7 +484,11 @@ public sealed class DxfContourScreenWindow : Window
             }
             finally
             {
-                if (!dismissed) check.IsEnabled = width.IsEnabled = height.IsEnabled = true;
+                if (!dismissed)
+                {
+                    check.IsEnabled = width.IsEnabled = height.IsEnabled = true;
+                    reset.IsEnabled = alternatives.Count > 0;
+                }
             }
         };
         width.TextChanged += (_, _) => summary.Text = "";
@@ -461,6 +501,9 @@ public sealed class DxfContourScreenWindow : Window
         body.Children.Add(height);
         body.Children.Add(summary);
         body.Children.Add(buttons);
+        body.Children.Add(historyTitle);
+        body.Children.Add(smallest);
+        body.Children.Add(history);
         dialog.Content = new ScrollViewer { Content = body };
         await dialog.ShowDialog(this);
     }
