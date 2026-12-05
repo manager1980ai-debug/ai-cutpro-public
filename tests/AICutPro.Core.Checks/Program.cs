@@ -1271,6 +1271,7 @@ Assert(new[]{
 Console.WriteLine("DXF display clearance PASS: custom envelope positions, unchanged rings, atomic refusal");
 DxfScreenRecipeChecks.Run();
 OfflineActivationChecks.Run();
+OfflineActivationRequestChecks.Run();
 var mixedDisplay = DxfVirtualContourPreview.BuildBatch(mixedInputs, new Sheet(100, 100));
 Assert(mixedDisplay.IsReadyForDisplay && !mixedDisplay.CanStartMachine &&
        mixedDisplay.CopyLayout is { SourceNames: { } sourceNames } mixedLayout &&
