@@ -3580,6 +3580,86 @@ def probe_installed_build_info(main):
     print("GUI installed Preview build info PASS: exact Actions number and full commit from the running executable")
 
 
+def probe_preview_activation_request(executable):
+    """Test local request export and cancellation from the installed Preview."""
+    import json
+    import os
+    import tempfile
+    from uuid import UUID
+    from windows_dxf_picker import choose_dxf
+
+    identity = pathlib.Path(os.environ["LOCALAPPDATA"]) / "AI CutPro" / "PreviewActivation" / "installation.json"
+
+    def previous_identity():
+        return identity.read_bytes() if identity.exists() else None
+
+    before = previous_identity()
+    with tempfile.TemporaryDirectory(prefix="cutpro-request-") as directory:
+        output = pathlib.Path(directory) / "preview-request.json"
+        second = pathlib.Path(directory) / "preview-second.json"
+        process = subprocess.Popen([str(executable)], cwd=executable.parent)
+
+        def windows():
+            roots = [w for w in Desktop(backend="uia").windows(process=process.pid, visible_only=True)
+                     if w.process_id() == process.pid and w.is_visible()]
+            return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                            if w.process_id() == process.pid and w.is_visible()]
+
+        def wait(check, description):
+            for _ in range(60):
+                if result := check():
+                    return result
+                if process.poll() is not None:
+                    break
+                time.sleep(0.2)
+            raise RuntimeError(f"Preview activation request: missing {description}")
+
+        def invoke(window, title):
+            wait(lambda: next((b for b in window.descendants(control_type="Button")
+                if b.window_text() == title and b.is_enabled()), None), title).iface_invoke.Invoke()
+
+        def visible(window, text):
+            wait(lambda: any(text in t.window_text() for t in window.descendants(control_type="Text")), text)
+
+        try:
+            main = wait(lambda: next((w for w in windows() if "AI CutPro" in w.window_text()), None), "main")
+            invoke(main, "О сборке")
+            dialog = wait(lambda: next((w for w in windows() if w.window_text() == "AI CutPro | О сборке"), None), "about")
+            visible(dialog, "Он не отправляется и не активирует программу.")
+            action = "Сохранить пробный запрос активации"
+            native_title = "Сохранить пробный офлайн-запрос"
+            invoke(dialog, action)
+            choose_dxf(windows, wait, native_title, output, key="{ESC}")
+            visible(dialog, "Сохранение пробного запроса отменено.")
+            if output.exists() or previous_identity() != before:
+                raise RuntimeError("Cancel created a request or changed the installation identity.")
+            saved = []
+            for path in (output, second):
+                invoke(dialog, action)
+                choose_dxf(windows, wait, native_title, path)
+                visible(dialog, "Пробный запрос сохранён. Ничего не отправлено. Preview не активирован.")
+                saved.append(json.loads(path.read_bytes()))
+            for request in saved:
+                if (set(request) != {"product", "schema", "installationId", "requestId"}
+                        or request["product"] != "AI-CutPro" or request["schema"] != 1
+                        or not UUID(request["installationId"]).int or not UUID(request["requestId"]).int):
+                    raise RuntimeError("Unexpected or invalid request fields")
+            disk_id = json.loads(identity.read_bytes())["installationId"]
+            if (saved[0]["installationId"] != disk_id or saved[1]["installationId"] != disk_id
+                    or saved[0]["requestId"] == saved[1]["requestId"]
+                    or (before is not None and before != identity.read_bytes())):
+                raise RuntimeError("Unstable installation ID or repeated request ID")
+            invoke(dialog, "Закрыть")
+            print("GUI Preview offline request PASS: native cancel, two local files, stable ID and no activation")
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
 def main() -> None:
     # GitHub-hosted Windows consoles can default to a legacy codepage; the
     # Russian title is valid UI data and must not make logging fail.
@@ -3591,6 +3671,9 @@ def main() -> None:
     screenshot = pathlib.Path(sys.argv[2]).resolve()
     if not executable.is_file():
         raise RuntimeError(f"Executable not found: {executable}")
+    if len(sys.argv) > 3 and sys.argv[3] == "--preview-activation-request":
+        probe_preview_activation_request(executable)
+        return
     if len(sys.argv) > 3 and sys.argv[3] == "--local-project-archive":
         restart = pathlib.Path(sys.argv[4]).resolve() if len(sys.argv) > 4 else None
         probe_local_project_archive(executable, restart_executable=restart)

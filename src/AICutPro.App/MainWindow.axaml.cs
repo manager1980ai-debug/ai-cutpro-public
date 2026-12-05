@@ -3583,6 +3583,15 @@ public partial class MainWindow : Window
             panel.Children.Add(revision);
         }
         panel.Children.Add(new TextBlock { Text = "Preview: без подключения к станку и без допуска к резке." });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Пробный запрос сохраняется локально. Он не отправляется и не активирует программу.",
+            TextWrapping = TextWrapping.Wrap
+        });
+        var export = new Button { Content = "Сохранить пробный запрос активации" };
+        var exportStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        panel.Children.Add(export);
+        panel.Children.Add(exportStatus);
         var close = new Button { Content = "Закрыть" };
         panel.Children.Add(close);
         var dialog = new Window
@@ -3591,6 +3600,61 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
         };
         close.Click += (_, _) => dialog.Close();
+        export.Click += async (_, _) =>
+        {
+            if (!export.IsEnabled) return;
+            export.IsEnabled = false;
+            exportStatus.Text = "";
+            try
+            {
+                var target = await dialog.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Сохранить пробный офлайн-запрос",
+                    SuggestedFileName = "AI-CutPro-preview-request.json",
+                    DefaultExtension = "json",
+                    FileTypeChoices = [new FilePickerFileType("Пробный офлайн-запрос (JSON)")
+                        { Patterns = ["*.json"] }]
+                });
+                if (!dialog.IsVisible) return;
+                if (target is null)
+                {
+                    exportStatus.Text = "Сохранение пробного запроса отменено.";
+                    return;
+                }
+                var path = target.TryGetLocalPath() ??
+                    throw new NotSupportedException("Выберите отдельный локальный файл JSON.");
+                var dataHome = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrWhiteSpace(dataHome))
+                    throw new IOException("Недоступна локальная папка данных пользователя.");
+                var identityDirectory = System.IO.Path.Combine(dataHome, "AI CutPro", "PreviewActivation");
+                var identityPath = System.IO.Path.Combine(identityDirectory, "installation.json");
+                var chosenName = System.IO.Path.GetFullPath(path);
+                if (string.Equals(chosenName, identityPath, StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Выберите отдельный файл, не файл ID установки.");
+                await System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (!string.Equals(System.IO.Path.GetExtension(chosenName), ".json", StringComparison.OrdinalIgnoreCase))
+                        throw new FormatException("Для запроса нужен отдельный файл .json.");
+                    if (File.Exists(chosenName) || Directory.Exists(chosenName))
+                        throw new IOException("Файл уже существует. Выберите новое имя.");
+                    Directory.CreateDirectory(identityDirectory);
+                    var id = LocalInstallationIdentity.GetOrCreate(identityPath);
+                    OfflineActivationRequestFile.SaveNew(chosenName, OfflineActivationRequestFile.Create(id));
+                });
+                if (dialog.IsVisible)
+                    exportStatus.Text = "Пробный запрос сохранён. Ничего не отправлено. Preview не активирован.";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
+                or ArgumentException or NotSupportedException or InvalidOperationException)
+            {
+                if (dialog.IsVisible)
+                    exportStatus.Text = "Запрос не сохранён. " + ex.Message;
+            }
+            finally
+            {
+                if (dialog.IsVisible) export.IsEnabled = true;
+            }
+        };
         await dialog.ShowDialog(this);
     }
 

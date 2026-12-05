@@ -112,6 +112,12 @@ jobs:
           $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:RUNNER_TEMP 'AI CutPro fresh bundle'
           New-Item -ItemType Directory -Path $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -ErrorAction Stop | Out-Null
           python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png --verify-build-info
+      - name: Windows Preview exports unsigned activation request without activating
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' && steps.windows_smoke.outcome == 'success' }}
+        timeout-minutes: 2
+        run: |
+          $unpack = Join-Path $env:RUNNER_TEMP 'AI CutPro - установка'
+          python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png --preview-activation-request
       - name: Windows archive survives restart from a separate portable directory
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2
