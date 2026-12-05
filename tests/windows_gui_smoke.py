@@ -1860,6 +1860,97 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None, bin
             proc.kill()
 
 
+def probe_native_m5_base_r2004(executable, source):
+    """Native real R2004 tolerance boundary, non-destructive R2018 export and re-open."""
+    from hashlib import sha256
+    from fetch_m5_base_dxf import SHA256
+    from external_corpus_audit import verify_m5_base_pair
+    from windows_dxf_picker import choose_dxf
+
+    source = pathlib.Path(source).resolve()
+    original = source.read_bytes()
+    if sha256(original).hexdigest() != SHA256:
+        raise RuntimeError("The M5Stack BaseX GUI probe requires the pinned original")
+    output = (pathlib.Path.cwd() / "dist" / "m5-basex-verified-r2018.dxf").resolve()
+    output.unlink(missing_ok=True)
+    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+
+    def wait_for(check, title):
+        for _ in range(55):
+            value = check()
+            if value:
+                return value
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        raise RuntimeError("Original R2004 GUI: missing " + title)
+
+    def windows():
+        roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True)
+                 if w.process_id() == proc.pid and w.is_visible()]
+        return roots + [w for root in roots for w in root.descendants(control_type="Window")
+                        if w.process_id() == proc.pid and w.is_visible()]
+
+    def click(owner, title):
+        wait_for(lambda: next((b for b in owner.descendants(control_type="Button")
+                              if b.window_text() == title and b.is_visible()), None),
+                 title).iface_invoke.Invoke()
+
+    def status(owner, *parts):
+        wait_for(lambda: any(all(part in t.window_text() for part in parts)
+                             for t in owner.descendants(control_type="Text")), " / ".join(parts))
+
+    try:
+        main = wait_for(lambda: next((w for w in windows()
+                                      if w.window_text().startswith("AI CutPro")), None), "main window")
+
+        def open_dxf(path):
+            click(main, "Открыть DXF (предпросмотр)")
+            choose_dxf(windows, wait_for, "Открыть DXF для просмотра", path)
+
+        def save():
+            click(main, "Сохранить проверенные контуры DXF")
+
+        open_dxf(source)
+        status(main, "версия: AC1018", "ANSI_936", "Дуги ARC ещё не допущены")
+        save()
+        status(main, "Сохранение DXF отклонено:", "Invalid or degenerate LINE")
+        if output.exists() or any(w.window_text() == "Сохранить аналитические DXF-контуры" for w in windows()):
+            raise RuntimeError("R2004 short edges were silently accepted at the default join tolerance")
+
+        tolerance = wait_for(lambda: next((edit for edit in main.descendants(control_type="Edit")
+                                         if edit.element_info.automation_id == "DxfToleranceBox"), None),
+                             "explicit join tolerance input")
+        tolerance.iface_value.SetValue("0.001")
+        open_dxf(source)
+        status(main, "версия: AC1018", "Аналитическая вложенность: 8 контур(ов)")
+        save()
+        choose_dxf(windows, wait_for, "Сохранить аналитические DXF-контуры", output, "{ESC}")
+        status(main, "Сохранение DXF отменено")
+        if output.exists():
+            raise RuntimeError("Cancelled save created a DXF")
+        save()
+        choose_dxf(windows, wait_for, "Сохранить аналитические DXF-контуры", output)
+        status(main, "DXF сохранён: 8 контур(ов)", output.name)
+        verify_m5_base_pair(source, output)
+        open_dxf(output)
+        status(main, "версия: AC1032", "Аналитическая вложенность: 8 контур(ов)", "Дуги ARC ещё не допущены")
+        click(main, "Экранные контуры DXF")
+        preview = wait_for(lambda: next((w for w in windows()
+                                        if "Экранные контуры DXF" in w.window_text()), None), "R2004 preview")
+        status(preview, "Материальные контуры: 2; вырезы: 6.")
+        status(preview, "Без CAM и команд станку.")
+        if source.read_bytes() != original:
+            raise RuntimeError("The original M5Stack drawing was modified")
+        print("GUI M5Stack R2004 PASS: default refusal, explicit tolerance, exact separate DXF, 2 shells and 6 holes")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
 def probe_native_legacy_dxf(executable):
     """Check that the actual old DXF revision does not imply a known scale."""
     from legacy_dxf_control import build_legacy_dxf_pair, verify_legacy_geometry
@@ -3372,6 +3463,9 @@ def main() -> None:
         return
     if len(sys.argv) == 5 and sys.argv[3] == "--platez-native":
         probe_native_dxf_refusal(executable, platez_source=sys.argv[4])
+        return
+    if len(sys.argv) == 5 and sys.argv[3] == "--m5-base-native":
+        probe_native_m5_base_r2004(executable, sys.argv[4])
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--legacy-dxf-native":
         probe_native_legacy_dxf(executable)

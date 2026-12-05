@@ -2965,6 +2965,8 @@ if (Environment.GetEnvironmentVariable("AI_CUTPRO_TURING_DXF") is { Length: > 0 
     Console.WriteLine("Turing Pi 2 original R2018 PASS: 11 owned cutouts, exact diameter groups, separate R2018 reimport");
 }
 
+M5BaseDxfChecks.Run();
+
 // The upstream modern variant already has LINE/ARC edges; this is not our conversion.
 if (Environment.GetEnvironmentVariable("AI_CUTPRO_RIBBON_DXF") is { Length: > 0 } ribbonPath)
 {

@@ -58,7 +58,7 @@
           <Button Content="Применить размеры" Click="ApplyWorkspaceClicked"/>
           <Button Content="Новый раскрой" Click="NewLayoutClicked"/>
           <TextBlock Text="DXF: допуск соединения (мм)" Foreground="#E8F4FF" FontWeight="Bold"/>
-          <TextBox x:Name="DxfToleranceBox" Text="0.01" Watermark="0.0001–1 мм"/>
+          <TextBox x:Name="DxfToleranceBox" AutomationProperties.AutomationId="DxfToleranceBox" Text="0.01" Watermark="0.0001–1 мм"/>
           <TextBlock Text="DXF: подтвердите исходные единицы (необязательно для просмотра)" Foreground="#E8F4FF" TextWrapping="Wrap"/>
           <TextBox x:Name="DxfUnitsBox" Watermark="1=дюйм, 2=фут, 4=мм, 5=см, 6=м"/>
           <TextBlock Text="Пустое поле: только исходный просмотр, без пересчёта. Единицы не угадываются." Foreground="#9CB3C9" TextWrapping="Wrap"/>

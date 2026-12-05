@@ -951,6 +951,47 @@ def verify_turing_original():
           f"net {exact:.10f} mm² and perimeter {length_b:.10f} mm, separate R2018 verified")
 
 
+def verify_m5_base_pair(source, exported):
+    """Independent data and closed-ring hierarchy on original R2004 and separate R2018."""
+    from fetch_m5_base_dxf import SHA256
+
+    source = pathlib.Path(source)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == SHA256
+    doc = ezdxf.readfile(source)
+    model = doc.modelspace()
+    assert doc.dxfversion == "AC1018" and doc.units == 4 and doc.header["$DWGCODEPAGE"] == "ANSI_936"
+    assert collections.Counter(e.dxftype() for e in model) == {"LINE": 30, "ARC": 24, "CIRCLE": 4}
+    assert sorted(e.dxf.radius for e in model.query("CIRCLE")) == [1.55] * 4
+    assert sum(len(layout) for layout in doc.layouts if layout.name != "Model") == 0
+    restored = ezdxf.readfile(exported)
+    assert restored.dxfversion == "AC1032" and restored.units == 4
+    assert collections.Counter(e.dxftype() for e in restored.modelspace()) == {"LINE": 30, "ARC": 40}
+    a, parents_a, area_a, length_a, bounds_a = latte_panda_rings(model, {0: 2, 1: 6})
+    b, parents_b, area_b, length_b, bounds_b = latte_panda_rings(restored.modelspace(), {0: 2, 1: 6})
+    assert sorted(collections.Counter(next(iter(p)) for p in parents_a if p).values()) == [3, 3]
+    assert max(abs(u - v) for u, v in zip(bounds_a, bounds_b)) < 0.000002
+    assert abs(area_a - area_b) < 0.00002 and abs(length_a - length_b) < 1e-8
+    delta = compare_lattepanda_rings(a, parents_a, b, parents_b)
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == SHA256
+    return area_a, length_a, delta
+
+
+def verify_m5_base_original():
+    filename = os.environ.get("AI_CUTPRO_M5_BASE_DXF")
+    if not filename:
+        return
+    folder = pathlib.Path(os.environ.get("AI_CUTPRO_CI_DXF_DIR", "external-dxf-fixtures"))
+    area, length, delta = verify_m5_base_pair(filename, folder / "m5-base.roundtrip.dxf")
+    core = json.loads((folder / "m5-base.json").read_text(encoding="utf-8-sig"))
+    assert abs(core["NetAreaMm2"] - area) < 0.00005 and abs(core["LengthMm"] - length) < 1e-8
+    shells = [r for r in core["Rings"] if r["Depth"] == 0]
+    assert len(shells) == 2 and len(core["Rings"]) == 8
+    assert all(sum(r["Depth"] == 1 and r["ParentIndex"] == outer["Index"] for r in core["Rings"]) == 3
+               for outer in shells)
+    print(f"M5Stack BaseX independent R2004 topology PASS: two shells, six owned holes, "
+          f"net {area:.10f} mm² and perimeter {length:.10f} mm, max symmetric area delta {delta:.8f} mm²")
+
+
 def verify_ribbon_original():
     """Analytic Green integral plus independent GEOS hierarchy and round trip."""
     from fetch_ribbon_dxf import SHA256
@@ -1129,3 +1170,4 @@ if __name__ == "__main__":
     verify_keycool_original()
     verify_turing_original()
     verify_ribbon_original()
+    verify_m5_base_original()
