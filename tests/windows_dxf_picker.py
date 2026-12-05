@@ -9,13 +9,27 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
     def dialog_now():
         return next((w for w in windows() if w.window_text() == title), None)
 
-    def filename(dialog):
-        if dialog is None:
+    def read_filename(expected=None):
+        # The native shell can replace this UIA subtree between an edit and
+        # Open. Retry an observation, never replay a keyboard or Save action.
+        try:
+            dialog = dialog_now()
+            if dialog is None:
+                return None
+            field = next((e for e in dialog.descendants(control_type="Edit")
+                          if e.is_enabled() and e.is_visible()
+                          and (e.element_info.automation_id in ("1148", "1001")
+                               or "file name" in e.window_text().lower())), None)
+            if field is not None and (expected is None or field.iface_value.CurrentValue == expected):
+                return field
+        except NoPatternInterfaceError:
             return None
-        return next((e for e in dialog.descendants(control_type="Edit")
-                     if e.is_enabled() and e.is_visible()
-                     and (e.element_info.automation_id in ("1148", "1001")
-                          or "file name" in e.window_text().lower())), None)
+        except COMError as error:
+            if error.hresult & 0xFFFFFFFF != 0x80040201:
+                raise
+            # The edit's accessibility provider was temporarily unavailable.
+            return None
+        return None
 
     cancel = key == "{ESC}"
     text = " ".join(f'"{path}"' for path in target) if isinstance(target, (tuple, list)) else str(target)
@@ -26,28 +40,18 @@ def choose_dxf(windows, wait, title, target, key="{ENTER}"):
         # Use the same keyboard edit as a person. SetValue can report the
         # requested text while the native Save dialog still has the suggested
         # filename queued, so it is not sufficient for this acceptance test.
-        field = wait(lambda: filename(dialog_now()), "native filename")
+        field = wait(read_filename, "native filename")
         field.set_focus()
         field.type_keys("^a", set_foreground=True)
         field.type_keys(text, with_spaces=True, pause=0.01, set_foreground=True)
-
-        def correct_text():
-            current = filename(dialog_now())
-            if current is None:
-                return False
-            try:
-                return current.iface_value.CurrentValue == text
-            except (NoPatternInterfaceError, COMError):
-                return False  # The shell occasionally rebuilds the edit.
-
-        wait(correct_text, f"exact native filename for {title}")
+        wait(lambda: read_filename(text), f"exact native filename for {title}")
         print(f"Native picker: filename verified for {title}", flush=True)
 
     # Open uses the same verified filename/Enter sequence as the original
     # native CAD-N roundtrip. Its Open split button has a child DropDown,
     # whose accessible text can be "Open" even though it only expands a menu.
     if not cancel and not title.startswith("Сохранить"):
-        field = wait(lambda: filename(dialog_now()), "native filename before Open")
+        field = wait(lambda: read_filename(text), "exact native filename before Open")
         field.type_keys("{ENTER}", set_foreground=True)
         action_id = "filename Enter"
     else:
