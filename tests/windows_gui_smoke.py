@@ -1544,6 +1544,21 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
             status(centers, "Первый центр: X 115; Y 810 мм.")
             status(centers, "От края отверстия до окружающего контура детали: 70 мм.")
             status(centers, "только одно аналитически круглое отверстие")
+            hole_report = directory / "height-hole-inspection.txt"
+            hole_title = "Сохранить измерения круглых отверстий"
+            click(centers, "Сохранить измерения отверстий")
+            choose_dxf(windows, wait, hole_title, hole_report, key="{ESC}")
+            status(centers, "Сохранение измерений отменено.")
+            if hole_report.exists():
+                raise RuntimeError("Cancel created a hole inspection file")
+            click(centers, "Сохранить измерения отверстий")
+            choose_dxf(windows, wait, hole_title, hole_report)
+            status(centers, "Измерения сохранены:")
+            measurements = hole_report.read_text(encoding="utf-8")
+            if ("Второе отверстие" in measurements or not all(mark in measurements for mark in
+                    ("Размещение №1", "диаметр 60 мм", "X 115; Y 810 мм.", "70 мм.", "Не координаты станка"))):
+                raise RuntimeError("TXT report differs from the selected hole")
+            print("GUI DXF hole inspection TXT PASS: native cancel and exact selected hole")
             click(centers, "Закрыть центры")
             wait(lambda: not any("Центры круглых отверстий" in w.window_text() for w in windows()), "centers closed")
             print("GUI DXF display cutout centers PASS: verified sheet coordinates and single-hole state")

@@ -160,33 +160,17 @@ public static class DxfDiagnosticReport
         return report.ToString();
     }
 
-    public static async Task SaveNewTextFileAsync(string path, string content)
+    public static Task SaveNewTextFileAsync(string path, string content)
     {
         ArgumentNullException.ThrowIfNull(content);
         path = Path.GetFullPath(path);
         if (!string.Equals(Path.GetExtension(path), ".txt", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Для отчёта нужен отдельный файл с расширением .txt.", nameof(path));
-        var parent = Path.GetDirectoryName(path) ?? throw new IOException("Не найдена папка для отчёта.");
-        var temp = Path.Combine(parent, $".aicutpro-report-{Guid.NewGuid():N}.tmp");
-        bool ownsTemp = false;
-        try
+        return Task.Run(() =>
         {
-            await using (var stream = new FileStream(temp, FileMode.CreateNew,
-                FileAccess.Write, FileShare.None, 4096, useAsync: true))
-            {
-                ownsTemp = true;
-                var encoded = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
-                    .GetBytes(content);
-                await stream.WriteAsync(encoded);
-                await stream.FlushAsync();
-            }
-            File.Move(temp, path, overwrite: false);
-            ownsTemp = false;
-        }
-        finally
-        {
-            if (ownsTemp)
-                File.Delete(temp);
-        }
+            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                .GetBytes(content);
+            LocalAtomicFile.PublishNew(path, bytes);
+        });
     }
 }

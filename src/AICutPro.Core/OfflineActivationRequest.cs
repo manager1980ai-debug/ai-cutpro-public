@@ -1,5 +1,3 @@
-using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace AICutPro.Core;
@@ -55,7 +53,7 @@ public static class OfflineActivationRequestFile
         Deserialize(ActivationLocalFile.ReadBounded(ActivationLocalFile.FullJsonPath(path), MaxBytes));
 
     public static void SaveNew(string path, OfflineActivationRequest request) =>
-        ActivationLocalFile.PublishNew(ActivationLocalFile.FullJsonPath(path), Serialize(request));
+        LocalAtomicFile.PublishNew(ActivationLocalFile.FullJsonPath(path), Serialize(request));
 
     internal static void RequireFields(JsonElement root, params string[] exact)
     {
@@ -90,7 +88,7 @@ public static class LocalInstallationIdentity
         var content = JsonSerializer.SerializeToUtf8Bytes(new { schema = 1, installationId = id.ToString("D") });
         try
         {
-            ActivationLocalFile.PublishNew(full, content);
+            LocalAtomicFile.PublishNew(full, content);
             return id;
         }
         catch (IOException) when (File.Exists(full))
@@ -121,14 +119,6 @@ public static class LocalInstallationIdentity
 
 internal static class ActivationLocalFile
 {
-    [DllImport("libc", EntryPoint = "link", SetLastError = true)]
-    private static extern int LinkLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string oldPath,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
-
-    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "link", SetLastError = true)]
-    private static extern int LinkMacOS([MarshalAs(UnmanagedType.LPUTF8Str)] string oldPath,
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string newPath);
-
     internal static string FullJsonPath(string path)
     {
         var full = Path.GetFullPath(path);
@@ -145,45 +135,5 @@ internal static class ActivationLocalFile
         if (read is 0 || read > maxBytes)
             throw new FormatException("Недопустимый размер файла активации.");
         return buffer.AsSpan(0, read).ToArray();
-    }
-
-    internal static void PublishNew(string full, ReadOnlySpan<byte> bytes)
-    {
-        if (File.Exists(full) || Directory.Exists(full))
-            throw new IOException("Файл или папка с этим именем уже существует.");
-        var directory = Path.GetDirectoryName(full) ?? throw new IOException("Не найдена папка для файла активации.");
-        var stage = Path.Combine(directory, $".aicutpro-activation-{Guid.NewGuid():N}.tmp");
-        var ownsStage = false;
-        try
-        {
-            using (var stream = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                ownsStage = true;
-                stream.Write(bytes);
-                stream.Flush(flushToDisk: true);
-            }
-            if (OperatingSystem.IsWindows())
-            {
-                File.Move(stage, full, overwrite: false);
-                ownsStage = false;
-            }
-            else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
-            {
-                // A plain POSIX rename can overwrite a winner between a separate
-                // existence test and rename. link() creates the final name only
-                // if absent, atomically, on the same local filesystem.
-                var result = OperatingSystem.IsMacOS() ? LinkMacOS(stage, full) : LinkLinux(stage, full);
-                if (result != 0)
-                    throw new IOException("Не удалось создать новый файл без перезаписи.",
-                        new Win32Exception(Marshal.GetLastPInvokeError()));
-                // Both names point at the complete content; finally drops the temp name.
-            }
-            else
-                throw new PlatformNotSupportedException("Нет безопасной публикации файла на этой ОС.");
-        }
-        finally
-        {
-            if (ownsStage) File.Delete(stage);
-        }
     }
 }

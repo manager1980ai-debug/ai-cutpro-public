@@ -616,7 +616,7 @@ public sealed class DxfContourScreenWindow : Window
     {
         var dialog = new Window
         {
-            Title = "AI CutPro | Центры круглых отверстий", Width = 560, Height = 395,
+            Title = "AI CutPro | Центры круглых отверстий", Width = 560, Height = 455,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         var body = new StackPanel { Margin = new Thickness(14), Spacing = 10 };
@@ -678,12 +678,64 @@ public sealed class DxfContourScreenWindow : Window
             distance.Text = value is { } mm ? $"Между центрами: {mm:0.###} мм."
                 : "Выберите два разных отверстия.";
         }
-        first.SelectionChanged += (_, _) => UpdateReadout();
-        if (second is not null) second.SelectionChanged += (_, _) => UpdateReadout();
-        UpdateReadout();
+        var save = new Button { Content = "Сохранить измерения отверстий" };
+        var saveStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        bool saving = false;
+        int? Ring(ComboBox selector) => selector.SelectedIndex >= 0
+            ? part.RoundCutouts[selector.SelectedIndex].RingNumber : null;
+        void EnableSave() => save.IsEnabled = !saving && Ring(first) is { } selected &&
+            (second is null || Ring(second) is { } other && selected != other);
+        void Changed()
+        {
+            UpdateReadout();
+            EnableSave();
+            saveStatus.Text = "";
+        }
+        first.SelectionChanged += (_, _) => Changed();
+        if (second is not null) second.SelectionChanged += (_, _) => Changed();
+        Changed();
+        save.Click += async (_, _) =>
+        {
+            if (!save.IsEnabled || Ring(first) is not { } firstRing) return;
+            var secondRing = second is null ? null : Ring(second);
+            saving = true;
+            EnableSave();
+            try
+            {
+                var report = DxfScreenHoleReport.Describe(part, firstRing, secondRing);
+                var target = await dialog.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Сохранить измерения круглых отверстий",
+                    SuggestedFileName = "AICutPro-hole-inspection.txt",
+                    DefaultExtension = "txt",
+                    FileTypeChoices = [new FilePickerFileType("Текст UTF-8") { Patterns = ["*.txt"] }]
+                });
+                if (target is null)
+                {
+                    saveStatus.Text = "Сохранение измерений отменено.";
+                    return;
+                }
+                var path = target.TryGetLocalPath() ?? throw new System.IO.IOException("Выберите локальный файл .txt.");
+                await DxfDiagnosticReport.SaveNewTextFileAsync(path, report);
+                saveStatus.Text = "Измерения сохранены: " + System.IO.Path.GetFileName(path);
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                saveStatus.Text = "Измерения не сохранены. Выберите новое имя .txt. " + ex.Message;
+            }
+            finally
+            {
+                saving = false;
+                EnableSave();
+            }
+        };
         var close = new Button { Content = "Закрыть центры" };
         close.Click += (_, _) => dialog.Close();
-        body.Children.Add(close);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(save);
+        actions.Children.Add(close);
+        body.Children.Add(actions);
+        body.Children.Add(saveStatus);
         dialog.Content = new ScrollViewer { Content = body };
         await dialog.ShowDialog(this);
     }

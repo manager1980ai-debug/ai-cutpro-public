@@ -1461,6 +1461,37 @@ Console.WriteLine("DXF screen mixed quantities PASS: stable copies, per-source h
            Math.Abs(afterTurn - Math.Sqrt(2600)) < 1e-12,
         "Exact analytic sheet centers transform through 90 degrees, preserving ring identity and center distance");
     Console.WriteLine("DXF screen cutout centers PASS: sheet axes, exact transformed centers, same-copy distances");
+    var holeReport = DxfScreenHoleReport.Describe(copiedPart, unrotatedCenters[0].RingNumber, unrotatedCenters[2].RingNumber);
+    var oneHoleReport = DxfScreenHoleReport.Describe(rotatedPart, rotatedCenters[0].RingNumber);
+    Assert(holeReport.Contains("Размещение №2;") && holeReport.Contains("X 130; Y 20 мм.") &&
+           holeReport.Contains("X 180; Y 30 мм.") && holeReport.Contains("12 мм.") &&
+           holeReport.Contains("Не координаты станка") && holeReport.Contains("Между центрами: " +
+               Math.Sqrt(2600).ToString("R", System.Globalization.CultureInfo.InvariantCulture)) &&
+           !holeReport.Contains("X 155;") && oneHoleReport.Contains("X 60; Y 25 мм.") &&
+           !oneHoleReport.Contains("Второе отверстие"),
+        "Inspection text includes only displayed holes, invariant units, correct copy and axes");
+    try
+    {
+        _ = DxfScreenHoleReport.Describe(copiedPart, unrotatedCenters[0].RingNumber, unrotatedCenters[0].RingNumber);
+        throw new Exception("Hole report accepted a duplicate pair");
+    }
+    catch (ArgumentException) { }
+    var folder = Path.Combine(Path.GetTempPath(), "aicutpro-hole-report-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    try
+    {
+        var path = Path.Combine(folder, "inspection.txt");
+        var writers = Task.WhenAll(Enumerable.Range(0, 12).Select(async i =>
+        {
+            try { await DxfDiagnosticReport.SaveNewTextFileAsync(path, holeReport + i); return (int?)i; }
+            catch (IOException) { return null; }
+        })).GetAwaiter().GetResult();
+        var winner = writers.OfType<int>().Single();
+        Assert(File.ReadAllText(path) == holeReport + winner && Directory.EnumerateFiles(folder).Count() == 1,
+            "At most one complete inspection report is published at the same name, without staging residue");
+    }
+    finally { Directory.Delete(folder, recursive: true); }
+    Console.WriteLine("DXF hole inspection TXT PASS: exact selected measurements, atomic publication and no overwrite");
     Assert(Math.Abs(unrotatedCenters[0].GapToEnclosingOutlineMm.GetValueOrDefault(-1) - 12) < 1e-12 &&
            unrotatedCenters.Select(c => c.GapToEnclosingOutlineMm).SequenceEqual(
                rotatedCenters.Select(c => c.GapToEnclosingOutlineMm)),
