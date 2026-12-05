@@ -1580,7 +1580,7 @@ def probe_open_contour_layer(executable):
 
 
 
-def probe_native_dxf_refusal(executable, metadata=False, platez_source=None):
+def probe_native_dxf_refusal(executable, metadata=False, platez_source=None, binary=False):
     """Exercise native DXF Open and the applicable read-only/invalid checks."""
     from windows_dxf_picker import choose_dxf
 
@@ -1600,6 +1600,10 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None):
         payload = source.read_bytes()
         if sha256(payload).hexdigest() != SHA256:
             raise RuntimeError("The plate-z native check requires the pinned original bytes")
+    elif binary:
+        from binary_dxf_control import build_binary_dxf_pair
+        ascii_control, source = build_binary_dxf_pair(directory / "binary-dxf-boundary")
+        ascii_contents, payload = ascii_control.read_bytes(), source.read_bytes()
     else:
         source.write_bytes(payload)
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
@@ -1678,6 +1682,40 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None):
                    for row in report.descendants(control_type="ListItem")) or source.read_bytes() != payload:
                 raise RuntimeError("Metadata review reported missing geometry or changed the source")
             print("GUI native DXF metadata review PASS: two typed issues, no false loss, edits and export blocked")
+            return
+        if binary:
+            status(main, "Не удалось прочитать DXF.", "DXF-1002", "Двоичный")
+            click(main, "Добавить круглое отверстие (предпросмотр)")
+            status(main, "Добавление отверстия отклонено:")
+            click(main, "Сохранить проверенные контуры DXF")
+            status(main, "Сохранение DXF отклонено:")
+            if any(w.window_text() == "Сохранить аналитические DXF-контуры" for w in windows()):
+                raise RuntimeError("The binary DXF opened a Save dialog")
+            click(main, "Отменить изменение")
+            status(main, "Нет изменений DXF для отмены")
+            diagnose = wait_for(lambda: next((b for b in main.descendants(control_type="Button")
+                                  if b.element_info.automation_id == "DiagnoseDxfPrefixButton"), None),
+                                  "partial-diagnostic native Open")
+            diagnose.iface_invoke.Invoke()
+            choose_dxf(windows, wait_for, "Диагностика повреждённого DXF", source)
+            status(main, "Подтверждённый фрагмент не получен.", "DXF-1002")
+            click(main, "Диагностика DXF (все замечания)")
+            report = wait_for(lambda: next((w for w in windows()
+                                           if "Диагностика DXF" in w.window_text()), None), "binary report")
+            status(report, "DXF-1002", "Двоичный или неподдерживаемый формат DXF")
+            status(report, "Binary DXF is not supported", "Координаты проблемы: не определены")
+            report.close()
+            wait_for(lambda: not any("Диагностика DXF" in w.window_text() for w in windows()), "binary report closed")
+            click(main, "Открыть DXF (предпросмотр)")
+            choose_dxf(windows, wait_for, "Открыть DXF для просмотра", ascii_control)
+            status(main, "Геометрия прошла предварительную проверку")
+            click(main, "Экранные контуры DXF")
+            preview = wait_for(lambda: next((w for w in windows()
+                                            if "Экранные контуры DXF" in w.window_text()), None), "ASCII control preview")
+            status(preview, "Материальные контуры: 1; вырезы: 1.")
+            if source.read_bytes() != payload or ascii_control.read_bytes() != ascii_contents:
+                raise RuntimeError("Binary refusal or ASCII control changed an input")
+            print("GUI native binary DXF refusal PASS: DXF-1002, no partial/edit/Save, matching ASCII opens unchanged")
             return
         status(main, "Не удалось прочитать DXF.", "DXF-1007", "PDF")
         click(main, "Сохранить проверенные контуры DXF")
@@ -3074,6 +3112,9 @@ def main() -> None:
         return
     if len(sys.argv) == 5 and sys.argv[3] == "--platez-native":
         probe_native_dxf_refusal(executable, platez_source=sys.argv[4])
+        return
+    if len(sys.argv) > 3 and sys.argv[3] == "--binary-dxf-native":
+        probe_native_dxf_refusal(executable, binary=True)
         return
     if len(sys.argv) > 3 and sys.argv[3] == "--foreign-format-native":
         probe_native_dxf_refusal(executable)
