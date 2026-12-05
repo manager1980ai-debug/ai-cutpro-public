@@ -3594,7 +3594,13 @@ def probe_preview_activation_request(executable):
         return identity.read_bytes() if identity.exists() else None
 
     before = previous_identity()
-    with tempfile.TemporaryDirectory(prefix="cutpro-request-") as directory:
+    # Other native Save tests use the checkout's dist directory. The runner's
+    # TEMP can have 8.3 aliases and metacharacters (such as "~" in a user name)
+    # that the keyboard harness does not type literally. Keep the saved
+    # paths unique but under the same known native-picker test location.
+    dist = (pathlib.Path.cwd() / "dist").resolve()
+    dist.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="preview-request-", dir=dist) as directory:
         output = pathlib.Path(directory) / "preview-request.json"
         second = pathlib.Path(directory) / "preview-second.json"
         process = subprocess.Popen([str(executable)], cwd=executable.parent)
