@@ -16,6 +16,7 @@
       <Button Content="Производство" Click="TabClicked" Tag="Производство"/>
       <Button Content="История" Click="TabClicked" Tag="История"/>
       <Button Content="Архив" Click="ArchiveClicked"/>
+      <Button Content="О сборке" Click="AboutBuildClicked"/>
     </StackPanel>
     <Grid Grid.Row="2" ColumnDefinitions="210,*,250">
       <Border Grid.Column="0" Background="#14263B" CornerRadius="10" Padding="14">

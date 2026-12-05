@@ -79,7 +79,7 @@ jobs:
         run: python tests/windows_portable_preview_check.py
       - name: Publish Windows preview (self-contained, no machine control)
         if: matrix.os == 'windows-latest'
-        run: dotnet publish src/AICutPro.App/AICutPro.App.csproj --configuration Release --runtime win-x64 --self-contained true --output dist/AI-CutPro-Windows-Preview -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
+        run: dotnet publish src/AICutPro.App/AICutPro.App.csproj --configuration Release --runtime win-x64 --self-contained true --output dist/AI-CutPro-Windows-Preview -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:AICutProBuildNumber=$env:GITHUB_RUN_NUMBER -p:AICutProBuildCommit=$env:GITHUB_SHA
       - name: Pack exact Windows x64 preview and verify its ZIP before extraction
         if: matrix.os == 'windows-latest'
         run: |
@@ -97,6 +97,9 @@ jobs:
           $reference = 'dist/AI-CutPro-Windows-Preview/AICutPro.App.exe'
           & 'tests/windows_preview_install_check.ps1' -Archive $package -Commit "${{ github.sha }}" -Destination $dest -ReferenceExe $reference
           Copy-Item -LiteralPath 'packaging/Install-AICutProPreview.ps1' -Destination 'dist/AI-CutPro-Portable/Install-AICutProPreview.ps1'
+          $expected = git rev-parse "${{ github.sha }}:packaging/Install-AICutProPreview.ps1"
+          $actual = git hash-object --no-filters 'dist/AI-CutPro-Portable/Install-AICutProPreview.ps1'
+          if ($actual -cne $expected) { throw 'Packaged installer bytes differ from the committed file.' }
       - name: Install Windows GUI smoke dependencies
         if: matrix.os == 'windows-latest'
         run: python -m pip install pywinauto Pillow 'ezdxf>=1.3,<2' 'shapely>=2,<3'
@@ -108,7 +111,7 @@ jobs:
           $unpack = Join-Path $env:RUNNER_TEMP 'AI CutPro - установка'
           $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = Join-Path $env:RUNNER_TEMP 'AI CutPro fresh bundle'
           New-Item -ItemType Directory -Path $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -ErrorAction Stop | Out-Null
-          python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png
+          python -u tests/windows_gui_smoke.py (Join-Path $unpack 'AICutPro.App.exe') dist/gui-smoke.png --verify-build-info
       - name: Windows archive survives restart from a separate portable directory
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2

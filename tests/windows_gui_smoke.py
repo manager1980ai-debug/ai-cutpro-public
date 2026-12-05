@@ -3472,6 +3472,41 @@ def probe_local_project_archive(executable, restart_executable=None):
             path.unlink(missing_ok=True)
 
 
+def probe_installed_build_info(main):
+    """Match the running installed EXE to the exact Actions run and commit."""
+    import os
+    expected_number = "Сборка №" + os.environ["GITHUB_RUN_NUMBER"]
+    expected_commit = os.environ["GITHUB_SHA"]
+
+    def wait(check, expected):
+        for _ in range(50):
+            if found := check():
+                return found
+            time.sleep(0.2)
+        raise RuntimeError("Installed Preview build information: missing " + expected)
+
+    def dialog_now():
+        windows = Desktop(backend="uia").windows() + main.descendants(control_type="Window")
+        return next((w for w in windows if w.process_id() == main.process_id()
+                     and w.window_text() == "AI CutPro | О сборке" and w.is_visible()), None)
+
+    def button(window, title):
+        return next((b for b in window.descendants(control_type="Button")
+                     if b.window_text() == title and b.is_visible()), None)
+
+    wait(lambda: button(main, "О сборке"), "build information button").iface_invoke.Invoke()
+    dialog = wait(dialog_now, "build information window")
+    wait(lambda: any(t.window_text() == expected_number
+                     for t in dialog.descendants(control_type="Text")), expected_number)
+    revision = wait(lambda: next((e for e in dialog.descendants(control_type="Edit")
+                                  if e.element_info.automation_id == "BuildRevisionBox"), None), "revision")
+    if revision.iface_value.CurrentValue != expected_commit:
+        raise RuntimeError("Installed Preview reported a different Git revision")
+    wait(lambda: button(dialog, "Закрыть"), "close build information").iface_invoke.Invoke()
+    wait(lambda: dialog_now() is None, "build information window closed")
+    print("GUI installed Preview build info PASS: exact Actions number and full commit from the running executable")
+
+
 def main() -> None:
     # GitHub-hosted Windows consoles can default to a legacy codepage; the
     # Russian title is valid UI data and must not make logging fail.
@@ -3573,6 +3608,8 @@ def main() -> None:
                     if capture.width < 900 or capture.height < 600:
                         raise RuntimeError("Captured GUI dimensions are too small")
                     capture.save(screenshot)
+                    if len(sys.argv) > 3 and sys.argv[3] == "--verify-build-info":
+                        probe_installed_build_info(window)
                     probe_tab_navigation(window)
                     probe_malformed_dxf(executable)
                     probe_broken_dxf_pair(executable)

@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using Avalonia.Platform.Storage;
 using Avalonia;
 using Avalonia.Controls;
@@ -3491,6 +3492,45 @@ public partial class MainWindow : Window
         {
             StatusText.Text = "Сохранение копии архива отклонено: " + ex.Message;
         }
+    }
+
+    private async void AboutBuildClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var metadata = typeof(MainWindow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+        string? ReadMetadata(string key)
+        {
+            var values = metadata.Where(item => item.Key == key).Select(item => item.Value).ToArray();
+            return values.Length == 1 ? values[0] : null;
+        }
+        var runNumber = ReadMetadata("AICutProBuildNumber");
+        var commit = ReadMetadata("AICutProBuildCommit");
+        var published = runNumber is { Length: > 0 and <= 12 } && runNumber[0] != '0' &&
+            runNumber.All(char.IsAsciiDigit) &&
+            commit is { Length: 40 } && commit.All(c => char.IsAsciiHexDigitLower(c));
+        var title = "AI CutPro | О сборке";
+        var panel = new StackPanel { Margin = new Thickness(18), Spacing = 10 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = published ? $"Сборка №{runNumber}" : "Локальная сборка без номера публикации"
+        });
+        if (published)
+        {
+            panel.Children.Add(new TextBlock { Text = "Ревизия исходного кода (Git SHA)" });
+            var revision = new TextBox { IsReadOnly = true, Text = commit };
+            Avalonia.Automation.AutomationProperties.SetAutomationId(revision, "BuildRevisionBox");
+            Avalonia.Automation.AutomationProperties.SetName(revision, "Ревизия исходного кода");
+            panel.Children.Add(revision);
+        }
+        panel.Children.Add(new TextBlock { Text = "Preview: без подключения к станку и без допуска к резке." });
+        var close = new Button { Content = "Закрыть" };
+        panel.Children.Add(close);
+        var dialog = new Window
+        {
+            Title = title, Width = 480, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = panel
+        };
+        close.Click += (_, _) => dialog.Close();
+        await dialog.ShowDialog(this);
     }
 
     private void TabClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

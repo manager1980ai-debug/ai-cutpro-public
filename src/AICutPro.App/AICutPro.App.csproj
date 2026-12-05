@@ -6,6 +6,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
+  <ItemGroup Condition="'$(AICutProBuildNumber)' != '' And '$(AICutProBuildCommit)' != ''">
+    <AssemblyMetadata Include="AICutProBuildNumber" Value="$(AICutProBuildNumber)" />
+    <AssemblyMetadata Include="AICutProBuildCommit" Value="$(AICutProBuildCommit)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.3" />
     <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
