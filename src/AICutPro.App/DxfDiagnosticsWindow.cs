@@ -17,6 +17,7 @@ namespace AICutPro.App;
 public sealed class DxfDiagnosticsWindow : Window
 {
     private readonly TextBlock _details;
+    private enum HelpLanguage { Russian, English, Chinese }
 
     public DxfDiagnosticsWindow(IReadOnlyList<DxfDiagnosticFinding> findings,
         Func<DuplicateLineChange, bool>? showOnDrawing = null,
@@ -41,11 +42,11 @@ public sealed class DxfDiagnosticsWindow : Window
         };
         _details = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var list = new ListBox();
-        var englishHelp = false;
+        var helpLanguage = HelpLanguage.Russian;
         var language = new Button { Content = "Справка и отчёт: RU" };
         AutomationProperties.SetAutomationId(language, "DxfDiagnosticHelpLanguage");
         var counts = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap };
-        var search = new TextBox { Watermark = "Поиск по коду, тексту или типу (RU/EN)", MaxLength = 120 };
+        var search = new TextBox { Watermark = "Поиск по коду, тексту или типу (RU/EN/中文)", MaxLength = 120 };
         AutomationProperties.SetAutomationId(search, "DxfDiagnosticSearchBox");
         DxfDiagnosticSeverity? currentFilter = null;
         var exportBusy = false;
@@ -68,9 +69,15 @@ public sealed class DxfDiagnosticsWindow : Window
             list.ItemsSource = visible.Select(f => new ListBoxItem
             {
                 Content = f.LinePair is { } pair
-                    ? $"{f.Help.Code}: LINE №{pair.KeptNumber} и №{pair.RemovedNumber} ({f.Layer})"
-                    : $"{f.Help.Code}: {(englishHelp ? f.Help.TitleEn : f.Help.TitleRu)}" +
-                        (f.Layer is null ? "" : englishHelp ? $" (layer {f.Layer})" : $" (слой {f.Layer})"),
+                    ? helpLanguage == HelpLanguage.Chinese
+                        ? $"{f.Help.Code}: LINE #{pair.KeptNumber} 与 #{pair.RemovedNumber} ({f.Layer})"
+                        : $"{f.Help.Code}: LINE №{pair.KeptNumber} и №{pair.RemovedNumber} ({f.Layer})"
+                    : $"{f.Help.Code}: " + (helpLanguage switch
+                    {
+                        HelpLanguage.English => f.Help.TitleEn + (f.Layer is null ? "" : $" (layer {f.Layer})"),
+                        HelpLanguage.Chinese => DxfDiagnosticChinese.For(f.Help.Code).Title + (f.Layer is null ? "" : $"（图层：{f.Layer}）"),
+                        _ => f.Help.TitleRu + (f.Layer is null ? "" : $" (слой {f.Layer})")
+                    }),
                 Tag = f
             }).ToArray();
             export.IsEnabled = !exportBusy && visible.Length > 0;
@@ -80,7 +87,7 @@ public sealed class DxfDiagnosticsWindow : Window
             {
                 var index = keep is null ? 0 : Math.Max(0, Array.IndexOf(visible, keep));
                 list.SelectedIndex = index;
-                ShowDetails(visible[index], englishHelp);
+                ShowDetails(visible[index], helpLanguage);
                 UpdateMarkerButton(visible[index]);
             }
             else
@@ -106,8 +113,18 @@ public sealed class DxfDiagnosticsWindow : Window
         language.Click += (_, _) =>
         {
             var selected = (list.SelectedItem as ListBoxItem)?.Tag as DxfDiagnosticFinding;
-            englishHelp = !englishHelp;
-            language.Content = englishHelp ? "Справка и отчёт: EN" : "Справка и отчёт: RU";
+            helpLanguage = helpLanguage switch
+            {
+                HelpLanguage.Russian => HelpLanguage.English,
+                HelpLanguage.English => HelpLanguage.Chinese,
+                _ => HelpLanguage.Russian
+            };
+            language.Content = helpLanguage switch
+            {
+                HelpLanguage.English => "Справка и отчёт: EN",
+                HelpLanguage.Chinese => "Справка и отчёт: 中文",
+                _ => "Справка и отчёт: RU"
+            };
             SetFilter(currentFilter, selected);
         };
 
@@ -149,11 +166,13 @@ public sealed class DxfDiagnosticsWindow : Window
             exportBusy = true;
             var filter = currentFilter;
             var query = search.Text;
-            var english = englishHelp;
+            var reportLanguage = helpLanguage;
             export.IsEnabled = false;
             try
             {
-                var report = DxfDiagnosticReport.Format(findings, filter, query, english);
+                var report = reportLanguage == HelpLanguage.Chinese
+                    ? DxfDiagnosticChinese.Format(findings, filter, query)
+                    : DxfDiagnosticReport.Format(findings, filter, query, reportLanguage == HelpLanguage.English);
                 var target = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
                     Title = "Сохранить отчёт диагностики AI CutPro",
@@ -202,7 +221,7 @@ public sealed class DxfDiagnosticsWindow : Window
         {
             if (list.SelectedItem is ListBoxItem { Tag: DxfDiagnosticFinding finding })
             {
-                ShowDetails(finding, englishHelp);
+                ShowDetails(finding, helpLanguage);
                 UpdateMarkerButton(finding);
             }
             else
@@ -212,12 +231,19 @@ public sealed class DxfDiagnosticsWindow : Window
         SetFilter(null);
     }
 
-    private void ShowDetails(DxfDiagnosticFinding finding, bool english)
+    private void ShowDetails(DxfDiagnosticFinding finding, HelpLanguage language)
     {
         var help = finding.Help;
-        _details.Text = english
+        if (language == HelpLanguage.Chinese)
+        {
+            _details.Text = $"代码：{help.Code}\n问题：{DxfDiagnosticChinese.For(help.Code).Title}\n" +
+                DxfDiagnosticChinese.Describe(finding) +
+                "\n\n请保留原始 DXF。未验证的几何不得用于切割。";
+            return;
+        }
+        _details.Text = language == HelpLanguage.English
             ? $"Code: {help.Code}\nProblem: {help.TitleEn}\n" +
-              DxfDiagnosticReport.DescribeFinding(finding, english) +
+              DxfDiagnosticReport.DescribeFinding(finding, true) +
               "\n\nKeep the original DXF. Unverified geometry is not cleared for cutting."
             : $"Код: {help.Code}\nПроблема: {help.TitleRu}\n" +
               DxfDiagnosticReport.DescribeFinding(finding) +

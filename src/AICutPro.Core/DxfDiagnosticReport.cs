@@ -127,7 +127,10 @@ public static class DxfDiagnosticReport
              term.StartsWith("CAD-", StringComparison.OrdinalIgnoreCase) ||
              term.StartsWith("EXP-", StringComparison.OrdinalIgnoreCase)))
             return string.Equals(help.Code, term, StringComparison.OrdinalIgnoreCase);
-        return Has(help.Code, term) || Has(help.TitleRu, term) || Has(help.TitleEn, term) ||
+        var zh = DxfDiagnosticChinese.For(help.Code);
+        return Has(zh.Title, term) || Has(zh.Explanation, term) || Has(zh.Advice, term) ||
+            Has(DxfDiagnosticChinese.Severity(finding.Severity), term) ||
+            Has(help.Code, term) || Has(help.TitleRu, term) || Has(help.TitleEn, term) ||
             Has(help.ExplanationRu, term) || Has(help.ExplanationEn, term) ||
             Has(help.AdviceRu, term) || Has(help.AdviceEn, term) ||
             Has(finding.Layer, term) || Has(finding.TechnicalMessage, term) ||

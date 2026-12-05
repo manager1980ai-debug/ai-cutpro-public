@@ -387,6 +387,8 @@ def probe_malformed_dxf(executable):
                                    f"line {source_lines.index('SPLINE')}.",
                                    "Repair availability: Automatic repair is not available.")
         diagnostic_language("Справка и отчёт: EN")
+        diagnostic_details_contain("代码：DXF-2004", "处理建议：", "Unsupported entity SPLINE skipped")
+        diagnostic_language("Справка и отчёт: 中文")
         diagnostic_details_contain("Код: DXF-2004", "Как исправить:", "Unsupported entity SPLINE skipped")
         def diagnostic_filter(prefix, show_code, hide_code):
             matches = [b for b in report.descendants(control_type="Button")
@@ -409,7 +411,8 @@ def probe_malformed_dxf(executable):
         full_path = export_dir / "diagnostics_full.txt"
         search_path = export_dir / "diagnostics_search.txt"
         english_path = export_dir / "diagnostics_english.txt"
-        for path in (filtered_path, full_path, search_path, english_path):
+        chinese_path = export_dir / "diagnostics_chinese.txt"
+        for path in (filtered_path, full_path, search_path, english_path, chinese_path):
             path.unlink(missing_ok=True)
 
         def export_report(path, cancel=False):
@@ -486,7 +489,18 @@ def probe_malformed_dxf(executable):
                 or english.split("Technical details (original): ", 1)[-1].strip() != technical):
             raise RuntimeError("Native English report differs from Russian source details or the selected diagnostic")
         diagnostic_language("Справка и отчёт: EN")
+        diagnostic_details_contain("代码：DXF-2004", "技术详情（原文）：" + technical)
+        search_for("不支持此 DXF 实体类型", ["DXF-2004"])
+        export_report(chinese_path)
+        chinese = chinese_path.read_text(encoding="utf-8")
+        if (not all(m in chinese for m in ("不表示可切割", "DXF-2004:", "问题坐标：未知。",
+                                           f"第 {source_lines.index('SPLINE')} 行",
+                                           "技术详情（原文）：" + technical))
+                or any(code + ":" in chinese for code in ("DXF-1003", "DXF-1005", "DXF-2001"))):
+            raise RuntimeError("Chinese report altered diagnostic selection or technical details")
+        diagnostic_language("Справка и отчёт: 中文")
         diagnostic_details_contain("Код: DXF-2004", "Доступность ремонта:")
+        print("GUI DXF Chinese diagnostic help PASS: selection, native UTF-8 export and original details")
         print("GUI DXF bilingual diagnostic help PASS: language switch, selection preserved, native filtered export")
         search_for("no matching diagnostic 9000", [])
         search.iface_value.SetValue("")

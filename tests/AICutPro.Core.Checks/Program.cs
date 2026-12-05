@@ -854,10 +854,18 @@ Console.WriteLine("DXF repair guidance PASS: current diagnostic options, confirm
 
 // Whole catalog: end-user RU/EN output must contain the local help, not a
 // generic fallback or words read from an arbitrary layer or group value.
+Assert(DxfDiagnosticCatalog.All.Select(x => x.Code).ToHashSet().SetEquals(DxfDiagnosticChinese.Codes),
+       "Every supported DXF diagnostic has a Chinese catalogue entry with no stale codes.");
 foreach (var entry in DxfDiagnosticCatalog.All)
 {
     var finding = new DxfDiagnosticFinding(entry, "UNCLASSIFIED_LOCAL_DETAIL",
         DxfDiagnosticSeverity.Error);
+    var zh = DxfDiagnosticChinese.For(entry.Code);
+    var chinese = DxfDiagnosticChinese.Format([finding], DxfDiagnosticSeverity.Error, zh.Title);
+    Assert(chinese.Contains(entry.Code + ": " + zh.Title) && chinese.Contains("原因：" + zh.Explanation)
+        && chinese.Contains("处理建议：" + zh.Advice) && chinese.Contains("本地报告，不表示可切割。")
+        && chinese.Contains("技术详情（原文）：UNCLASSIFIED_LOCAL_DETAIL"),
+        "Chinese report shares the local filter and preserves the exact technical text: " + entry.Code);
     foreach (var english in new[] { false, true })
     {
         var report = DxfDiagnosticReport.Format([finding], DxfDiagnosticSeverity.Error, entry.Code, english);
@@ -871,6 +879,7 @@ foreach (var entry in DxfDiagnosticCatalog.All)
                "Offline UX exposes exact local catalogue guidance: " + entry.Code);
     }
 }
+Console.WriteLine("DXF Chinese diagnostic catalog PASS: all stable codes, Chinese search and unchanged original detail");
 foreach (var (reason, code) in new[]
 {
     ("Unclassified topology problem.", "GEO-3099"),
