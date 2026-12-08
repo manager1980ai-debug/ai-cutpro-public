@@ -24,6 +24,13 @@ public sealed class CirclePlacementRejectedException(RejectedCirclePlacement pla
     public RejectedCirclePlacement Placement { get; } = placement;
 }
 
+/// <summary>Drawing position of the lower left of the owning contour's exact bounds.</summary>
+public readonly record struct PreviewHoleFrame(PreviewPoint Origin)
+{
+    public PreviewPoint ToLocal(PreviewPoint point) => new(point.X - Origin.X, point.Y - Origin.Y);
+    public PreviewPoint ToDrawing(PreviewPoint point) => new(point.X + Origin.X, point.Y + Origin.Y);
+}
+
 /// <summary>
 /// Edits one explicitly imported DXF CIRCLE representing a nested hole.
 /// Fail-closed on unsupported DXF content, ambiguous circle identity,
@@ -199,6 +206,29 @@ public static class PreviewCircleHoleEditor
                     ? edges[0].Index : null;
             var interiors = verified.Where(h => h.Inside).ToArray();
             return interiors.Length == 1 ? interiors[0].Index : null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Look up the selected hole's verified material owner, not the whole sheet.</summary>
+    public static PreviewHoleFrame? PartFrame(DxfImportResult document, int circleIndex, double toleranceMm = 0.01)
+    {
+        if (document.ReadAudit is { DiagnosticOnly: true } || circleIndex < 0 ||
+            document.Shapes.OfType<DxfCircle>().ElementAtOrDefault(circleIndex) is not { } circle)
+            return null;
+        try
+        {
+            var rings = PreviewDxfExporter.ValidateDocument(document, toleranceMm);
+            var topology = PreviewContourTopology.Analyze(rings, toleranceMm);
+            if (!topology.IsValid ||
+                FindVerifiedHoleRing(rings, topology, circle, toleranceMm) is not int inner ||
+                topology.Rings[inner].ParentIndex is not int owner ||
+                !topology.Rings[owner].IsMaterialBoundary) return null;
+            var bounds = PreviewContourBounds.Measure(rings[owner]);
+            return bounds.IsValid ? new PreviewHoleFrame(new(bounds.MinX, bounds.MinY)) : null;
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {

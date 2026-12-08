@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private int? _selectedPlacement;
     private int? _selectedDxfLine;
     private (DxfImportResult Document, int Index)? _selectedCircularHole;
+    private PreviewHoleFrame? _holeFrame;
 
     private int? ActiveCircularHoleIndex =>
         _selectedCircularHole is { } selected && ReferenceEquals(selected.Document, _dxfPreview)
@@ -139,14 +140,22 @@ public partial class MainWindow : Window
 
     private void UpdatePartCard()
     {
+        if (ActiveCircularHoleIndex is null && _holeFrame is not null)
+        {
+            _holeFrame = null;
+            HoleFrameText.Text = "Центр в координатах чертежа, мм";
+            HoleCenterXBox.Text = HoleCenterYBox.Text = HoleDiameterBox.Text = "";
+        }
         if (_dxfPreview is not null)
         {
             if (ActiveCircularHoleIndex is int holeIndex &&
                 _dxfPreview.Shapes.OfType<DxfCircle>().ElementAtOrDefault(holeIndex) is { } hole)
             {
+                var center = DisplayHoleCenter(hole);
+                var reference = _holeFrame is null ? "на чертеже" : "от метки 0 детали";
                 SelectedPartText.Text = $"Круглое отверстие: Ø {2 * hole.Radius:0.###} мм\n" +
-                    $"Центр на чертеже: X {hole.Center.X:0.###}, Y {hole.Center.Y:0.###} мм\n" +
-                    "Поля слева заполнены. Измените размер или положение и нажмите «Изменить круглое отверстие».";
+                    $"Центр {reference}: X {center.X:0.###}, Y {center.Y:0.###} мм\n" +
+                    "Перетащите отверстие или измените значения слева и нажмите «Изменить круглое отверстие».";
                 return;
             }
             var lines = _dxfPreview.Shapes.OfType<DxfLine>().ToArray();
@@ -378,14 +387,26 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private PreviewPoint DisplayHoleCenter(DxfCircle hole)
+    {
+        var center = new PreviewPoint(hole.Center.X, hole.Center.Y);
+        return _holeFrame?.ToLocal(center) ?? center;
+    }
+
     private void SelectCircularHole(DxfImportResult document, int index)
     {
         var hole = document.Shapes.OfType<DxfCircle>().ElementAt(index);
         _selectedCircularHole = (document, index);
+        _holeFrame = TryParseGeometryTolerance(DxfToleranceBox.Text, out var tolerance)
+            ? PreviewCircleHoleEditor.PartFrame(document, index, tolerance) : null;
+        var center = DisplayHoleCenter(hole);
+        HoleFrameText.Text = _holeFrame is null
+            ? "Центр в координатах чертежа, мм"
+            : "Центр от метки 0 детали, мм: X вправо, Y вверх";
         _selectedDxfLine = null;
         HoleCircleIndexBox.Text = (index + 1).ToString(CultureInfo.InvariantCulture);
-        HoleCenterXBox.Text = hole.Center.X.ToString("G17", CultureInfo.CurrentCulture);
-        HoleCenterYBox.Text = hole.Center.Y.ToString("G17", CultureInfo.CurrentCulture);
+        HoleCenterXBox.Text = center.X.ToString("G17", CultureInfo.CurrentCulture);
+        HoleCenterYBox.Text = center.Y.ToString("G17", CultureInfo.CurrentCulture);
         HoleDiameterBox.Text = (hole.Radius * 2).ToString("G17", CultureInfo.CurrentCulture);
         DxfGeometrySection.IsChecked = true;
         UpdatePartCard();
@@ -556,6 +577,23 @@ public partial class MainWindow : Window
                                 new Point2(curvedSample.Points[i].X, curvedSample.Points[i].Y));
                     break;
             }
+        }
+        if (ActiveCircularHoleIndex is not null && _holeFrame is { } frame)
+        {
+            var anchor = new Point(X(frame.Origin.X), Y(frame.Origin.Y));
+            var color = Brush.Parse("#FFD36B");
+            var cross = new Ellipse
+            {
+                Width = 8, Height = 8, Stroke = color, StrokeThickness = 2,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(cross, anchor.X - 4);
+            Canvas.SetTop(cross, anchor.Y - 4);
+            SheetCanvas.Children.Add(cross);
+            var label = new TextBlock { Text = "0 детали", Foreground = color, IsHitTestVisible = false };
+            Canvas.SetLeft(label, anchor.X + 8);
+            Canvas.SetTop(label, anchor.Y - 18);
+            SheetCanvas.Children.Add(label);
         }
         if (_diagnosticLineHighlight is { } highlighted &&
             ReferenceEquals(highlighted.Document, _dxfPreview))
@@ -2679,8 +2717,8 @@ public partial class MainWindow : Window
                 !Coordinate(HoleCenterYBox.Text, out var cy) ||
                 !Coordinate(HoleDiameterBox.Text, out var diameter))
                 throw new FormatException("Неверные координаты или диаметр отверстия.");
-            var updated = PreviewCircleHoleEditor.AddHole(
-                _dxfPreview, new PreviewPoint(cx,cy), diameter, toleranceMm);
+            var center = ToDrawingHoleCenter(new(cx, cy), toleranceMm);
+            var updated = PreviewCircleHoleEditor.AddHole(_dxfPreview, center, diameter, toleranceMm);
             // The verified result remains a document with an explicit CIRCLE,
             // allowing subsequent numeric edits and undo/redo.
             if (!await CommitDxfPreview(updated)) return;
@@ -2740,6 +2778,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private PreviewPoint ToDrawingHoleCenter(PreviewPoint center, double toleranceMm, int? editIndex = null)
+    {
+        if (_holeFrame is not { } frame) return center;
+        if (_dxfPreview is null || ActiveCircularHoleIndex is not int current ||
+            (editIndex is int index && index != current) ||
+            PreviewCircleHoleEditor.PartFrame(_dxfPreview, current, toleranceMm) != frame)
+            throw new FormatException("Точка отсчёта изменилась. Выберите отверстие на чертеже заново.");
+        return frame.ToDrawing(center);
+    }
+
     private async void EditCircleHoleClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -2758,8 +2806,10 @@ public partial class MainWindow : Window
                 !Coordinate(HoleCenterYBox.Text, out var cy) ||
                 !Coordinate(HoleDiameterBox.Text, out var diameter))
                 throw new FormatException("Неверные координаты или диаметр отверстия.");
-            await ApplyCircleHoleEdit(_dxfPreview, circleNumber - 1, new PreviewPoint(cx, cy),
-                diameter, preserveView: false);
+            if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
+                throw new FormatException("Некорректный допуск DXF.");
+            var center = ToDrawingHoleCenter(new(cx, cy), toleranceMm, circleNumber - 1);
+            await ApplyCircleHoleEdit(_dxfPreview, circleNumber - 1, center, diameter, preserveView: false);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {

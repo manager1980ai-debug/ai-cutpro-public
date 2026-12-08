@@ -232,9 +232,10 @@
                 <TextBox x:Name="HoleCircleIndexBox" Text="1" AutomationProperties.Name="Номер отверстия"/>
                 <TextBlock Text="Диаметр, мм" Foreground="#E8F4FF"/>
                 <TextBox x:Name="HoleDiameterBox" Text="20" AutomationProperties.AutomationId="HoleDiameterBox" AutomationProperties.Name="Диаметр, мм"/>
-                <TextBlock Text="Центр X в координатах чертежа, мм" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBlock x:Name="HoleFrameText" Text="Центр в координатах чертежа, мм" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBlock Text="X (вправо)" Foreground="#E8F4FF"/>
                 <TextBox x:Name="HoleCenterXBox" AutomationProperties.AutomationId="HoleCenterXBox" Text="100" AutomationProperties.Name="Центр X, мм"/>
-                <TextBlock Text="Центр Y в координатах чертежа, мм" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBlock Text="Y (вверх)" Foreground="#E8F4FF" TextWrapping="Wrap"/>
                 <TextBox x:Name="HoleCenterYBox" AutomationProperties.AutomationId="HoleCenterYBox" Text="50" AutomationProperties.Name="Центр Y, мм"/>
                 <Button Content="Изменить круглое отверстие (предпросмотр)" Click="EditCircleHoleClicked"/>
                 <Button Content="Изменить диаметр окружности из ARC (предпросмотр)" Click="EditArcCircleDiameterClicked"/>

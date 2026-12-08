@@ -3910,6 +3910,27 @@ Assert(PreviewCircleHoleEditor.PickHole(twoCircleDoc, new Point2(75,50), 2, 0.1)
 Assert(PreviewCircleHoleEditor.PickHole(Document(circleHole), new Point2(100,50), 2, 0.1) is null,
        "A circular material boundary is not an editable hole");
 
+DxfShape PartBox(double x, double y) => new DxfPolyline("OUTER",
+    [new(x, y), new(x + 150, y), new(x + 150, y + 100), new(x, y + 100)], true);
+var localHoleDoc = Document(PartBox(-200, -100), PartBox(300, 200),
+    new DxfCircle("HOLE", new(340, 230), 4), new DxfCircle("HOLE", new(410, 260), 6));
+var partFrame = PreviewCircleHoleEditor.PartFrame(localHoleDoc, 0)
+    ?? throw new Exception("Missing verified origin of the selected hole's part");
+Assert(partFrame.Origin == new PreviewPoint(300, 200) &&
+       partFrame.ToLocal(new(340, 230)) == new PreviewPoint(40, 30) &&
+       PreviewCircleHoleEditor.PartFrame(localHoleDoc, 2) is null,
+       "The hole frame is measured from its own part, not the drawing bounds");
+var localEdited = PreviewCircleHoleEditor.SetHole(localHoleDoc, 0, partFrame.ToDrawing(new(45, 35)), 10);
+var localEditedPaths = PreviewDxfExporter.ValidateDocument(localEdited);
+var localReopened = PreviewDxfRoundTripVerifier.Verify(localEditedPaths,
+    PreviewDxfExporter.Export(localEditedPaths), 0.01);
+Assert(localReopened.SelectMany(path => path.Segments).OfType<PreviewArc>()
+           .Count(arc => arc.Center == new PreviewPoint(345, 235) && arc.RadiusMm == 5) == 4 &&
+       ((DxfCircle)localEdited.Shapes[3]).Center == new Point2(410, 260) &&
+       ((DxfCircle)localHoleDoc.Shapes[2]).Center == new Point2(340, 230),
+       "Part-relative move exports the correct drawing coordinates without changing the neighbor or source");
+Console.WriteLine("DXF part-relative hole frame PASS: distinct owner, precise offset, separate round trip");
+
 var secondMoved = PreviewCircleHoleEditor.SetHole(
     twoCircleDoc,1,new PreviewPoint(115,50),20);
 Assert(((DxfCircle)secondMoved.Shapes[1]).Center.X==50 &&

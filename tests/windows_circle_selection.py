@@ -21,9 +21,9 @@ def make_fixture(path):
             (9, "$INSUNITS"), (70, 4), (0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES")]
     for kind, (x, y), other in sizes:
         tags.extend([(0, kind), (8, "OUTLINE" if kind == "LINE" else "HOLES"),
-                     (10, x), (20, y), (30, 0)])
+                     (10, x + 300), (20, y + 200), (30, 0)])
         if kind == "LINE":
-            tags.extend([(11, other[0]), (21, other[1]), (31, 0)])
+            tags.extend([(11, other[0] + 300), (21, other[1] + 200), (31, 0)])
         else:
             tags.append((40, other))
     tags.extend([(0, "ENDSEC"), (0, "EOF")])
@@ -119,6 +119,7 @@ def test(executable, source, original):
         status("Аналитическая вложенность: 3 контур(ов)")
         pick(145, 40)
         status("Круглое отверстие: Ø 24 мм")
+        status("Центр от метки 0 детали, мм")
         wait(lambda: values() == (145, 40, 24), "second hole values")
         field("HoleDiameterBox").iface_value.SetValue("30")
         field("HoleCenterXBox").iface_value.SetValue("150")
