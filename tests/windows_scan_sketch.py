@@ -8,6 +8,7 @@ import time
 
 from PIL import Image, ImageDraw
 from pywinauto import Desktop
+import win32clipboard
 from windows_sidebar import by_id, wait_main
 
 
@@ -52,9 +53,12 @@ def check(executable, source):
                 if (title not in ("Выбрать скан или фото эскиза", "Open", "Открыть")
                         and candidate.element_info.class_name != "#32770"):
                     continue
-                for field in candidate.descendants(control_type="Edit"):
-                    if field.element_info.automation_id in ("1148", "1001") and field.is_visible() and field.is_enabled():
-                        return field
+                edits = [field for field in candidate.descendants(control_type="Edit")
+                         if field.is_visible() and field.is_enabled()]
+                for identity in ("1148", "1001"):
+                    for field in edits:
+                        if field.element_info.automation_id == identity:
+                            return field
             return None
 
         try:
@@ -64,13 +68,26 @@ def check(executable, source):
             observed = [(w.window_text(), w.element_info.class_name) for w in
                         desktop.windows(process=proc.pid) + main.descendants(control_type="Window")]
             raise RuntimeError(f"{err}; windows={observed!r}; status={labels[-12:]!r}") from err
-        file_name.set_focus()
-        file_name.type_keys("^a", set_foreground=True)
-        file_name.type_keys(str(source), with_spaces=True, pause=0.01, set_foreground=True)
-        if file_name.iface_value.CurrentValue != str(source):
-            raise RuntimeError("The native picker did not get the exact scan filename")
+        # Windows runners may use DOS-style temporary paths (e.g. RUNNER~1).
+        # SendKeys treats characters such as ~ and braces as special keys.
+        # Paste actual Unicode text into the synthetic test's own picker.
+        file_name.click_input()
+        win32clipboard.OpenClipboard()
+        try:
+            win32clipboard.EmptyClipboard()
+            win32clipboard.SetClipboardText(str(source), win32clipboard.CF_UNICODETEXT)
+        finally:
+            win32clipboard.CloseClipboard()
+        file_name.type_keys("^a^v", set_foreground=True, pause=0.15)
+        try:
+            wait(lambda: file_name.iface_value.CurrentValue == str(source), "exact scan filename")
+        except RuntimeError as err:
+            raise RuntimeError(f"{err}: expected {str(source)!r}, "
+                               f"observed {file_name.iface_value.CurrentValue!r}") from err
         file_name.type_keys("{ENTER}", set_foreground=True)
         review = wait(lambda: window("AI CutPro | Размеры со скана"), "scan size review")
+        wait(lambda: any(t.window_text() == source.name
+                         for t in review.descendants(control_type="Text")), "the selected scan name")
         apply(review, "ScanBuildDrawing")
         wait(lambda: "Сначала сверьте" in control(review, "ScanValidationMessage").window_text(),
              "explicit confirmation refusal")
