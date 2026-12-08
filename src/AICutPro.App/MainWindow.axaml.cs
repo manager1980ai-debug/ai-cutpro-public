@@ -40,6 +40,11 @@ public partial class MainWindow : Window
     private IReadOnlyList<DxfDiagnosticFinding> _dxfDiagnostics = [];
     private int? _selectedPlacement;
     private int? _selectedDxfLine;
+    private (DxfImportResult Document, int Index)? _selectedCircularHole;
+
+    private int? ActiveCircularHoleIndex =>
+        _selectedCircularHole is { } selected && ReferenceEquals(selected.Document, _dxfPreview)
+            ? selected.Index : null;
     private (DxfImportResult Document, DxfLine Line)? _diagnosticLineHighlight;
     private (DxfImportResult Document, IReadOnlyList<DxfDiagnosticFinding> Report, Point2 Point)? _diagnosticCrossingHighlight;
     private double _zoom = 1;
@@ -125,6 +130,14 @@ public partial class MainWindow : Window
     {
         if (_dxfPreview is not null)
         {
+            if (ActiveCircularHoleIndex is int holeIndex &&
+                _dxfPreview.Shapes.OfType<DxfCircle>().ElementAtOrDefault(holeIndex) is { } hole)
+            {
+                SelectedPartText.Text = $"Круглое отверстие: Ø {2 * hole.Radius:0.###} мм\n" +
+                    $"Центр на чертеже: X {hole.Center.X:0.###}, Y {hole.Center.Y:0.###} мм\n" +
+                    "Поля слева заполнены. Измените размер или положение и нажмите «Изменить круглое отверстие».";
+                return;
+            }
             var lines = _dxfPreview.Shapes.OfType<DxfLine>().ToArray();
             if (_selectedDxfLine is int lineIndex && lineIndex >= 0 && lineIndex < lines.Length)
             {
@@ -136,7 +149,7 @@ public partial class MainWindow : Window
             }
             else
                 SelectedPartText.Text = "DXF: щёлкните по прямой LINE, чтобы выбрать её. " +
-                    "Редактор прочих CAD-сущностей пока не реализован.";
+                    "Чтобы выбрать круглое отверстие, щёлкните по его границе или внутри.";
             return;
         }
         if (_selectedPlacement is not int index || index < 0 || index >= _result.Placements.Count)
@@ -301,8 +314,20 @@ public partial class MainWindow : Window
             if (!double.IsFinite(_viewScale) || _viewScale <= 0) return;
             var modelX = (canvasPoint.X - _viewOx) / _viewScale;
             var modelY = (canvasPoint.Y - _viewOy) / (_viewInvertsY ? -_viewScale : _viewScale);
+            var modelPoint = new Point2(modelX, modelY);
+            if (TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm) &&
+                PreviewCircleHoleEditor.PickHole(_dxfPreview, modelPoint,
+                    5.0 / _viewScale, 1.0 / _viewScale, toleranceMm) is int holeIndex)
+            {
+                SelectCircularHole(_dxfPreview, holeIndex);
+                StatusText.Text = "Отверстие выбрано. Чертёж не изменён.";
+                RenderSheet();
+                e.Handled = true;
+                return;
+            }
+            _selectedCircularHole = null;
             _selectedDxfLine = DxfLinePicker.Pick(
-                lines, new Point2(modelX, modelY), 7.0 / _viewScale,
+                lines, modelPoint, 7.0 / _viewScale,
                 ambiguityToleranceMm: 1.0 / _viewScale);
             UpdatePartCard();
             StatusText.Text = _selectedDxfLine is int hit
@@ -327,6 +352,19 @@ public partial class MainWindow : Window
         UpdatePartCard();
         RenderSheet();
         e.Handled = true;
+    }
+
+    private void SelectCircularHole(DxfImportResult document, int index)
+    {
+        var hole = document.Shapes.OfType<DxfCircle>().ElementAt(index);
+        _selectedCircularHole = (document, index);
+        _selectedDxfLine = null;
+        HoleCircleIndexBox.Text = (index + 1).ToString(CultureInfo.InvariantCulture);
+        HoleCenterXBox.Text = hole.Center.X.ToString("G17", CultureInfo.CurrentCulture);
+        HoleCenterYBox.Text = hole.Center.Y.ToString("G17", CultureInfo.CurrentCulture);
+        HoleDiameterBox.Text = (hole.Radius * 2).ToString("G17", CultureInfo.CurrentCulture);
+        DxfGeometrySection.IsChecked = true;
+        UpdatePartCard();
     }
 
     private void CanvasPointerMoved(object? sender, PointerEventArgs e)
@@ -396,6 +434,7 @@ public partial class MainWindow : Window
             });
         }
         var currentLineIndex = 0;
+        var currentCircleIndex = 0;
         foreach (var shape in _dxfPreview.Shapes)
         {
             switch (shape)
@@ -409,11 +448,13 @@ public partial class MainWindow : Window
                     for (var i = 1; i < arcPoints.Count; i++) AddLine(arcPoints[i-1], arcPoints[i]);
                     break;
                 case DxfCircle circle:
+                    var selectedHole = ActiveCircularHoleIndex == currentCircleIndex++;
                     var ellipse = new Ellipse
                     {
                         Width = 2 * circle.Radius * scale,
                         Height = 2 * circle.Radius * scale,
-                        Stroke = stroke, StrokeThickness = 1.6
+                        Stroke = selectedHole ? Brush.Parse("#FFD36B") : stroke,
+                        StrokeThickness = selectedHole ? 4 : 1.6
                     };
                     Canvas.SetLeft(ellipse, X(circle.Center.X - circle.Radius));
                     Canvas.SetTop(ellipse, Y(circle.Center.Y + circle.Radius));
@@ -2647,7 +2688,10 @@ public partial class MainWindow : Window
 
             // Preserve the actual CIRCLE entity for subsequent edits. Mutate the
             // preview only after all topology and serialization checks succeed.
+            var keepSelection = ActiveCircularHoleIndex == circleNumber - 1;
             if (!await CommitDxfPreview(updated)) return;
+            if (keepSelection && _dxfPreview is { } edited)
+                SelectCircularHole(edited, circleNumber - 1);
             ResetView();
             UpdatePartCard();
             UpdateHoleSummary();

@@ -3901,6 +3901,15 @@ Assert(((DxfCircle)shiftedHole.Shapes[1]).Center.X==120 &&
 var twoCircleDoc = Document(rectangle,
     new DxfCircle("HOLE",new Point2(50,50),10),
     new DxfCircle("HOLE",new Point2(100,50),10));
+Assert(PreviewCircleHoleEditor.PickHole(twoCircleDoc, new Point2(100,50), 2, 0.1) == 1 &&
+       PreviewCircleHoleEditor.PickHole(twoCircleDoc, new Point2(109.8,50), 2, 0.1) == 1,
+       "Click inside or near the boundary selects the correct explicit hole");
+Assert(PreviewCircleHoleEditor.PickHole(twoCircleDoc, new Point2(75,50), 2, 0.1) is null &&
+       PreviewCircleHoleEditor.PickHole(twoCircleDoc, new Point2(75,50), 16, 0.1) is null,
+       "Blank and ambiguous clicks never select a hole");
+Assert(PreviewCircleHoleEditor.PickHole(Document(circleHole), new Point2(100,50), 2, 0.1) is null,
+       "A circular material boundary is not an editable hole");
+
 var secondMoved = PreviewCircleHoleEditor.SetHole(
     twoCircleDoc,1,new PreviewPoint(115,50),20);
 Assert(((DxfCircle)secondMoved.Shapes[1]).Center.X==50 &&

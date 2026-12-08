@@ -226,11 +226,16 @@
                 <TextBlock Text="Начало прямого ребра остаётся на месте; конец смещается по его направлению. Проверяются все отверстия и пересечения." Foreground="#9CB3C9" TextWrapping="Wrap"/>
                 <TextBlock Text="Вставка: номер вершины обозначает начало прямого ребра, X/Y задают точку на ребре. Удаление: X/Y не используются. Нумерация начинается с 1." Foreground="#9CB3C9" TextWrapping="Wrap"/>
                 <TextBlock Text="Только замкнутые прямолинейные контуры. Все изменения проверяются; дуговые вершины пока нельзя редактировать." Foreground="#9CB3C9" TextWrapping="Wrap"/>
-                <TextBlock Text="Редактирование круглого отверстия CIRCLE" Foreground="#E8F4FF" TextWrapping="Wrap" FontWeight="Bold"/>
-                <TextBox x:Name="HoleCircleIndexBox" Text="1" Watermark="Номер CIRCLE, начиная с 1"/>
-                <TextBox x:Name="HoleCenterXBox" AutomationProperties.AutomationId="HoleCenterXBox" Text="100" Watermark="Центр X, мм"/>
-                <TextBox x:Name="HoleCenterYBox" Text="50" Watermark="Центр Y, мм"/>
-                <TextBox x:Name="HoleDiameterBox" Text="20" Watermark="Диаметр, мм"/>
+                <TextBlock Text="Круглые отверстия" Foreground="#E8F4FF" TextWrapping="Wrap" FontWeight="Bold"/>
+                <TextBlock Text="Выберите отверстие на чертеже. Поля заполнятся его текущими размерами." Foreground="#9CB3C9" TextWrapping="Wrap"/>
+                <TextBlock Text="Номер отверстия (для ручного выбора)" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBox x:Name="HoleCircleIndexBox" Text="1" AutomationProperties.Name="Номер отверстия"/>
+                <TextBlock Text="Диаметр, мм" Foreground="#E8F4FF"/>
+                <TextBox x:Name="HoleDiameterBox" Text="20" AutomationProperties.AutomationId="HoleDiameterBox" AutomationProperties.Name="Диаметр, мм"/>
+                <TextBlock Text="Центр X в координатах чертежа, мм" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBox x:Name="HoleCenterXBox" AutomationProperties.AutomationId="HoleCenterXBox" Text="100" AutomationProperties.Name="Центр X, мм"/>
+                <TextBlock Text="Центр Y в координатах чертежа, мм" Foreground="#E8F4FF" TextWrapping="Wrap"/>
+                <TextBox x:Name="HoleCenterYBox" AutomationProperties.AutomationId="HoleCenterYBox" Text="50" AutomationProperties.Name="Центр Y, мм"/>
                 <Button Content="Изменить круглое отверстие (предпросмотр)" Click="EditCircleHoleClicked"/>
                 <Button Content="Изменить диаметр окружности из ARC (предпросмотр)" Click="EditArcCircleDiameterClicked"/>
                 <TextBlock Text="Выберите номер контура выше и укажите диаметр. Работает только с полной окружностью из четырёх дуг ARC по 90°, не с произвольной дугой." Foreground="#9CB3C9" TextWrapping="Wrap"/>

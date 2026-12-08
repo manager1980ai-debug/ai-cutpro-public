@@ -143,6 +143,10 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 2
         run: python -u tests/windows_gui_smoke.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe dist/gui-sidebar.png --sidebar-layout
+      - name: Windows native drawing click selects and edits the correct circular hole
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        run: python -u tests/windows_circle_selection.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe
       - name: Windows native standalone Open and analytic area of Framedeck J2 R14
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2

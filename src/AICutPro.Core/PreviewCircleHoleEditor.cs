@@ -106,17 +106,8 @@ public static class PreviewCircleHoleEditor
         if (circleIndex < 0 || circleIndex >= circles.Length)
             throw new FormatException("Invalid DXF CIRCLE index.");
         var originalCircle = circles[circleIndex];
-        int? ringIndex = null;
-        for (int i = 0; i < originalRings.Count; i++)
-        {
-            if (!CircleRing(originalRings[i], originalCircle, toleranceMm))
-                continue;
-            if (ringIndex is not null)
-                throw new FormatException("Ambiguous source circle ring.");
-            ringIndex = i;
-        }
-        if (ringIndex is null || before.Rings[ringIndex.Value].ParentIndex is null ||
-            before.Rings[ringIndex.Value].IsMaterialBoundary)
+        var ringIndex = FindVerifiedHoleRing(originalRings, before, originalCircle, toleranceMm);
+        if (ringIndex is null)
             throw new FormatException("Selected CIRCLE must be a verified inner hole.");
 
         var editedShapes = document.Shapes.ToArray();
@@ -170,6 +161,63 @@ public static class PreviewCircleHoleEditor
         var exported = PreviewDxfExporter.Export(changedRings, toleranceMm);
         PreviewDxfRoundTripVerifier.Verify(changedRings, exported, toleranceMm);
         return editedDocument;
+    }
+
+    /// <summary>Find one selectable, verified CIRCLE hole; never mutates the document.</summary>
+    public static int? PickHole(DxfImportResult document, Point2 point,
+        double edgeToleranceMm, double ambiguityToleranceMm, double topologyToleranceMm = 0.01)
+    {
+        if (document.ReadAudit is { DiagnosticOnly: true } ||
+            !double.IsFinite(point.X) || !double.IsFinite(point.Y) ||
+            !double.IsFinite(edgeToleranceMm) || edgeToleranceMm < 0 ||
+            !double.IsFinite(ambiguityToleranceMm) || ambiguityToleranceMm < 0)
+            return null;
+        var circles = document.Shapes.OfType<DxfCircle>().ToArray();
+        var hits = new List<(int Index, double EdgeDistance, bool Inside)>();
+        for (var i = 0; i < circles.Length; ++i)
+        {
+            var c = circles[i];
+            var dx = point.X - c.Center.X;
+            var dy = point.Y - c.Center.Y;
+            var distance = Math.Sqrt(dx * dx + dy * dy);
+            var edge = Math.Abs(distance - c.Radius);
+            if (c.Radius > 0 && (distance < c.Radius || edge <= edgeToleranceMm))
+                hits.Add((i, edge, distance < c.Radius));
+        }
+        if (hits.Count == 0) return null;
+        try
+        {
+            var rings = PreviewDxfExporter.ValidateDocument(document, topologyToleranceMm);
+            var topology = PreviewContourTopology.Analyze(rings, topologyToleranceMm);
+            if (!topology.IsValid) return null;
+            var verified = hits.Where(h => FindVerifiedHoleRing(
+                rings, topology, circles[h.Index], topologyToleranceMm) is not null).ToArray();
+            var edges = verified.Where(h => h.EdgeDistance <= edgeToleranceMm)
+                .OrderBy(h => h.EdgeDistance).ToArray();
+            if (edges.Length > 0)
+                return edges.Length == 1 || edges[1].EdgeDistance - edges[0].EdgeDistance > ambiguityToleranceMm
+                    ? edges[0].Index : null;
+            var interiors = verified.Where(h => h.Inside).ToArray();
+            return interiors.Length == 1 ? interiors[0].Index : null;
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private static int? FindVerifiedHoleRing(IReadOnlyList<PreviewPath> rings,
+        PreviewTopologyResult topology, DxfCircle circle, double toleranceMm)
+    {
+        int? hit = null;
+        for (var i = 0; i < rings.Count; ++i)
+        {
+            if (!CircleRing(rings[i], circle, toleranceMm)) continue;
+            if (hit is not null) return null;
+            hit = i;
+        }
+        return hit is int index && topology.Rings[index].ParentIndex is not null &&
+            !topology.Rings[index].IsMaterialBoundary ? hit : null;
     }
 
     private static bool CircleRing(PreviewPath path, DxfCircle circle, double tolerance)
