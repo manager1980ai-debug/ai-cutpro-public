@@ -100,6 +100,24 @@ def verify_layout(executable):
                 if b.is_visible() and b.rectangle().height() > b.rectangle().width() > 0]
         if len(bars) != 1 or rect.right >= bars[0].left:
             raise RuntimeError(f"Left scrollbar over content: field={rect}; scrollbar={bars}")
+        def control(identity):
+            for _ in range(25):
+                current = by_id(window, identity)
+                if current is not None:
+                    return current
+                time.sleep(0.2)
+            raise RuntimeError(f"Cannot find {identity}")
+
+        apply_table = next(b for b in window.descendants(control_type="Button")
+                           if b.window_text() == "Применить размеры")
+        control("TableWidthBox").iface_value.SetValue("3000")
+        control("TableHeightBox").iface_value.SetValue("1500")
+        apply_table.iface_invoke.Invoke()
+        if (control("WorkspaceRulerXEnd").window_text() != "300" or
+                control("WorkspaceRulerYEnd").window_text() != "150" or
+                control("WorkspaceRulerUnits").window_text() != "X / Y, см"):
+            raise RuntimeError("The 3000 × 1500 mm table did not display 300 × 150 cm")
+        print("GUI workspace rulers PASS: the top and left rulers show 300 × 150 cm")
         print("GUI sidebar PASS: compact defaults, separate status footer at both sizes, "
               "advanced drawer opens, scrollbar outside editable content")
     finally:

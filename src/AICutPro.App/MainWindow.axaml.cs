@@ -223,15 +223,16 @@ public partial class MainWindow : Window
             + "\nЭто сводка всех CIRCLE в DXF, классификация отверстий требует проверки.";
     }
 
-    private void SetView(double minX, double minY, double maxX, double maxY, bool invertY)
+    private void SetView(double minX, double minY, double maxX, double maxY, bool invertY,
+        double insetX = 14, double insetY = 14)
     {
         var width = Math.Max(1, maxX - minX);
         var height = Math.Max(1, maxY - minY);
-        var fit = Math.Min(Math.Max(1, SheetCanvas.Bounds.Width - 28) / width,
-                           Math.Max(1, SheetCanvas.Bounds.Height - 28) / height);
+        var fit = Math.Min(Math.Max(1, SheetCanvas.Bounds.Width - insetX - 14) / width,
+                           Math.Max(1, SheetCanvas.Bounds.Height - insetY - 14) / height);
         _viewScale = fit * _zoom;
-        _viewOx = 14 - minX * _viewScale + _panX;
-        _viewOy = 14 + (invertY ? maxY : -minY) * _viewScale + _panY;
+        _viewOx = insetX - minX * _viewScale + _panX;
+        _viewOy = insetY + (invertY ? maxY : -minY) * _viewScale + _panY;
         _viewInvertsY = invertY;
         _viewMaxY = maxY;
     }
@@ -249,7 +250,8 @@ public partial class MainWindow : Window
         if (SheetCanvas.Bounds.Width < 40 || SheetCanvas.Bounds.Height < 40) return;
         SheetCanvas.Children.Clear();
         if (_dxfPreview is not null) { RenderDxf(); return; }
-        SetView(0, 0, _workspace.Table.WidthMm, _workspace.Table.HeightMm, false);
+        SetView(0, 0, _workspace.Table.WidthMm, _workspace.Table.HeightMm, false,
+            TableRulerLeft + 14, TableRulerTop + 14);
         var table = new Rectangle
         {
             Width = _workspace.Table.WidthMm * _viewScale,
@@ -311,6 +313,7 @@ public partial class MainWindow : Window
             Canvas.SetTop(rect, ScreenY(item.Ymm));
             SheetCanvas.Children.Add(rect);
         }
+        RenderWorkspaceRulers();
     }
 
     private void ResetView()
@@ -334,8 +337,10 @@ public partial class MainWindow : Window
         var newZoom = Math.Clamp(_zoom * factor, 0.2, 40);
         if (Math.Abs(newZoom - _zoom) < 1e-9) return;
         var ratio = newZoom / _zoom;
-        _panX = (pointer.X - 14) * (1 - ratio) + _panX * ratio;
-        _panY = (pointer.Y - 14) * (1 - ratio) + _panY * ratio;
+        var insetX = _dxfPreview is null ? TableRulerLeft + 14 : 14;
+        var insetY = _dxfPreview is null ? TableRulerTop + 14 : 14;
+        _panX = (pointer.X - insetX) * (1 - ratio) + _panX * ratio;
+        _panY = (pointer.Y - insetY) * (1 - ratio) + _panY * ratio;
         _zoom = newZoom;
         RenderSheet();
         e.Handled = true;

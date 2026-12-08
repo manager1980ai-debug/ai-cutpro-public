@@ -8,6 +8,7 @@ static void Assert(bool condition, string message)
 
 ConfirmedScanPlateChecks.Run();
 PreviewPartInspectionChecks.Run();
+WorkspaceRulerChecks.Run();
 
 // Canvas hit test for DXF LINE selection: nearest valid segment wins,
 // ambiguous/invalid or distant clicks must not silently select a cutting line.
