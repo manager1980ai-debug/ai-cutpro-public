@@ -1,4 +1,5 @@
 """Drive a real mouse click on an off-line DXF, not the legacy circle index."""
+import ctypes
 import pathlib
 import subprocess
 import sys
@@ -36,7 +37,7 @@ def test(executable, source, original):
     try:
         window = wait_main(proc)
         Desktop(backend="win32").window(handle=window.handle).move_window(
-            x=0, y=0, width=1100, height=740, repaint=True)
+            x=0, y=0, width=1000, height=690, repaint=True)
         window.set_focus()
 
         def wait(action, label):
@@ -60,31 +61,42 @@ def test(executable, source, original):
             return tuple(float(field(name).iface_value.CurrentValue.replace(",", "."))
                          for name in ("HoleCenterXBox", "HoleCenterYBox", "HoleDiameterBox"))
 
-        def bounds():
-            # The DXF outline is drawn with this stroke. No pixel coordinates
-            # depend on screen resolution, platform scaling or sidebar width.
+        def canvas():
+            # Locate the large solid drawing surface, not thin anti-aliased
+            # outline strokes. It is the only panel with this background.
+            surface = (11, 30, 49)
             rgb = window.capture_as_image().convert("RGB")
-            pixels = [(i % rgb.width, i // rgb.width)
-                      for i, (r, g, b) in enumerate(rgb.getdata())
-                      if 109 <= r <= 120 and 200 <= g <= 214 and b >= 245]
-            if len(pixels) < 250:
+            rows = [0] * rgb.height
+            cols = [0] * rgb.width
+            pixels = rgb.get_flattened_data() if hasattr(rgb, "get_flattened_data") else rgb.getdata()
+            for i, pixel in enumerate(pixels):
+                if pixel == surface:
+                    y, x = divmod(i, rgb.width)
+                    rows[y] += 1
+                    cols[x] += 1
+            if max(rows, default=0) < 150 or max(cols, default=0) < 100:
                 return None
-            # Look only inside the canvas strip, excluding both side panels.
-            pixels = [(x, y) for x, y in pixels if rgb.width * 0.245 < x < rgb.width * 0.765]
-            if len(pixels) < 250:
+            xs = [i for i, n in enumerate(cols) if n >= max(cols) * 0.8]
+            ys = [i for i, n in enumerate(rows) if n >= max(rows) * 0.8]
+            if len(xs) < 150 or len(ys) < 100:
                 return None
-            xs, ys = zip(*pixels)
-            left, right, top, bottom = min(xs), max(xs), min(ys), max(ys)
-            width, height = right - left, bottom - top
-            if width < 150 or height < 75 or not 1.94 < width / height < 2.06:
+            width, height = xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
+            if len(xs) < width * 0.9 or len(ys) < height * 0.9:
                 return None
             rect = window.rectangle()
-            return rect.left + left, rect.top + top, width, height
+            return rect.left + xs[0], rect.top + ys[0], width, height
 
         def pick(x, y):
-            left, top, width, height = wait(bounds, "visible 200 x 100 DXF outline")
-            mouse.click(coords=(round(left + width * x / 200),
-                                round(top + height * (1 - y / 100))))
+            left, top, width, height = wait(canvas, "visible DXF drawing surface")
+            dpi = ctypes.windll.user32.GetDpiForWindow(ctypes.c_void_p(window.handle))
+            if not dpi:
+                raise RuntimeError("Could not read the DXF window DPI")
+            inset = 14 * dpi / 96
+            scale = min((width - 2 * inset) / 200, (height - 2 * inset) / 100)
+            px, py = round(left + inset + x * scale), round(top + inset + (100 - y) * scale)
+            print(f"Native click: viewport ({left}, {top}, {width}, {height}), "
+                  f"DPI {dpi}; drawing ({x}, {y}) -> screen ({px}, {py})", flush=True)
+            mouse.click(coords=(px, py))
 
         def button(text):
             return wait(lambda: next((b for b in window.descendants(control_type="Button")
