@@ -82,6 +82,7 @@ public partial class MainWindow : Window
         SheetCanvas.PointerCaptureLost += (_, e) =>
         {
             if (_holeDrag?.Pointer == e.Pointer) ClearHoleDrag();
+            if (_sheetDrag?.Pointer == e.Pointer) CancelSheetDrag();
             _panning = false;
         };
         UpdateSummary();
@@ -269,35 +270,38 @@ public partial class MainWindow : Window
             Stroke = Brush.Parse("#2EA5FF"), StrokeThickness = 2,
             Fill = Brush.Parse("#1D344D")
         };
-        Canvas.SetLeft(sheet, ScreenX(0));
-        Canvas.SetTop(sheet, ScreenY(0));
+        Canvas.SetLeft(sheet, SheetX(0));
+        Canvas.SetTop(sheet, SheetY(0));
         SheetCanvas.Children.Add(sheet);
-        foreach (var checkpoint in _virtualMachine.Checkpoints)
+        if (_sheetDrag is null && _sheetOffset == default)
         {
-            var px = ScreenX(checkpoint.Position.X);
-            var py = ScreenY(checkpoint.Position.Y);
-            SheetCanvas.Children.Add(new Line
+            foreach (var checkpoint in _virtualMachine.Checkpoints)
             {
-                StartPoint = new Avalonia.Point(px - 5, py),
-                EndPoint = new Avalonia.Point(px + 5, py),
-                Stroke = Brush.Parse("#FFD36B"), StrokeThickness = 2
-            });
-            SheetCanvas.Children.Add(new Line
+                var px = ScreenX(checkpoint.Position.X);
+                var py = ScreenY(checkpoint.Position.Y);
+                SheetCanvas.Children.Add(new Line
+                {
+                    StartPoint = new Avalonia.Point(px - 5, py),
+                    EndPoint = new Avalonia.Point(px + 5, py),
+                    Stroke = Brush.Parse("#FFD36B"), StrokeThickness = 2
+                });
+                SheetCanvas.Children.Add(new Line
+                {
+                    StartPoint = new Avalonia.Point(px, py - 5),
+                    EndPoint = new Avalonia.Point(px, py + 5),
+                    Stroke = Brush.Parse("#FFD36B"), StrokeThickness = 2
+                });
+            }
+            var headPos = _virtualMachine.Head;
+            var headMarker = new Ellipse
             {
-                StartPoint = new Avalonia.Point(px, py - 5),
-                EndPoint = new Avalonia.Point(px, py + 5),
-                Stroke = Brush.Parse("#FFD36B"), StrokeThickness = 2
-            });
+                Width = 10, Height = 10, Stroke = Brush.Parse("#FFFFFF"),
+                StrokeThickness = 2, Fill = Brush.Parse("#F27067")
+            };
+            Canvas.SetLeft(headMarker, ScreenX(headPos.X) - 5);
+            Canvas.SetTop(headMarker, ScreenY(headPos.Y) - 5);
+            SheetCanvas.Children.Add(headMarker);
         }
-        var headPos = _virtualMachine.Head;
-        var headMarker = new Ellipse
-        {
-            Width = 10, Height = 10, Stroke = Brush.Parse("#FFFFFF"),
-            StrokeThickness = 2, Fill = Brush.Parse("#F27067")
-        };
-        Canvas.SetLeft(headMarker, ScreenX(headPos.X) - 5);
-        Canvas.SetTop(headMarker, ScreenY(headPos.Y) - 5);
-        SheetCanvas.Children.Add(headMarker);
         foreach (var (item, index) in _result.Placements.Select((p, i) => (p, i)))
         {
             var selected = _selectedPlacement == index;
@@ -309,8 +313,8 @@ public partial class MainWindow : Window
                 StrokeThickness = selected ? 3 : 1.5,
                 Fill = Brush.Parse(index < _step ? "#42AD89" : "#557A9D")
             };
-            Canvas.SetLeft(rect, ScreenX(item.Xmm));
-            Canvas.SetTop(rect, ScreenY(item.Ymm));
+            Canvas.SetLeft(rect, SheetX(item.Xmm));
+            Canvas.SetTop(rect, SheetY(item.Ymm));
             SheetCanvas.Children.Add(rect);
         }
         RenderWorkspaceRulers();
@@ -327,7 +331,7 @@ public partial class MainWindow : Window
 
     private void CanvasPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
-        if (_holeDrag is not null)
+        if (_holeDrag is not null || _sheetDrag is not null)
         {
             e.Handled = true;
             return;
@@ -348,7 +352,7 @@ public partial class MainWindow : Window
 
     private void CanvasPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_holeDrag is not null) return;
+        if (_holeDrag is not null || _sheetDrag is not null) return;
         var current = e.GetCurrentPoint(SheetCanvas);
         if (current.Properties.IsRightButtonPressed || current.Properties.IsMiddleButtonPressed)
         {
@@ -413,13 +417,14 @@ public partial class MainWindow : Window
         for (var i = _result.Placements.Count - 1; i >= 0; i--)
         {
             var p = _result.Placements[i];
-            if (pt.X >= ScreenX(p.Xmm) && pt.X <= ScreenX(p.Xmm + p.WidthMm) &&
-                pt.Y >= ScreenY(p.Ymm) && pt.Y <= ScreenY(p.Ymm + p.HeightMm))
+            if (pt.X >= SheetX(p.Xmm) && pt.X <= SheetX(p.Xmm + p.WidthMm) &&
+                pt.Y >= SheetY(p.Ymm) && pt.Y <= SheetY(p.Ymm + p.HeightMm))
             {
                 _selectedPlacement = i;
                 break;
             }
         }
+        if (_selectedPlacement is null) BeginSheetDrag(e, pt);
         UpdatePartCard();
         RenderSheet();
         e.Handled = true;
@@ -452,6 +457,14 @@ public partial class MainWindow : Window
 
     private void CanvasPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (_sheetDrag is { } sheetDrag && sheetDrag.Pointer == e.Pointer)
+        {
+            LiveSheetDrag(sheetDrag, e.GetPosition(SheetCanvas));
+            ShowSheetPosition();
+            RenderSheet();
+            e.Handled = true;
+            return;
+        }
         if (_holeDrag is { } drag && drag.Pointer == e.Pointer)
         {
             var position = e.GetPosition(SheetCanvas);
@@ -511,6 +524,19 @@ public partial class MainWindow : Window
 
     private async void CanvasPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_sheetDrag is { } sheetDrag && sheetDrag.Pointer == e.Pointer &&
+            e.InitialPressMouseButton == MouseButton.Left)
+        {
+            LiveSheetDrag(sheetDrag, e.GetPosition(SheetCanvas));
+            _sheetDrag = null;
+            e.Pointer.Capture(null);
+            ShowSheetPosition();
+            if (_sheetOffset != sheetDrag.Initial)
+                StatusText.Text = "Лист перемещён только на экране. Детали на листе не изменились.";
+            RenderSheet();
+            e.Handled = true;
+            return;
+        }
         if (_holeDrag is { } drag && drag.Pointer == e.Pointer)
         {
             if (e.InitialPressMouseButton != MouseButton.Left) return;
@@ -3161,6 +3187,8 @@ public partial class MainWindow : Window
         }
         _project = _project with { Sheet = requested.MaterialSheet, VirtualTable = requested.Table };
         _workspace = requested;
+        _sheetOffset = default;
+        ShowSheetPosition();
         _virtualMachine = VirtualMachine.Create(requested);
         HeadXBox.Text = HeadYBox.Text = HeadZBox.Text = "0";
         _step = 0;
@@ -3240,6 +3268,8 @@ public partial class MainWindow : Window
 
     private void ShowProjectFields(CutProject project)
     {
+        _sheetOffset = default;
+        ShowSheetPosition();
         ProjectNameBox.Text = project.Name;
         ProjectOrderBox.Text = project.OrderNumber ?? "";
         ProjectMaterialBox.Text = project.Material;

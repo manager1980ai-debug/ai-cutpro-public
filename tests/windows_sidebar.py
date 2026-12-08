@@ -118,6 +118,27 @@ def verify_layout(executable):
                 control("WorkspaceRulerUnits").window_text() != "X / Y, см"):
             raise RuntimeError("The 3000 × 1500 mm table did not display 300 × 150 cm")
         print("GUI workspace rulers PASS: the top and left rulers show 300 × 150 cm")
+        control("SheetWidthBox").iface_value.SetValue("2000")
+        apply_table.iface_invoke.Invoke()
+
+        def apply_position(x, y):
+            control("SheetPositionXBox").iface_value.SetValue(x)
+            control("SheetPositionYBox").iface_value.SetValue(y)
+            control("ApplySheetPosition").iface_invoke.Invoke()
+
+        apply_position("125", "0")
+        position = control("SheetPositionLabel")
+        for _ in range(25):
+            if position.window_text() == "Лист: X 125; Y 0 мм":
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError(f"Exact visual sheet position not accepted: {position.window_text()!r}")
+        apply_position("1001", "0")
+        time.sleep(0.35)
+        if position.window_text() != "Лист: X 125; Y 0 мм":
+            raise RuntimeError("Out-of-table move changed the last accepted visual sheet position")
+        print("GUI sheet position PASS: exact offset accepted, out-of-table move refused")
         print("GUI sidebar PASS: compact defaults, separate status footer at both sizes, "
               "advanced drawer opens, scrollbar outside editable content")
     finally:

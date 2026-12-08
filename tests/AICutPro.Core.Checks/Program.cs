@@ -10,6 +10,20 @@ ConfirmedScanPlateChecks.Run();
 PreviewPartInspectionChecks.Run();
 WorkspaceRulerChecks.Run();
 
+var placementWorkspace = new WorkspaceGeometry(new Sheet(3000, 1500), new Sheet(1000, 500));
+Assert(WorkspaceSheetPlacement.TrySet(placementWorkspace, 123.25, 300, out var sheetPosition),
+    "Accept fractional numeric position within virtual table");
+Assert(sheetPosition.Display(6, 8) == new PreviewPoint(129.25, 308) &&
+       sheetPosition.Display(35, 29) == new PreviewPoint(158.25, 329),
+    "One visual origin translates every part equally");
+Assert(sheetPosition.Drag(placementWorkspace, -500, 3000) == new WorkspaceSheetPlacement(0, 1000),
+    "Dragging clamps the whole sheet to the table edge");
+Assert(!WorkspaceSheetPlacement.TrySet(placementWorkspace, 2000.1, 0, out _) &&
+       !WorkspaceSheetPlacement.TrySet(placementWorkspace, 0, -0.01, out _) &&
+       !WorkspaceSheetPlacement.TrySet(placementWorkspace, double.NaN, 0, out _) &&
+       WorkspaceSheetPlacement.TrySet(placementWorkspace, 2000, 1000, out _),
+    "Numeric editing rejects out-of-range values and accepts the exact boundary");
+
 // Canvas hit test for DXF LINE selection: nearest valid segment wins,
 // ambiguous/invalid or distant clicks must not silently select a cutting line.
 var hitLines = new DxfLine[]

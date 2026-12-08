@@ -84,6 +84,14 @@
                 <TextBox x:Name="SheetWidthBox" AutomationProperties.AutomationId="SheetWidthBox" Text="3000" Watermark="Ширина листа"/>
                 <TextBox x:Name="SheetHeightBox" Text="1500" Watermark="Высота листа"/>
                 <Button Content="Применить размеры" Click="ApplyWorkspaceClicked"/>
+                <TextBlock x:Name="SheetPositionLabel" Text="Лист: X 0; Y 0 мм"
+                           AutomationProperties.AutomationId="SheetPositionLabel" Foreground="#E8F4FF"/>
+                <TextBlock Text="Только на экране: зажмите свободное место листа или задайте X вправо и Y вниз от угла стола. Положение не сохраняется."
+                           TextWrapping="Wrap" Foreground="#9CB3C9"/>
+                <TextBox x:Name="SheetPositionXBox" AutomationProperties.AutomationId="SheetPositionXBox" Text="0" Watermark="X вправо, мм"/>
+                <TextBox x:Name="SheetPositionYBox" AutomationProperties.AutomationId="SheetPositionYBox" Text="0" Watermark="Y вниз, мм"/>
+                <Button Content="Переместить лист на экране" AutomationProperties.AutomationId="ApplySheetPosition"
+                        Click="MoveSheetOnTableClicked"/>
                 <Button Content="Новый раскрой" Click="NewLayoutClicked"/>
               </StackPanel>
             </StackPanel>
