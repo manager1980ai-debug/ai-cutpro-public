@@ -27,8 +27,13 @@ def check(executable, source):
         raise RuntimeError(f"Native scan review: missing {label}")
 
     def window(title):
-        return next((w for w in desktop.windows(process=proc.pid, visible_only=True)
-                     if w.window_text() == title), None)
+        # Enumerate owned native HWNDs as well as root UIA elements; modal
+        # Avalonia windows aren't always direct children of the UIA desktop.
+        candidates = desktop.windows(process=proc.pid, visible_only=True)
+        for w in Desktop(backend="win32").windows(process=proc.pid, visible_only=True):
+            if w.window_text() == title:
+                candidates.append(desktop.window(handle=w.handle).wrapper_object())
+        return next((w for w in candidates if w.window_text() == title), None)
 
     def control(w, identity):
         return wait(lambda: by_id(w, identity), identity)
@@ -58,11 +63,11 @@ def check(executable, source):
                 for identity in ("1148", "1001"):
                     for field in edits:
                         if field.element_info.automation_id == identity:
-                            return field
+                            return candidate, field
             return None
 
         try:
-            file_name = wait(filename, "file picker with native filename field")
+            picker, file_name = wait(filename, "file picker with native filename field")
         except RuntimeError as err:
             labels = [t.window_text() for t in main.descendants(control_type="Text")]
             observed = [(w.window_text(), w.element_info.class_name) for w in
@@ -84,8 +89,22 @@ def check(executable, source):
         except RuntimeError as err:
             raise RuntimeError(f"{err}: expected {str(source)!r}, "
                                f"observed {file_name.iface_value.CurrentValue!r}") from err
-        file_name.type_keys("{ENTER}", set_foreground=True)
-        review = wait(lambda: window("AI CutPro | Размеры со скана"), "scan size review")
+        # Click the actual Open button: Enter in the filename edit can accept
+        # autocomplete without submitting the Windows dialog.
+        def open_button():
+            return next((b for b in picker.descendants(control_type="Button")
+                         if b.is_visible() and b.is_enabled()
+                         and (b.element_info.automation_id == "1"
+                              or b.window_text().replace("&", "") in ("Open", "Открыть"))), None)
+        wait(open_button, "native Open button").click_input()
+        try:
+            review = wait(lambda: window("AI CutPro | Размеры со скана"), "scan size review")
+        except RuntimeError as err:
+            labels = [t.window_text() for t in main.descendants(control_type="Text")]
+            observed = [(w.window_text(), w.element_info.class_name) for w in
+                        Desktop(backend="win32").windows(process=proc.pid)]
+            statuses = [s for s in labels if "скан" in s.lower() or "scan" in s.lower()]
+            raise RuntimeError(f"{err}; windows={observed!r}; status={statuses[-12:]!r}") from err
         wait(lambda: any(t.window_text() == source.name
                          for t in review.descendants(control_type="Text")), "the selected scan name")
         apply(review, "ScanBuildDrawing")
