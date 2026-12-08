@@ -37,11 +37,33 @@ def check(executable, source):
 
     try:
         main = wait_main(proc)
-        apply(main, "OpenScanSketch")
-        picker = wait(lambda: window("Выбрать скан или фото эскиза"), "file picker")
-        file_name = wait(lambda: next((e for e in picker.descendants(control_type="Edit")
-                            if e.element_info.automation_id in ("1148", "1001")
-                            and e.is_visible() and e.is_enabled()), None), "file name")
+        main.set_focus()
+        control(main, "OpenScanSketch").click_input()
+
+        def filename():
+            # IFileDialog can be an owned UIA child rather than a top-level
+            # application window. Require both the app PID and its filename field.
+            candidates = desktop.windows() + main.descendants(control_type="Window")
+            for candidate in candidates:
+                if (candidate.handle == main.handle or candidate.process_id() != proc.pid
+                        or not candidate.is_visible()):
+                    continue
+                title = candidate.window_text()
+                if (title not in ("Выбрать скан или фото эскиза", "Open", "Открыть")
+                        and candidate.element_info.class_name != "#32770"):
+                    continue
+                for field in candidate.descendants(control_type="Edit"):
+                    if field.element_info.automation_id in ("1148", "1001") and field.is_visible() and field.is_enabled():
+                        return field
+            return None
+
+        try:
+            file_name = wait(filename, "file picker with native filename field")
+        except RuntimeError as err:
+            labels = [t.window_text() for t in main.descendants(control_type="Text")]
+            observed = [(w.window_text(), w.element_info.class_name) for w in
+                        desktop.windows(process=proc.pid) + main.descendants(control_type="Window")]
+            raise RuntimeError(f"{err}; windows={observed!r}; status={labels[-12:]!r}") from err
         file_name.set_focus()
         file_name.type_keys("^a", set_foreground=True)
         file_name.type_keys(str(source), with_spaces=True, pause=0.01, set_foreground=True)
