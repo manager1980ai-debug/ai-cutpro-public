@@ -139,6 +139,54 @@ def verify_layout(executable):
         if position.window_text() != "Лист: X 125; Y 0 мм":
             raise RuntimeError("Out-of-table move changed the last accepted visual sheet position")
         print("GUI sheet position PASS: exact offset accepted, out-of-table move refused")
+
+        # Exercise actual mouse input on the synthetic workspace. Compare
+        # solid picture regions, not the coordinate label alone.
+        from PIL import Image, ImageChops
+        from pywinauto import mouse
+
+        def regions():
+            screenshot = window.capture_as_image().convert("RGB")
+            def area(rgb):
+                channels = ImageChops.difference(
+                    screenshot, Image.new("RGB", screenshot.size, rgb)).split()
+                mask = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]),
+                                          channels[2]).point(lambda v: 255 if v == 0 else 0)
+                hit = mask.getbbox()
+                if not hit:
+                    raise RuntimeError(f"No rendered fill {rgb} in the test window")
+                return hit
+            return screenshot, area((29, 52, 77)), area((85, 122, 157))
+
+        window.set_focus()
+        image, sheet_before, parts_before = regions()
+        left, top, right, bottom = sheet_before
+        anchor = next(((x, y)
+                       for y in range(bottom - 12, top + 8, -8)
+                       for x in range(right - 12, left + 8, -8)
+                       if image.getpixel((x, y)) == (29, 52, 77)), None)
+        if anchor is None:
+            raise RuntimeError("Cannot find free space on the test sheet")
+        bounds = window.rectangle()
+        start = (bounds.left + anchor[0], bounds.top + anchor[1])
+        mouse.move(coords=start)
+        mouse.press(coords=start)
+        try:
+            for pixels in (12, 24, 36, 48):
+                end = (start[0] + pixels, start[1])
+                mouse.move(coords=end)
+                time.sleep(0.08)
+        finally:
+            mouse.release(coords=(start[0] + 48, start[1]))
+        time.sleep(0.35)
+        _, sheet_after, parts_after = regions()
+        for name, before, after in (("sheet", sheet_before, sheet_after),
+                                    ("parts", parts_before, parts_after)):
+            expected = (48, 0, 48, 0)
+            if any(abs(a - b - d) > 2 for a, b, d in zip(after, before, expected)):
+                raise RuntimeError(f"Native mouse drag did not translate {name}: {before} → {after}")
+        print("GUI sheet drag PASS: native mouse moves sheet and visible parts together")
+
         print("GUI sidebar PASS: compact defaults, separate status footer at both sizes, "
               "advanced drawer opens, scrollbar outside editable content")
     finally:
