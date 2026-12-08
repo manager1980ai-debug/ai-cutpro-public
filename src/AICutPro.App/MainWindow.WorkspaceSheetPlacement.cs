@@ -9,6 +9,8 @@ namespace AICutPro.App;
 public partial class MainWindow
 {
     private WorkspaceSheetPlacement _sheetOffset;
+    private bool _sheetPositionDirty;
+    private WorkspaceSheetPlacement CommittedSheetOffset => _sheetDrag?.Initial ?? _sheetOffset;
     private SheetDrag? _sheetDrag;
     private sealed record SheetDrag(IPointer Pointer, Point Start, double Scale,
         double OriginX, double OriginY, WorkspaceGeometry Workspace, WorkspaceSheetPlacement Initial);
@@ -53,8 +55,8 @@ public partial class MainWindow
 
     private void ShowSheetPosition()
     {
-        SheetPositionXBox.Text = _sheetOffset.Xmm.ToString("0.###", CultureInfo.CurrentCulture);
-        SheetPositionYBox.Text = _sheetOffset.Ymm.ToString("0.###", CultureInfo.CurrentCulture);
+        SheetPositionXBox.Text = _sheetOffset.Xmm.ToString("R", CultureInfo.CurrentCulture);
+        SheetPositionYBox.Text = _sheetOffset.Ymm.ToString("R", CultureInfo.CurrentCulture);
         SheetPositionLabel.Text = $"Лист: X {SheetPositionXBox.Text}; Y {SheetPositionYBox.Text} мм";
     }
 
@@ -72,6 +74,7 @@ public partial class MainWindow
             StatusText.Text = $"Лист должен целиком помещаться на столе. X: 0–{_workspace.Table.WidthMm - _workspace.MaterialSheet.WidthMm:0.###}; Y: 0–{_workspace.Table.HeightMm - _workspace.MaterialSheet.HeightMm:0.###} мм.";
             return;
         }
+        _sheetPositionDirty |= _sheetOffset != placement;
         _sheetOffset = placement;
         ShowSheetPosition();
         StatusText.Text = "Лист перемещён только на экране. Детали на листе не изменились.";

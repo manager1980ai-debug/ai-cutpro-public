@@ -532,7 +532,10 @@ public partial class MainWindow : Window
             e.Pointer.Capture(null);
             ShowSheetPosition();
             if (_sheetOffset != sheetDrag.Initial)
+            {
+                _sheetPositionDirty = true;
                 StatusText.Text = "Лист перемещён только на экране. Детали на листе не изменились.";
+            }
             RenderSheet();
             e.Handled = true;
             return;
@@ -3185,9 +3188,16 @@ public partial class MainWindow : Window
             StatusText.Text = "Размеры не приняты: лист должен помещаться на столе станка.";
             return;
         }
-        _project = _project with { Sheet = requested.MaterialSheet, VirtualTable = requested.Table };
+        var current = CommittedSheetOffset;
+        WorkspaceSheetPlacement.TrySet(requested, current.Xmm, current.Ymm, out var fitting);
+        _sheetPositionDirty |= fitting != current;
+        _project = _project with
+        {
+            Sheet = requested.MaterialSheet, VirtualTable = requested.Table,
+            ScreenSheetPosition = fitting == default ? null : fitting
+        };
         _workspace = requested;
-        _sheetOffset = default;
+        _sheetOffset = fitting;
         ShowSheetPosition();
         _virtualMachine = VirtualMachine.Create(requested);
         HeadXBox.Text = HeadYBox.Text = HeadZBox.Text = "0";
@@ -3268,7 +3278,7 @@ public partial class MainWindow : Window
 
     private void ShowProjectFields(CutProject project)
     {
-        _sheetOffset = default;
+        _sheetOffset = project.ScreenSheetPosition ?? default;
         ShowSheetPosition();
         ProjectNameBox.Text = project.Name;
         ProjectOrderBox.Text = project.OrderNumber ?? "";
@@ -3389,6 +3399,7 @@ public partial class MainWindow : Window
             Material = ProjectMaterialBox.Text?.Trim() ?? "",
             ThicknessMm = thickness,
             Sheet = new Sheet(sheetWidth, sheetHeight),
+            ScreenSheetPosition = CommittedSheetOffset == default ? null : CommittedSheetOffset,
             Parts = parts
         };
         CutProjectSerializer.Validate(candidate);
@@ -3449,7 +3460,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Закройте редактор назначений DXF перед сменой проекта.";
             return false;
         }
-        if (!alwaysConfirm && _dxfPreview is null && !_screenRecipeDirty)
+        if (!alwaysConfirm && _dxfPreview is null && !_screenRecipeDirty && !_sheetPositionDirty)
             return true;
         var dialog = new Window
         {
@@ -3489,7 +3500,7 @@ public partial class MainWindow : Window
             StatusText.Text = "Закройте редактор DXF перед созданием другого проекта.";
             return;
         }
-        if (_dxfPreview is not null || _screenRecipeDirty)
+        if (_dxfPreview is not null || _screenRecipeDirty || _sheetPositionDirty)
         {
             ProjectReplacePanel.IsVisible = true;
             StatusText.Text = "Подтвердите создание нового проекта или отмените переход.";
@@ -3523,6 +3534,7 @@ public partial class MainWindow : Window
             _selectedProjectPart = 0;
             AdoptProject(CutProject.CreateDefault());
             _screenRecipeDirty = false;
+            _sheetPositionDirty = false;
             StatusText.Text = "Создан новый редактируемый проект. CAM и резка не доступны.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
@@ -3577,6 +3589,7 @@ public partial class MainWindow : Window
             }
             _project = candidate;
             _screenRecipeDirty = false;
+            _sheetPositionDirty = false;
             StatusText.Text = candidate.DxfWorkspace is null
                 ? "Проект сохранён в JSON без DXF. Команд станку нет."
                 : "Проект, исходный DXF и назначения сохранены в одном JSON. Команд станку нет.";
@@ -3623,6 +3636,7 @@ public partial class MainWindow : Window
             _selectedProjectPart = 0;
             AdoptProject(loaded);
             _screenRecipeDirty = false;
+            _sheetPositionDirty = false;
             StatusText.Text = $"Проект «{loaded.Name}» открыт: {loaded.Parts.Count} деталей, лист {loaded.Sheet.WidthMm:0.###} × {loaded.Sheet.HeightMm:0.###} мм.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException
@@ -3657,7 +3671,11 @@ public partial class MainWindow : Window
             var workingProject = _project;
             var saved = await System.Threading.Tasks.Task.Run(() => archive.Save(candidate));
             if (ReferenceEquals(workingProject, _project))
+            {
                 _screenRecipeDirty = false;
+                if ((candidate.ScreenSheetPosition ?? default) == CommittedSheetOffset)
+                    _sheetPositionDirty = false;
+            }
             StatusText.Text = $"Снимок проекта «{saved.Name}» сохранён в локальном архиве. " +
                 "Предыдущие снимки не заменены. Команд станку нет.";
         }
@@ -3951,6 +3969,7 @@ public partial class MainWindow : Window
             _selectedProjectPart = 0;
             AdoptProject(loaded);
             _screenRecipeDirty = false;
+            _sheetPositionDirty = false;
             StatusText.Text = $"Открыта копия проекта «{loaded.Name}». Архивный снимок не изменён.";
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or IOException

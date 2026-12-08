@@ -23,6 +23,36 @@ Assert(!WorkspaceSheetPlacement.TrySet(placementWorkspace, 2000.1, 0, out _) &&
        !WorkspaceSheetPlacement.TrySet(placementWorkspace, double.NaN, 0, out _) &&
        WorkspaceSheetPlacement.TrySet(placementWorkspace, 2000, 1000, out _),
     "Numeric editing rejects out-of-range values and accepts the exact boundary");
+var screenProject = CutProject.CreateDefault() with
+{
+    Sheet = placementWorkspace.MaterialSheet,
+    VirtualTable = placementWorkspace.Table,
+    ScreenSheetPosition = sheetPosition
+};
+var placementFile = Path.Combine(Path.GetTempPath(), $"cutpro-sheet-position-{Guid.NewGuid():N}.json");
+try
+{
+    CutProjectFile.Save(placementFile, screenProject);
+    var baselineBytes = File.ReadAllText(placementFile);
+    Assert(CutProjectSerializer.Deserialize(baselineBytes).ScreenSheetPosition == sheetPosition &&
+           CutProjectSerializer.Deserialize(CutProjectSerializer.Serialize(
+               screenProject with { ScreenSheetPosition = null })).ScreenSheetPosition is null,
+        "An exact screen position survives disk save/reopen; legacy projects have no offset");
+    var rejected = false;
+    try
+    {
+        CutProjectFile.Save(placementFile, screenProject with { ScreenSheetPosition = new(2001, 0) });
+    }
+    catch (FormatException) { rejected = true; }
+    Assert(rejected && File.ReadAllText(placementFile) == baselineBytes,
+        "Invalid saved screen placement cannot replace an existing project");
+    rejected = false;
+    try { CutProjectSerializer.Deserialize(baselineBytes.Replace("\"Xmm\": 123.25,", "")); }
+    catch (FormatException) { rejected = true; }
+    Assert(rejected, "Project must explicitly provide both coordinates of the saved screen placement");
+}
+finally { File.Delete(placementFile); }
+
 
 // Canvas hit test for DXF LINE selection: nearest valid segment wins,
 // ambiguous/invalid or distant clicks must not silently select a cutting line.

@@ -193,3 +193,43 @@ def verify_layout(executable):
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
+    verify_reopened_sheet_position(executable)
+
+
+def verify_reopened_sheet_position(executable):
+    """Reopen a synthetic JSON project through the real application startup."""
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    project = {
+        "FormatVersion": 1, "Name": "Sheet position fixture",
+        "Sheet": {"WidthMm": 2000, "HeightMm": 1000},
+        "VirtualTable": {"WidthMm": 3000, "HeightMm": 1500},
+        "Parts": [{"Name": "Test part", "WidthMm": 100, "HeightMm": 120, "Quantity": 2}],
+        "Material": "Test", "ThicknessMm": 1,
+        "ScreenSheetPosition": {"Xmm": 125, "Ymm": 80},
+    }
+    with TemporaryDirectory(prefix="cutpro-sheet-project-") as directory:
+        path = Path(directory) / "screen-sheet.json"
+        path.write_text(json.dumps(project), encoding="utf-8")
+        original = path.read_bytes()
+        process = subprocess.Popen([str(executable), "--open-project", str(path)],
+                                   cwd=executable.parent)
+        try:
+            window = wait_main(process)
+            by_id(window, "DxfProjectSection").iface_toggle.Toggle()
+            for _ in range(25):
+                label = by_id(window, "SheetPositionLabel")
+                if label and label.window_text() == "Лист: X 125; Y 80 мм":
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("Reopened project did not restore the sheet offset")
+            if path.read_bytes() != original:
+                raise RuntimeError("Opening the project modified its input JSON")
+            print("GUI sheet persistence PASS: reopen restores the exact preview offset")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)

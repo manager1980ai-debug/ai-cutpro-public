@@ -69,7 +69,7 @@
                 <Button Content="Применить параметры проекта" Click="ApplyProjectClicked"/>
                 <Button Content="Создать новый проект" Click="NewProjectClicked"/>
                 <StackPanel x:Name="ProjectReplacePanel" IsVisible="False" Spacing="6">
-                  <TextBlock Text="Текущий проект может содержать несохранённые назначения или экранную раскладку. Создать новый проект без сохранения текущего?"
+                  <TextBlock Text="Текущий проект может содержать несохранённые назначения, экранную раскладку или положение листа. Создать новый проект без сохранения текущего?"
                              TextWrapping="Wrap" Foreground="#E8F4FF"/>
                   <Button Content="Отменить смену проекта" Click="CancelNewProjectClicked"/>
                   <Button Content="Подтвердить новый проект без сохранения" Click="ConfirmNewProjectClicked"/>
@@ -86,7 +86,7 @@
                 <Button Content="Применить размеры" Click="ApplyWorkspaceClicked"/>
                 <TextBlock x:Name="SheetPositionLabel" Text="Лист: X 0; Y 0 мм"
                            AutomationProperties.AutomationId="SheetPositionLabel" Foreground="#E8F4FF"/>
-                <TextBlock Text="Только на экране: зажмите свободное место листа или задайте X вправо и Y вниз от угла стола. Положение не сохраняется."
+                <TextBlock Text="Только на экране: зажмите свободное место листа или задайте X вправо и Y вниз от угла стола. Положение сохраняется в проекте (.json)."
                            TextWrapping="Wrap" Foreground="#9CB3C9"/>
                 <TextBox x:Name="SheetPositionXBox" AutomationProperties.AutomationId="SheetPositionXBox" Text="0" Watermark="X вправо, мм"/>
                 <TextBox x:Name="SheetPositionYBox" AutomationProperties.AutomationId="SheetPositionYBox" Text="0" Watermark="Y вниз, мм"/>

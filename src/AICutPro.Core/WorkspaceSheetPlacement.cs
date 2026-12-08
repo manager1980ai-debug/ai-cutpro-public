@@ -1,7 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace AICutPro.Core;
 
 /// <summary>Screen-only sheet offset, measured from the virtual table's upper-left corner.</summary>
-public readonly record struct WorkspaceSheetPlacement(double Xmm, double Ymm)
+public readonly record struct WorkspaceSheetPlacement(
+    [property: JsonRequired] double Xmm, [property: JsonRequired] double Ymm)
 {
     public PreviewPoint Display(double x, double y) => new(x + Xmm, y + Ymm);
 

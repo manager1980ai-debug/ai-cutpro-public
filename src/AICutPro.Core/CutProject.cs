@@ -26,6 +26,10 @@ public sealed record CutProject(
     [JsonConverter(typeof(EmbeddedScreenRecipeConverter))]
     public DxfScreenRecipe? ScreenLayoutRecipe { get; init; }
 
+    /// <summary>Optional presentation offset only; never a physical work or machine origin.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkspaceSheetPlacement? ScreenSheetPosition { get; init; }
+
     public static CutProject CreateDefault() =>
         new(CurrentFormatVersion, "Новый проект", new Sheet(3000, 1500),
             [new Part("Кронштейн", 180, 220, 10)], "Не задан", 1);
@@ -109,6 +113,9 @@ public static class CutProjectSerializer
             throw new FormatException("Некорректные параметры материала.");
         if (project.VirtualTable is not null && project.ResolveVirtualWorkspace().Validate().Count > 0)
             throw new FormatException("Некорректный виртуальный стол или лист не помещается на столе.");
+        if (project.ScreenSheetPosition is { } position &&
+            !WorkspaceSheetPlacement.TrySet(project.ResolveVirtualWorkspace(), position.Xmm, position.Ymm, out _))
+            throw new FormatException("Сохранённое положение листа выходит за границы виртуального стола.");
         if (project.ScreenLayoutRecipe is not null)
             _ = DxfScreenRecipeCodec.Serialize(project.ScreenLayoutRecipe);
         if (project.DxfWorkspace is not null)
