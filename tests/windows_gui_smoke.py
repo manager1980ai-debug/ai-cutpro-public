@@ -9,6 +9,7 @@ import sys
 import time
 
 from pywinauto import Desktop
+from windows_sidebar import show_tools, verify_layout
 
 
 
@@ -297,7 +298,7 @@ def probe_malformed_dxf(executable):
     original = bad_dxf.read_bytes()
     # The normal --open-dxf launch option uses the exact import/diagnostic
     # pipeline as the file picker, without depending on runner dialog UIA.
-    launched = subprocess.Popen(
+    launched = show_tools(
         [str(executable), "--open-dxf", str(bad_dxf)],
         cwd=executable.parent)
     try:
@@ -587,7 +588,7 @@ def probe_broken_dxf_pair(executable):
         raise RuntimeError(reason)
 
     for option in ("--open-dxf", "--diagnose-dxf-prefix"):
-        proc = subprocess.Popen([str(executable), option, str(source)], cwd=executable.parent)
+        proc = show_tools([str(executable), option, str(source)], cwd=executable.parent)
 
         def find_window(title):
             return next((w for w in Desktop(backend="uia").windows()
@@ -657,7 +658,7 @@ def probe_mixed_dxf_layout(executable, spatial=False):
         explanation = "не к геометрии модели"
         advice = "вкладку «Модель»"
     original = source.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
 
     def await_value(check, label):
         for _ in range(35):
@@ -720,7 +721,7 @@ def probe_dxf_contour_screen(executable, quarter_turn=False):
         "0","ENDSEC","0","EOF",""
     ]), encoding="ascii")
     original = target.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
 
     def await_value(check, label):
         for _ in range(40):
@@ -932,7 +933,7 @@ def probe_dxf_batch_screen(executable, height_rows=False, free_rectangles=False,
         real_batch_audit.parent / "input" / name
         for name in ("lattepanda-stand.dxf", "turing-back.dxf", "ribbon.dxf")))
     originals = {p: p.read_bytes() for p in (a, b, broken, *height_files, *free_files, *orientation_files, *real_files)}
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(real_files[0] if real_files else a)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(real_files[0] if real_files else a)], cwd=executable.parent)
 
     def windows():
         roots = [w for w in Desktop(backend="uia").windows(process=proc.pid, visible_only=True) if w.process_id() == proc.pid and w.is_visible()]
@@ -1629,7 +1630,7 @@ def probe_native_dxf_roundtrip(executable):
     original = source.read_bytes()
     target = (pathlib.Path.cwd() / "dist" / "native_edited_profile.dxf").resolve()
     target.unlink(missing_ok=True)
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
 
     def await_value(check, label):
         for _ in range(45):
@@ -1744,7 +1745,7 @@ def probe_open_contour_layer(executable):
         "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nCUT_TEST\n"
         "10\n0\n20\n0\n11\n100\n21\n0\n0\nENDSEC\n0\nEOF\n",
         encoding="ascii")
-    launched = subprocess.Popen([str(executable), "--open-dxf", str(path)],
+    launched = show_tools([str(executable), "--open-dxf", str(path)],
                                 cwd=executable.parent)
     try:
         app = None
@@ -1839,7 +1840,7 @@ def probe_native_dxf_refusal(executable, metadata=False, platez_source=None, bin
         ascii_contents, payload = ascii_control.read_bytes(), source.read_bytes()
     else:
         source.write_bytes(payload)
-    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    proc = show_tools([str(executable)], cwd=executable.parent)
 
     def wait_for(check, title):
         for _ in range(45):
@@ -1982,7 +1983,7 @@ def probe_native_m5_base_r2004(executable, source):
         raise RuntimeError("The M5Stack BaseX GUI probe requires the pinned original")
     output = (pathlib.Path.cwd() / "dist" / "m5-basex-verified-r2018.dxf").resolve()
     output.unlink(missing_ok=True)
-    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    proc = show_tools([str(executable)], cwd=executable.parent)
 
     def wait_for(check, title):
         for _ in range(55):
@@ -2070,7 +2071,7 @@ def probe_native_legacy_dxf(executable):
     original_bytes = {p: p.read_bytes() for p in (unitless, mm)}
     output = mm.with_name("r2018-verified-copy.dxf")
     output.unlink(missing_ok=True)
-    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    proc = show_tools([str(executable)], cwd=executable.parent)
 
     def wait_for(check, title):
         for _ in range(50):
@@ -2161,7 +2162,7 @@ def probe_ambiguous_dxf_header(executable, units=False):
             "0", "ENDSEC", "0", "EOF"]
     source.write_text("\n".join(body) + "\n", encoding="ascii")
     original = source.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(source)], cwd=executable.parent)
 
     def await_value(check, label):
         for _ in range(35):
@@ -2216,7 +2217,7 @@ def probe_exact_line_repair(executable, native_roundtrip=False):
     pairs += ["0", "ENDSEC", "0", "EOF"]
     target.write_text("\n".join(pairs) + "\n", encoding="ascii")
     original = target.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)],
+    proc = show_tools([str(executable), "--open-dxf", str(target)],
                             cwd=executable.parent)
 
     def wait_for(check, label):
@@ -2362,7 +2363,7 @@ def probe_line_crossing(executable):
     records += ["0", "ENDSEC", "0", "EOF"]
     payload = ("\n".join(records) + "\n").encode("ascii")
     target.write_bytes(payload)
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
+    proc = show_tools([str(executable), "--open-dxf", str(target)], cwd=executable.parent)
 
     def wait_for(check, label):
         for _ in range(35):
@@ -2428,7 +2429,7 @@ def probe_single_line_gap(executable, branch=False, native_roundtrip=False):
     pairs += ["0", "ENDSEC", "0", "EOF"]
     target.write_text("\n".join(pairs) + "\n", encoding="ascii")
     original = target.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-dxf", str(target)],
+    proc = show_tools([str(executable), "--open-dxf", str(target)],
                             cwd=executable.parent)
 
     def wait_for(check, label):
@@ -2598,7 +2599,7 @@ def probe_selected_dxf_line(executable):
         "10\n20\n20\n20\n42\n1\n10\n60\n20\n20\n"
         "0\nENDSEC\n0\nEOF\n",
         encoding="ascii")
-    launched = subprocess.Popen([str(executable), "--open-dxf", str(path)],
+    launched = show_tools([str(executable), "--open-dxf", str(path)],
                                 cwd=executable.parent)
     try:
         app = None
@@ -2868,7 +2869,7 @@ def probe_project_file(executable):
                    "HeightMm": 50, "Quantity": 3}],
         "Material": "Steel", "ThicknessMm": 2.5
     }), encoding="utf-8")
-    proc = subprocess.Popen([str(executable), "--open-project", str(fixture)],
+    proc = show_tools([str(executable), "--open-project", str(fixture)],
                             cwd=executable.parent)
     try:
         project_window = None
@@ -2909,7 +2910,7 @@ def probe_embedded_project_file(executable, native_roundtrip=False):
     if not fixture.is_file():
         raise RuntimeError("Verified core project/embedded-DXF fixture was not generated")
     fixture_bytes = fixture.read_bytes()
-    proc = subprocess.Popen([str(executable), "--open-project", str(fixture)],
+    proc = show_tools([str(executable), "--open-project", str(fixture)],
                             cwd=executable.parent)
     try:
         window = None
@@ -3252,7 +3253,7 @@ def probe_embedded_direct_edit(executable):
     fixture = pathlib.Path.cwd() / "external-dxf-fixtures" / "embedded_gui_edit.json"
     if not fixture.is_file():
         raise RuntimeError("Closed embedded edit fixture absent")
-    proc = subprocess.Popen([str(executable), "--open-project", str(fixture)],
+    proc = show_tools([str(executable), "--open-project", str(fixture)],
                             cwd=executable.parent)
     def wait_for(find, description):
         for _ in range(40):
@@ -3354,7 +3355,7 @@ def probe_local_project_archive(executable, restart_executable=None):
         prior_names = {p.name for p in archive_path.glob("*.json")}
     corrupt_path = None
     page_fixtures = []
-    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    proc = show_tools([str(executable)], cwd=executable.parent)
     base = "archive-smoke-" + uuid.uuid4().hex[:8]
     first, second = base + "-first", base + "-second"
 
@@ -3424,7 +3425,7 @@ def probe_local_project_archive(executable, restart_executable=None):
             with fixture.open("xb") as stream:
                 corrupt_path = fixture
                 stream.write(corrupt_bytes)
-            proc = subprocess.Popen([str(restart_executable)], cwd=restart_executable.parent)
+            proc = show_tools([str(restart_executable)], cwd=restart_executable.parent)
             main = wait(lambda: next((w for w in windows() if w.window_text().startswith("AI CutPro")), None),
                         "main window on second launch")
             replacement_name = wait(name_field, "project name on second launch").iface_value.CurrentValue
@@ -3687,7 +3688,7 @@ def probe_preview_activation_request(executable):
     with tempfile.TemporaryDirectory(prefix="preview-request-", dir=dist) as directory:
         output = pathlib.Path(directory) / "preview-request.json"
         second = pathlib.Path(directory) / "preview-second.json"
-        process = subprocess.Popen([str(executable)], cwd=executable.parent)
+        process = show_tools([str(executable)], cwd=executable.parent)
 
         def windows():
             roots = [w for w in Desktop(backend="uia").windows(process=process.pid, visible_only=True)
@@ -3825,7 +3826,10 @@ def main() -> None:
         screenshot.parent.mkdir(parents=True, exist_ok=True)
         probe_embedded_project_file(executable, native_roundtrip=True)
         return
-    process = subprocess.Popen([str(executable)], cwd=executable.parent)
+    if len(sys.argv) > 3 and sys.argv[3] == "--sidebar-layout":
+        verify_layout(executable)
+        return
+    process = show_tools([str(executable)], cwd=executable.parent)
     try:
         for _ in range(30):
             if process.poll() is not None:

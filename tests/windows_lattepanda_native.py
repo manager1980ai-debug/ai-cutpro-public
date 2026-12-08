@@ -2,7 +2,6 @@
 import hashlib
 import re
 from pathlib import Path
-import subprocess
 import sys
 import time
 
@@ -15,6 +14,7 @@ from fetch_lattepanda_dxf import SHA256
 from fetch_turing_dxf import SHA256 as TURING_SHA256
 from fetch_ribbon_dxf import SHA256 as RIBBON_SHA256
 from windows_dxf_picker import choose_dxf
+from windows_sidebar import show_tools
 
 
 def probe(executable, source, directory, fixture="lattepanda"):
@@ -53,7 +53,7 @@ def probe(executable, source, directory, fixture="lattepanda"):
     original = source.read_bytes()
     if hashlib.sha256(original).hexdigest() != expected_hash:
         raise RuntimeError(f"The real {name} input did not match its upstream SHA-256")
-    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    proc = show_tools([str(executable)], cwd=executable.parent)
     main = None
 
     def windows():
