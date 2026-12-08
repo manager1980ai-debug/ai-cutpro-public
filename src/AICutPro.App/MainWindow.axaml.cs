@@ -42,6 +42,13 @@ public partial class MainWindow : Window
     private int? _selectedDxfLine;
     private (DxfImportResult Document, int Index)? _selectedCircularHole;
     private PreviewHoleFrame? _holeFrame;
+    private (DxfImportResult Document, PreviewPartDetails Details)? _selectedDxfPart;
+    private (DxfImportResult Document, double Tolerance, PreviewPartInspection? Inspector)? _partInspection;
+
+    private PreviewPartDetails? ActiveDxfPart =>
+        _selectedDxfPart is { } selected && ReferenceEquals(selected.Document, _dxfPreview) &&
+        _partInspection is { } inspected && TryParseGeometryTolerance(DxfToleranceBox.Text, out var tolerance) &&
+        tolerance == inspected.Tolerance ? selected.Details : null;
 
     private int? ActiveCircularHoleIndex =>
         _selectedCircularHole is { } selected && ReferenceEquals(selected.Document, _dxfPreview)
@@ -161,6 +168,18 @@ public partial class MainWindow : Window
                     "Перетащите отверстие или измените значения слева и нажмите «Изменить круглое отверстие».";
                 return;
             }
+            if (ActiveDxfPart is { } part)
+            {
+                var other = part.Cutouts - part.RoundCutoutGroups.Sum(g => g.Count);
+                var groups = string.Join(", ", part.RoundCutoutGroups.Take(6)
+                    .Select(g => $"Ø{g.DiameterMm:0.###} мм ({g.Count})"));
+                if (part.RoundCutoutGroups.Count > 6) groups += ", …";
+                SelectedPartText.Text = $"Выбрана деталь: {part.Bounds.WidthMm:0.###} × {part.Bounds.HeightMm:0.###} мм\n" +
+                    $"Отверстий и вырезов: {part.Cutouts}" +
+                    (groups.Length > 0 ? $"\nКруглые: {groups}" : "") +
+                    (other > 0 ? $"\nДругие вырезы: {other}" : "");
+                return;
+            }
             var lines = _dxfPreview.Shapes.OfType<DxfLine>().ToArray();
             if (_selectedDxfLine is int lineIndex && lineIndex >= 0 && lineIndex < lines.Length)
             {
@@ -172,7 +191,7 @@ public partial class MainWindow : Window
             }
             else
                 SelectedPartText.Text = "DXF: щёлкните по прямой LINE, чтобы выбрать её. " +
-                    "Чтобы выбрать круглое отверстие, щёлкните по его границе или внутри.";
+                    "Щёлкните внутри детали, чтобы увидеть размеры, или по круглому отверстию, чтобы его изменить.";
             return;
         }
         if (_selectedPlacement is not int index || index < 0 || index >= _result.Placements.Count)
@@ -300,6 +319,7 @@ public partial class MainWindow : Window
         _panX = _panY = 0;
         _selectedPlacement = null;
         _selectedDxfLine = null;
+        _selectedDxfPart = null;
     }
 
     private void CanvasPointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -344,6 +364,7 @@ public partial class MainWindow : Window
             var modelX = (canvasPoint.X - _viewOx) / _viewScale;
             var modelY = (canvasPoint.Y - _viewOy) / (_viewInvertsY ? -_viewScale : _viewScale);
             var modelPoint = new Point2(modelX, modelY);
+            _selectedDxfPart = null;
             if (TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm) &&
                 PreviewCircleHoleEditor.PickHole(_dxfPreview, modelPoint,
                     5.0 / _viewScale, 1.0 / _viewScale, toleranceMm) is int holeIndex)
@@ -365,10 +386,19 @@ public partial class MainWindow : Window
             _selectedDxfLine = DxfLinePicker.Pick(
                 lines, modelPoint, 7.0 / _viewScale,
                 ambiguityToleranceMm: 1.0 / _viewScale);
+            if (_selectedDxfLine is null && TryParseGeometryTolerance(DxfToleranceBox.Text, out var partTolerance))
+            {
+                if (_partInspection is not { } entry || !ReferenceEquals(entry.Document, _dxfPreview) ||
+                    entry.Tolerance != partTolerance)
+                    _partInspection = (_dxfPreview, partTolerance, PreviewPartInspection.Create(_dxfPreview, partTolerance));
+                if (_partInspection.Value.Inspector?.Find(new(modelX, modelY)) is { } part)
+                    _selectedDxfPart = (_dxfPreview, part);
+            }
             UpdatePartCard();
             StatusText.Text = _selectedDxfLine is int hit
                 ? $"Выбрана DXF LINE №{hit + 1}, слой {lines[hit].Layer}. Редактирование исходного файла не выполнялось."
-                : "DXF LINE не выбрана: щёлкните ближе к одной прямой, вдали от пересечений.";
+                : ActiveDxfPart is not null ? "Деталь выбрана. Чертёж не изменён."
+                : "Деталь или линия не выбрана. Щёлкните внутри детали или ближе к одной прямой.";
             RenderSheet();
             e.Handled = true;
             return;
@@ -579,6 +609,16 @@ public partial class MainWindow : Window
                         AddLine(new Point2(curvedSample.Points[i - 1].X, curvedSample.Points[i - 1].Y),
                                 new Point2(curvedSample.Points[i].X, curvedSample.Points[i].Y));
                     break;
+            }
+        }
+        if (ActiveDxfPart is { } part)
+        {
+            var outline = VirtualToolpath.Sample(part.Outline);
+            for (var i = 1; i < outline.Points.Count; ++i)
+            {
+                var a = outline.Points[i - 1];
+                var b = outline.Points[i];
+                AddLine(new(a.X, a.Y), new(b.X, b.Y), selected: true);
             }
         }
         if (ActiveCircularHoleIndex is not null && _holeFrame is { } frame)

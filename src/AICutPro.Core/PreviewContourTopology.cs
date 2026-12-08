@@ -42,7 +42,7 @@ public static class PreviewContourTopology
     /// Horizontal analytic ray cast. Null means near a vertex, tangent or other
     /// numerically ambiguous geometry: fail closed instead of guessing.
     /// </summary>
-    private static bool? Contains(PreviewPath boundary, PreviewPoint point, double tolerance)
+    internal static bool? Contains(PreviewPath boundary, PreviewPoint point, double tolerance)
     {
         if (!Finite(point.X) || !Finite(point.Y)) return null;
         var crossings = 0;

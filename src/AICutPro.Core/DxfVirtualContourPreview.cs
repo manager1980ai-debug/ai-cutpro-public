@@ -470,7 +470,7 @@ public static class DxfVirtualContourPreview
         return frames;
     }
 
-    private static (double DiameterMm, PreviewPoint Center)? ExactCircle(PreviewPath path)
+    internal static (double DiameterMm, PreviewPoint Center)? ExactCircle(PreviewPath path)
     {
         if (!path.Closed || path.Segments.Count == 0 || path.Segments[0] is not PreviewArc first)
             return null;

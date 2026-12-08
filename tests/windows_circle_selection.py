@@ -117,6 +117,10 @@ def test(executable, source, original):
                                       if b.window_text() == text), None), text)
 
         status("Аналитическая вложенность: 3 контур(ов)")
+        pick(100, 70)
+        status("Выбрана деталь: 200 × 100 мм")
+        status("Отверстий и вырезов: 2")
+        status("Круглые: Ø20 мм (1), Ø24 мм (1)")
         pick(145, 40)
         status("Круглое отверстие: Ø 24 мм")
         status("Центр от метки 0 детали, мм")
@@ -154,6 +158,7 @@ def test(executable, source, original):
         wait(lambda: values() == (145, 40, 24), "one Undo restores the original hole")
         if source.read_bytes() != original:
             raise RuntimeError("The test mutated its original input")
+        print("GUI part inspection PASS: click shows exact dimensions and two hole diameters")
         print("GUI circle selection PASS: click, numeric edit, drag, rejection, untouched neighbor, Undo")
     finally:
         if proc.poll() is None:
