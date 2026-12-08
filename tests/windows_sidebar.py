@@ -71,6 +71,24 @@ def verify_layout(executable):
                 raise RuntimeError(f"Stats overlap footer at {width}x{height}: "
                                    f"{utilization}, {waste}, {action}")
 
+            history = controls["DxfTransformSection"].iface_toggle
+            history.Toggle()
+            time.sleep(0.35)
+            undo = by_id(window, "DxfUndoHistoryButton")
+            redo = by_id(window, "DxfRedoHistoryButton")
+            if undo is None or redo is None:
+                raise RuntimeError(f"History actions missing at {width}x{height}")
+            ur, rr = undo.rectangle(), redo.rectangle()
+            if not (undo.window_text() == "Отменить изменение" and
+                    redo.window_text() == "Повторить изменение" and
+                    ur.width() >= 160 and rr.width() >= 160 and
+                    ur.height() > 0 and rr.height() > 0 and ur.bottom <= rr.top):
+                raise RuntimeError(f"History actions do not have separate full-width rows at "
+                                   f"{width}x{height}: undo={ur}, redo={rr}")
+            history.Toggle()
+            time.sleep(0.2)
+
+        print("GUI history actions PASS: full-width non-overlapping rows at both window sizes")
         controls["DxfProjectSection"].iface_toggle.Toggle()
         time.sleep(0.5)
         field = by_id(window, "ProjectOrderBox")

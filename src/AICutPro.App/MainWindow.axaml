@@ -134,10 +134,14 @@
                             Content="Перенос и история" IsChecked="False" HorizontalAlignment="Stretch"/>
               <StackPanel Spacing="8" Margin="4,2,0,6" IsVisible="{Binding #DxfTransformSection.IsChecked}">
                 <TextBlock Text="История изменений DXF (до 30 шагов)" Foreground="#E8F4FF" FontWeight="Bold"/>
-                <Grid ColumnDefinitions="*,*">
-                  <Button Grid.Column="0" Content="Отменить изменение" Click="UndoDxfClicked"/>
-                  <Button Grid.Column="1" Content="Повторить изменение" Click="RedoDxfClicked"/>
-                </Grid>
+                <StackPanel Spacing="6">
+                  <Button Content="Отменить" HorizontalAlignment="Stretch"
+                          AutomationProperties.AutomationId="DxfUndoHistoryButton"
+                          AutomationProperties.Name="Отменить изменение" Click="UndoDxfClicked"/>
+                  <Button Content="Повторить" HorizontalAlignment="Stretch"
+                          AutomationProperties.AutomationId="DxfRedoHistoryButton"
+                          AutomationProperties.Name="Повторить изменение" Click="RedoDxfClicked"/>
+                </StackPanel>
                 <TextBlock Text="История хранится только в памяти приложения. При открытии другого файла или нового раскроя начинается заново." Foreground="#9CB3C9" TextWrapping="Wrap"/>
                 <TextBlock Text="Изменить контуры при сохранении DXF (мм, градусы)" Foreground="#E8F4FF" TextWrapping="Wrap" FontWeight="Bold"/>
                 <TextBox x:Name="ExportMoveXBox" AutomationProperties.AutomationId="ExportMoveXBox" Text="0" Watermark="Смещение X, мм"/>
