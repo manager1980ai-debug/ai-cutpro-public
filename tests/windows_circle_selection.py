@@ -1,4 +1,4 @@
-"""Drive a real mouse click on an off-line DXF, not the legacy circle index."""
+"""Drive real mouse clicks and drags on an offline DXF."""
 import ctypes
 import pathlib
 import subprocess
@@ -86,7 +86,7 @@ def test(executable, source, original):
             rect = window.rectangle()
             return rect.left + xs[0], rect.top + ys[0], width, height
 
-        def pick(x, y):
+        def locate(x, y):
             left, top, width, height = wait(canvas, "visible DXF drawing surface")
             dpi = ctypes.windll.user32.GetDpiForWindow(ctypes.c_void_p(window.handle))
             if not dpi:
@@ -94,9 +94,23 @@ def test(executable, source, original):
             inset = 14 * dpi / 96
             scale = min((width - 2 * inset) / 200, (height - 2 * inset) / 100)
             px, py = round(left + inset + x * scale), round(top + inset + (100 - y) * scale)
-            print(f"Native click: viewport ({left}, {top}, {width}, {height}), "
-                  f"DPI {dpi}; drawing ({x}, {y}) -> screen ({px}, {py})", flush=True)
-            mouse.click(coords=(px, py))
+            return px, py
+
+        def pick(x, y):
+            mouse.click(coords=locate(x, y))
+
+        def drag(start, end):
+            x0, y0 = locate(*start)
+            x1, y1 = locate(*end)
+            mouse.move(coords=(x0, y0))
+            mouse.press(coords=(x0, y0))
+            try:
+                for step in range(1, 7):
+                    mouse.move(coords=(round(x0 + (x1 - x0) * step / 6),
+                                       round(y0 + (y1 - y0) * step / 6)))
+                    time.sleep(0.06)
+            finally:
+                mouse.release(coords=(x1, y1))
 
         def button(text):
             return wait(lambda: next((b for b in window.descendants(control_type="Button")
@@ -123,9 +137,23 @@ def test(executable, source, original):
         pick(145, 40)
         status("Круглое отверстие: Ø 24 мм")
         wait(lambda: values() == (145, 40, 24), "restored second hole after Undo")
+        drag((147, 42), (167, 57))  # Off-center grab must not snap the center to the cursor.
+        status("Отверстие перемещено:")
+        wait(lambda: abs(values()[0] - 165) < 1 and abs(values()[1] - 55) < 1
+             and values()[2] == 24, "dragged center and unchanged diameter")
+        drag((165, 55), (198, 55))
+        status("Изменение отверстия отклонено")
+        wait(lambda: abs(values()[0] - 165) < 1 and abs(values()[1] - 55) < 1
+             and values()[2] == 24, "last valid center after rejected drag")
+        pick(50, 60)
+        wait(lambda: values() == (50, 60, 20), "neighbor after successful and rejected drags")
+        field("DxfUndoHistoryButton").iface_invoke.Invoke()
+        status("Изменение отменено.")
+        pick(145, 40)
+        wait(lambda: values() == (145, 40, 24), "one Undo restores the original hole")
         if source.read_bytes() != original:
             raise RuntimeError("The test mutated its original input")
-        print("GUI circle selection PASS: click correct hole, numeric edit, untouched neighbor, Undo")
+        print("GUI circle selection PASS: click, numeric edit, drag, rejection, untouched neighbor, Undo")
     finally:
         if proc.poll() is None:
             proc.terminate()

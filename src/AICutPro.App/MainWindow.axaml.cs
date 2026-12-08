@@ -54,6 +54,12 @@ public partial class MainWindow : Window
     private double _viewMaxY;
     private bool _panning;
     private Avalonia.Point _lastPointer;
+    private sealed record HoleDrag(IPointer Pointer, DxfImportResult Document, int Index,
+        DxfCircle Hole, Point Start, double Scale, double OriginX, double OriginY, bool InvertsY);
+    private HoleDrag? _holeDrag;
+    private Ellipse? _holeDragGuide;
+    private const double HoleDragThreshold = 4;
+
 
     public MainWindow()
     {
@@ -63,6 +69,11 @@ public partial class MainWindow : Window
         SheetCanvas.PointerPressed += CanvasPointerPressed;
         SheetCanvas.PointerMoved += CanvasPointerMoved;
         SheetCanvas.PointerReleased += CanvasPointerReleased;
+        SheetCanvas.PointerCaptureLost += (_, e) =>
+        {
+            if (_holeDrag?.Pointer == e.Pointer) ClearHoleDrag();
+            _panning = false;
+        };
         UpdateSummary();
         // Open a DXF directly from the command line, without a file-picker.
         // This is also useful for file associations and UI acceptance tests.
@@ -281,6 +292,11 @@ public partial class MainWindow : Window
 
     private void CanvasPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        if (_holeDrag is not null)
+        {
+            e.Handled = true;
+            return;
+        }
         var pointer = e.GetPosition(SheetCanvas);
         var factor = e.Delta.Y > 0 ? 1.15 : 1 / 1.15;
         var newZoom = Math.Clamp(_zoom * factor, 0.2, 40);
@@ -295,6 +311,7 @@ public partial class MainWindow : Window
 
     private void CanvasPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (_holeDrag is not null) return;
         var current = e.GetCurrentPoint(SheetCanvas);
         if (current.Properties.IsRightButtonPressed || current.Properties.IsMiddleButtonPressed)
         {
@@ -322,6 +339,13 @@ public partial class MainWindow : Window
                 SelectCircularHole(_dxfPreview, holeIndex);
                 StatusText.Text = "Отверстие выбрано. Чертёж не изменён.";
                 RenderSheet();
+                if (current.Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
+                {
+                    _holeDrag = new HoleDrag(e.Pointer, _dxfPreview, holeIndex,
+                        _dxfPreview.Shapes.OfType<DxfCircle>().ElementAt(holeIndex),
+                        canvasPoint, _viewScale, _viewOx, _viewOy, _viewInvertsY);
+                    e.Pointer.Capture(SheetCanvas);
+                }
                 e.Handled = true;
                 return;
             }
@@ -369,6 +393,34 @@ public partial class MainWindow : Window
 
     private void CanvasPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (_holeDrag is { } drag && drag.Pointer == e.Pointer)
+        {
+            var position = e.GetPosition(SheetCanvas);
+            if (TryHoleDragCenter(drag, position, out var center))
+            {
+                if (_holeDragGuide is null)
+                {
+                    _holeDragGuide = new Ellipse
+                    {
+                        Width = 2 * drag.Hole.Radius * drag.Scale,
+                        Height = 2 * drag.Hole.Radius * drag.Scale,
+                        Stroke = Brush.Parse("#FFD36B"),
+                        StrokeThickness = 2,
+                        StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 4, 3 },
+                        IsHitTestVisible = false
+                    };
+                }
+                if (!SheetCanvas.Children.Contains(_holeDragGuide))
+                    SheetCanvas.Children.Add(_holeDragGuide);
+                Canvas.SetLeft(_holeDragGuide, drag.OriginX + (center.X - drag.Hole.Radius) * drag.Scale);
+                Canvas.SetTop(_holeDragGuide, drag.OriginY + (drag.InvertsY ? -center.Y : center.Y) *
+                    drag.Scale - drag.Hole.Radius * drag.Scale);
+            }
+            else if (_holeDragGuide is not null)
+                SheetCanvas.Children.Remove(_holeDragGuide);
+            e.Handled = true;
+            return;
+        }
         if (!_panning) return;
         var pt = e.GetPosition(SheetCanvas);
         _panX += pt.X - _lastPointer.X;
@@ -377,8 +429,41 @@ public partial class MainWindow : Window
         RenderSheet();
     }
 
-    private void CanvasPointerReleased(object? sender, PointerReleasedEventArgs e)
+    private bool TryHoleDragCenter(HoleDrag drag, Point position, out PreviewPoint center)
     {
+        center = default;
+        if (!ReferenceEquals(drag.Document, _dxfPreview) || ActiveCircularHoleIndex != drag.Index ||
+            drag.Scale != _viewScale || drag.OriginX != _viewOx || drag.OriginY != _viewOy ||
+            drag.InvertsY != _viewInvertsY) return false;
+        var dx = position.X - drag.Start.X;
+        var dy = position.Y - drag.Start.Y;
+        if (dx * dx + dy * dy < HoleDragThreshold * HoleDragThreshold) return false;
+        center = new PreviewPoint(drag.Hole.Center.X + dx / drag.Scale,
+            drag.Hole.Center.Y + dy / (drag.InvertsY ? -drag.Scale : drag.Scale));
+        return true;
+    }
+
+    private void ClearHoleDrag()
+    {
+        _holeDrag = null;
+        if (_holeDragGuide is not null) SheetCanvas.Children.Remove(_holeDragGuide);
+        _holeDragGuide = null;
+    }
+
+    private async void CanvasPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_holeDrag is { } drag && drag.Pointer == e.Pointer)
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            var move = TryHoleDragCenter(drag, e.GetPosition(SheetCanvas), out var center);
+            ClearHoleDrag();
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            if (move)
+                await ApplyCircleHoleEdit(drag.Document, drag.Index, center, drag.Hole.Radius * 2,
+                    preserveView: true);
+            return;
+        }
         if (!_panning) return;
         _panning = false;
         e.Pointer.Capture(null);
@@ -2658,13 +2743,10 @@ public partial class MainWindow : Window
     private async void EditCircleHoleClicked(object? sender,
         Avalonia.Interactivity.RoutedEventArgs e)
     {
-        _dxfDiagnostics = _dxfDiagnostics.Where(f => f.CirclePlacement is null).ToArray();
         try
         {
             if (_dxfPreview is null)
                 throw new FormatException("Сначала откройте DXF.");
-            if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
-                throw new FormatException("Некорректный допуск DXF.");
             if (!int.TryParse(HoleCircleIndexBox.Text, NumberStyles.Integer,
                     CultureInfo.InvariantCulture, out var circleNumber) || circleNumber < 1)
                 throw new FormatException("Номер отверстия CIRCLE должен быть положительным.");
@@ -2676,8 +2758,27 @@ public partial class MainWindow : Window
                 !Coordinate(HoleCenterYBox.Text, out var cy) ||
                 !Coordinate(HoleDiameterBox.Text, out var diameter))
                 throw new FormatException("Неверные координаты или диаметр отверстия.");
+            await ApplyCircleHoleEdit(_dxfPreview, circleNumber - 1, new PreviewPoint(cx, cy),
+                diameter, preserveView: false);
+        }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        {
+            StatusText.Text = "Изменение отверстия отклонено: " + ex.Message;
+        }
+    }
+
+    private async System.Threading.Tasks.Task ApplyCircleHoleEdit(
+        DxfImportResult document, int index, PreviewPoint center, double diameter, bool preserveView)
+    {
+        _dxfDiagnostics = _dxfDiagnostics.Where(f => f.CirclePlacement is null).ToArray();
+        try
+        {
+            if (!ReferenceEquals(document, _dxfPreview))
+                throw new FormatException("Чертёж изменился. Выберите отверстие заново.");
+            if (!TryParseGeometryTolerance(DxfToleranceBox.Text, out var toleranceMm))
+                throw new FormatException("Некорректный допуск DXF.");
             var updated = PreviewCircleHoleEditor.SetHole(
-                _dxfPreview, circleNumber - 1, new PreviewPoint(cx,cy),
+                document, index, center,
                 diameter, toleranceMm);
             var paths = PreviewDxfExporter.ValidateDocument(updated, toleranceMm);
             var exported = PreviewDxfExporter.Export(paths, toleranceMm);
@@ -2688,16 +2789,16 @@ public partial class MainWindow : Window
 
             // Preserve the actual CIRCLE entity for subsequent edits. Mutate the
             // preview only after all topology and serialization checks succeed.
-            var keepSelection = ActiveCircularHoleIndex == circleNumber - 1;
+            var keepSelection = ActiveCircularHoleIndex == index;
             if (!await CommitDxfPreview(updated)) return;
             if (keepSelection && _dxfPreview is { } edited)
-                SelectCircularHole(edited, circleNumber - 1);
-            ResetView();
+                SelectCircularHole(edited, index);
+            if (!preserveView) ResetView();
             UpdatePartCard();
             UpdateHoleSummary();
             PanelTitle.Text = "DXF: редактирование круглого отверстия, только предпросмотр";
-            StatusText.Text = $"Отверстие CIRCLE №{circleNumber}: " +
-                $"центр ({cx:0.###}; {cy:0.###}), Ø{diameter:0.###} мм; " +
+            StatusText.Text = (preserveView ? "Отверстие перемещено: " : $"Отверстие CIRCLE №{index + 1}: ") +
+                $"центр ({center.X:0.###}; {center.Y:0.###}), Ø{diameter:0.###} мм; " +
                 $"чистая площадь {topology.NetAreaMm2:0.###} мм². " +
                 "CAM и резка запрещены.";
             RenderSheet();
