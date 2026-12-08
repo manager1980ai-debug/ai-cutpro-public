@@ -62,7 +62,9 @@ public partial class MainWindow : Window
     private const double HoleDragThreshold = 4;
 
 
-    public MainWindow()
+    public MainWindow() : this(openCommandLine: true) { }
+
+    private MainWindow(bool openCommandLine)
     {
         InitializeComponent();
         ShowProjectFields(_project);
@@ -76,6 +78,7 @@ public partial class MainWindow : Window
             _panning = false;
         };
         UpdateSummary();
+        if (!openCommandLine) return;
         // Open a DXF directly from the command line, without a file-picker.
         // This is also useful for file associations and UI acceptance tests.
         Opened += (_, _) =>

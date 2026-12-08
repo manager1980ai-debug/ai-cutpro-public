@@ -1,0 +1,86 @@
+"""Open a synthetic PNG using the native picker and build separate editable geometry."""
+import hashlib
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
+from PIL import Image, ImageDraw
+from pywinauto import Desktop
+from windows_sidebar import by_id, wait_main
+
+
+def check(executable, source):
+    before = hashlib.sha256(source.read_bytes()).digest()
+    proc = subprocess.Popen([str(executable)], cwd=executable.parent)
+    desktop = Desktop(backend="uia")
+
+    def wait(find, label):
+        deadline = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < deadline:
+            item = find()
+            if item:
+                return item
+            time.sleep(0.2)
+        raise RuntimeError(f"Native scan review: missing {label}")
+
+    def window(title):
+        return next((w for w in desktop.windows(process=proc.pid, visible_only=True)
+                     if w.window_text() == title), None)
+
+    def control(w, identity):
+        return wait(lambda: by_id(w, identity), identity)
+
+    def apply(w, identity):
+        control(w, identity).iface_invoke.Invoke()
+
+    try:
+        main = wait_main(proc)
+        apply(main, "OpenScanSketch")
+        picker = wait(lambda: window("Выбрать скан или фото эскиза"), "file picker")
+        file_name = wait(lambda: next((e for e in picker.descendants(control_type="Edit")
+                            if e.element_info.automation_id in ("1148", "1001")
+                            and e.is_visible() and e.is_enabled()), None), "file name")
+        file_name.set_focus()
+        file_name.type_keys("^a", set_foreground=True)
+        file_name.type_keys(str(source), with_spaces=True, pause=0.01, set_foreground=True)
+        if file_name.iface_value.CurrentValue != str(source):
+            raise RuntimeError("The native picker did not get the exact scan filename")
+        file_name.type_keys("{ENTER}", set_foreground=True)
+        review = wait(lambda: window("AI CutPro | Размеры со скана"), "scan size review")
+        apply(review, "ScanBuildDrawing")
+        wait(lambda: "Сначала сверьте" in control(review, "ScanValidationMessage").window_text(),
+             "explicit confirmation refusal")
+        control(review, "ScanPlateWidth").iface_value.SetValue("150")
+        control(review, "ScanPlateHeight").iface_value.SetValue("100")
+        apply(review, "ScanAddHole")
+        for identity, value in (("ScanHoleX", "40"), ("ScanHoleY", "30"), ("ScanHoleDiameter", "8")):
+            control(review, identity).iface_value.SetValue(value)
+        time.sleep(0.3)
+        control(review, "ScanConfirmValues").iface_toggle.Toggle()
+        apply(review, "ScanBuildDrawing")
+        editor = wait(lambda: window("AI CutPro | Чертёж по скану"), "separate drawing editor")
+        wait(lambda: any("2D-чертёж по подтверждённым размерам" in t.window_text()
+                         for t in editor.descendants(control_type="Text")), "generated geometry")
+        if editor.handle == main.handle or hashlib.sha256(source.read_bytes()).digest() != before:
+            raise RuntimeError("The original scan or source editor was replaced")
+        print("GUI scan review PASS: native PNG picker, explicit confirmation, separate 2D editor, original unchanged")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="cutpro-scan-") as temp:
+        path = pathlib.Path(temp) / "plate-scan.png"
+        image = Image.new("RGB", (380, 260), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((40, 30, 340, 230), outline="black", width=2)
+        draw.ellipse((112, 162, 128, 178), outline="black", width=2)
+        draw.text((170, 239), "150", fill="black")
+        draw.text((10, 112), "100", fill="black")
+        draw.text((138, 155), "D8", fill="black")
+        image.save(path)
+        check(pathlib.Path(sys.argv[1]).resolve(strict=True), path)

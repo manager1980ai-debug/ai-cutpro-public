@@ -30,6 +30,8 @@
             </StackPanel.Styles>
             <TextBlock Text="Работа с чертежом" Foreground="#E8F4FF" FontSize="18" FontWeight="Bold"/>
             <Button Content="Открыть DXF (предпросмотр)" Click="ImportDxfClicked"/>
+            <Button Content="Открыть скан или фото" Click="OpenScanSketchClicked"
+                    AutomationProperties.AutomationId="OpenScanSketch"/>
             <Button Content="Экранные контуры DXF" Click="ShowDxfContourScreenClicked"/>
             <Button Content="Диагностика DXF (все замечания)" Click="ShowDxfDiagnosticsClicked"/>
             <Button Content="Сохранить проверенные контуры DXF" Click="ExportEditedDxfClicked"/>

@@ -6,6 +6,8 @@ static void Assert(bool condition, string message)
     if (!condition) throw new Exception("CHECK FAILED: " + message);
 }
 
+ConfirmedScanPlateChecks.Run();
+
 // Canvas hit test for DXF LINE selection: nearest valid segment wins,
 // ambiguous/invalid or distant clicks must not silently select a cutting line.
 var hitLines = new DxfLine[]
