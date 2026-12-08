@@ -73,30 +73,31 @@ def check(executable, source):
             observed = [(w.window_text(), w.element_info.class_name) for w in
                         desktop.windows(process=proc.pid) + main.descendants(control_type="Window")]
             raise RuntimeError(f"{err}; windows={observed!r}; status={labels[-12:]!r}") from err
-        # Windows runners may use DOS-style temporary paths (e.g. RUNNER~1).
-        # SendKeys treats characters such as ~ and braces as special keys.
-        # Paste actual Unicode text into the synthetic test's own picker.
-        file_name.click_input()
+        # Navigate to the synthetic fixture's folder and open the actual
+        # list item rather than submitting a path via the filename edit's
+        # autocomplete control (which can intercept both Enter and Open).
+        picker.set_focus()
+        picker.type_keys("%d", set_foreground=True)
         win32clipboard.OpenClipboard()
         try:
             win32clipboard.EmptyClipboard()
-            win32clipboard.SetClipboardText(str(source), win32clipboard.CF_UNICODETEXT)
+            win32clipboard.SetClipboardText(str(source.parent), win32clipboard.CF_UNICODETEXT)
         finally:
             win32clipboard.CloseClipboard()
-        file_name.type_keys("^a^v", set_foreground=True, pause=0.15)
+        picker.type_keys("^a^v{ENTER}", set_foreground=False, pause=0.15)
+
+        def scan_item():
+            return next((item for item in picker.descendants(control_type="ListItem")
+                         if item.is_visible()
+                         and item.window_text() in (source.name, source.stem)), None)
+
         try:
-            wait(lambda: file_name.iface_value.CurrentValue == str(source), "exact scan filename")
+            wait(scan_item, "scan file in the native folder view").double_click_input()
         except RuntimeError as err:
-            raise RuntimeError(f"{err}: expected {str(source)!r}, "
-                               f"observed {file_name.iface_value.CurrentValue!r}") from err
-        # Click the actual Open button: Enter in the filename edit can accept
-        # autocomplete without submitting the Windows dialog.
-        def open_button():
-            return next((b for b in picker.descendants(control_type="Button")
-                         if b.is_visible() and b.is_enabled()
-                         and (b.element_info.automation_id == "1"
-                              or b.window_text().replace("&", "") in ("Open", "Открыть"))), None)
-        wait(open_button, "native Open button").click_input()
+            visible = [(item.element_info.control_type, item.window_text())
+                       for item in picker.descendants()
+                       if item.is_visible() and item.window_text()]
+            raise RuntimeError(f"{err}; picker={visible[-35:]!r}") from err
         try:
             review = wait(lambda: window("AI CutPro | Размеры со скана"), "scan size review")
         except RuntimeError as err:
