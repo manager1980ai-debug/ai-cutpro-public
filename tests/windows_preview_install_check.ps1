@@ -30,8 +30,10 @@ if (Test-Path -LiteralPath $Destination) { throw 'Refusal created the destinatio
 
 & $installer -Archive $Archive -ExpectedSha256 $digest -ExpectedCommit $Commit -Destination $Destination | Out-Null
 $installedExe = Join-Path $Destination 'AICutPro.App.exe'
+$manifest = Get-Content -LiteralPath (Join-Path $Destination 'preview-manifest.json') -Raw | ConvertFrom-Json
+$expectedCount = if ($manifest.schema -eq 2) { 7 } else { 3 }
 if ((Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash -cne $referenceHash -or
-    @(Get-ChildItem -LiteralPath $Destination -Force).Count -ne 3) {
+    @(Get-ChildItem -LiteralPath $Destination -Force -File -Recurse).Count -ne $expectedCount) {
     throw 'Installed directory does not match the packaged candidate.'
 }
 Expect-Rejection { & $installer -Archive $Archive -ExpectedSha256 $digest -ExpectedCommit $Commit -Destination $Destination } 'new installation directory'
@@ -49,6 +51,10 @@ if ($env:OS -eq 'Windows_NT') {
     & $installer -Archive $tagged -ExpectedSha256 $digest -ExpectedCommit $Commit -Destination $taggedTarget | Out-Null
     $copiedMark = Get-Content -LiteralPath (Join-Path $taggedTarget 'AICutPro.App.exe') -Stream Zone.Identifier -Raw
     if ($copiedMark -cne $mark) { throw 'The installed EXE lost its Internet-origin mark.' }
+    if ($manifest.schema -eq 2) {
+        $ocrMark = Get-Content -LiteralPath (Join-Path $taggedTarget 'ocr/tesseract.exe') -Stream Zone.Identifier -Raw
+        if ($ocrMark -cne $mark) { throw 'The portable OCR lost its Internet-origin mark.' }
+    }
     Write-Output 'Windows preview Internet-origin mark PASS: preserved without launching the tagged file'
 }
 Write-Output 'Windows preview local installation PASS: exact files, wrong digest and revision refused, no overwrite'

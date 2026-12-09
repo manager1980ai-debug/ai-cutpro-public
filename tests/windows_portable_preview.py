@@ -13,6 +13,8 @@ MANIFEST = "preview-manifest.json"
 PACKAGE = "AI-CutPro-Windows-x64.zip"
 SCOPE = "Windows x64 portable preview; no machine control; no manual acceptance"
 EXPECTED = {EXE: 150_000_000, GUIDE: 65_536, MANIFEST: 16_384}
+OCR = {"ocr/tesseract.exe": 30_000_000, "ocr/tessdata/eng.traineddata": 10_000_000,
+       "ocr/NOTICE.txt": 1_000_000, "ocr/provenance.json": 65_536}
 
 
 def sha(data):
@@ -39,7 +41,7 @@ def bounded_file(path, limit):
     return path.read_bytes()
 
 
-def build(executable, guide, output, candidate):
+def build(executable, guide, output, candidate, ocr_dir=None):
     exact_candidate(candidate)
     exe_data = bounded_file(executable, EXPECTED[EXE])
     require_x64_pe(exe_data)
@@ -47,7 +49,11 @@ def build(executable, guide, output, candidate):
     if not guide_data.decode("utf-8").strip():
         raise ValueError("Windows quick-start documentation missing")
     contents = {EXE: exe_data, GUIDE: guide_data}
-    manifest = {"schema": 1, "candidate": candidate, "runtime": "win-x64", "self_contained": True,
+    if ocr_dir is not None:
+        for name, limit in OCR.items():
+            contents[name] = bounded_file(ocr_dir / name.removeprefix("ocr/"), limit)
+        require_x64_pe(contents["ocr/tesseract.exe"])
+    manifest = {"schema": 2 if ocr_dir is not None else 1, "candidate": candidate, "runtime": "win-x64", "self_contained": True,
                 "scope": SCOPE, "files": {name: {"bytes": len(data), "sha256": sha(data)}
                                          for name, data in contents.items()}}
     contents[MANIFEST] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
@@ -64,22 +70,26 @@ def build(executable, guide, output, candidate):
 
 def verify(archive, executable, candidate, destination=None):
     exact_candidate(candidate)
-    raw = bounded_file(archive, sum(EXPECTED.values()) + 500_000)
+    raw = bounded_file(archive, sum(EXPECTED.values()) + sum(OCR.values()) + 500_000)
     sidecar = bounded_file(archive.with_name(archive.name + ".sha256"), 512)
     if sidecar.decode("ascii").strip() != f"{sha(raw)}  {archive.name}":
         raise ValueError("Archive SHA-256 mismatch")
     from io import BytesIO
     with zipfile.ZipFile(BytesIO(raw), "r") as z:
         infos = z.infolist()
-        if (len(infos) != len(EXPECTED) or {i.filename for i in infos} != set(EXPECTED) or
-                any(i.file_size > EXPECTED[i.filename] for i in infos)):
+        limits = {**EXPECTED, **OCR} if any(i.filename in OCR for i in infos) else EXPECTED
+        if (len(infos) != len(limits) or {i.filename for i in infos} != set(limits) or
+                any(not 0 < i.file_size <= limits[i.filename] for i in infos)):
             raise ValueError("Unexpected ZIP entry names, duplicates or sizes")
         contents = {i.filename: z.read(i) for i in infos}
     packed_exe = contents[EXE]
     require_x64_pe(packed_exe)
     manifest = json.loads(contents[MANIFEST])
-    expected_files = {n: {"bytes": len(contents[n]), "sha256": sha(contents[n])} for n in (EXE, GUIDE)}
-    if manifest != {"schema": 1, "candidate": candidate, "runtime": "win-x64", "self_contained": True,
+    if limits is not EXPECTED:
+        require_x64_pe(contents["ocr/tesseract.exe"])
+    expected_files = {n: {"bytes": len(contents[n]), "sha256": sha(contents[n])}
+                      for n in limits if n != MANIFEST}
+    if manifest != {"schema": 1 if limits is EXPECTED else 2, "candidate": candidate, "runtime": "win-x64", "self_contained": True,
                     "scope": SCOPE, "files": expected_files}:
         raise ValueError("Manifest revision, package scope or file checksums mismatch")
     if sha(packed_exe) != sha(bounded_file(executable, EXPECTED[EXE])):
@@ -88,7 +98,9 @@ def verify(archive, executable, candidate, destination=None):
         destination.mkdir(parents=True, exist_ok=False)
         # Exact fixed names above; no generic extraction of archive entry paths.
         for name, data in contents.items():
-            (destination / name).write_bytes(data)
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     return manifest
 
 
@@ -100,12 +112,13 @@ def main():
     pack = sub.add_parser("pack")
     pack.add_argument("--guide", required=True, type=Path)
     pack.add_argument("--output", required=True, type=Path)
+    pack.add_argument("--ocr-dir", type=Path)
     check = sub.add_parser("verify")
     check.add_argument("--archive", required=True, type=Path)
     check.add_argument("--extract", type=Path)
     args = parser.parse_args()
     if args.action == "pack":
-        build(args.executable, args.guide, args.output, args.candidate)
+        build(args.executable, args.guide, args.output, args.candidate, args.ocr_dir)
     else:
         verify(args.archive, args.executable, args.candidate, args.extract)
         print("Windows portable preview archive PASS: exact x64 EXE, revision, archive and entry SHA-256")

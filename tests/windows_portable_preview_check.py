@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import zipfile
 
-from windows_portable_preview import EXE, GUIDE, MANIFEST, PACKAGE, build, sha, verify
+from windows_portable_preview import EXE, GUIDE, MANIFEST, OCR, PACKAGE, build, sha, verify
 
 CANDIDATE = "1" * 40
 
@@ -35,6 +35,26 @@ def main():
         verify(first, exe, CANDIDATE, dest)
         assert {p.name for p in dest.iterdir()} == {EXE, GUIDE, MANIFEST}
         assert (dest / EXE).read_bytes() == exe.read_bytes()
+        bundle = root / "runtime"
+        for name in OCR:
+            path = bundle / name.removeprefix("ocr/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(pe if path.suffix == ".exe" else b"fixture")
+        included = build(exe, guide, root / "included", CANDIDATE, bundle)
+        install = root / "with OCR"
+        manifest = verify(included, exe, CANDIDATE, install)
+        assert manifest["schema"] == 2
+        assert (install / "ocr/tessdata/eng.traineddata").read_bytes() == b"fixture"
+        assert (install / "ocr/tesseract.exe").read_bytes() == pe
+        wrong = root / "wrong-bundle" / PACKAGE
+        wrong.parent.mkdir()
+        with zipfile.ZipFile(included) as original, zipfile.ZipFile(wrong, "w") as z:
+            for name in original.namelist():
+                if not name.endswith("/NOTICE.txt"):
+                    z.writestr(name, original.read(name))
+        wrong.with_name(PACKAGE + ".sha256").write_text(
+            f"{sha(wrong.read_bytes())}  {PACKAGE}\n", encoding="ascii")
+        reject(lambda: verify(wrong, exe, CANDIDATE))
         reject(lambda: verify(first, exe, "2" * 40))
         exe.write_bytes(pe + b"different")
         reject(lambda: verify(first, exe, CANDIDATE))

@@ -20,26 +20,13 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
       - run: dotnet build src/AICutPro.App/AICutPro.App.csproj --configuration Release --no-restore
         if: matrix.os != 'ubuntu-latest'
-      - name: Install local Tesseract for the synthetic OCR check (Windows runner only)
-        if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          $uri = 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe'
-          $installer = Join-Path $env:RUNNER_TEMP 'aicutpro-ocr-ci.exe'
-          Invoke-WebRequest -Uri $uri -OutFile $installer
-          $expected = 'BEE9E3434BD94FD65387D9BE28CD467A41F61B1275383B55B0F59A1331270AE4'
-          if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne $expected) {
-            throw 'Unexpected Tesseract installer SHA-256'
-          }
-          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Tesseract setup failed: $($process.ExitCode)" }
       - name: Install local Tesseract for the synthetic OCR check (Ubuntu runner only)
         if: matrix.os == 'ubuntu-latest'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
       - name: Read one cropped size using real offline OCR and reject two labels
-        if: matrix.os != 'macos-latest'
+        if: matrix.os == 'ubuntu-latest'
         run: dotnet run --project tests/AICutPro.ScanNumber.Checks --configuration Release
       - name: Fetch and verify the original LattePanda R2013 drawing
         run: python tests/fetch_lattepanda_dxf.py external-dxf-fixtures/input/lattepanda-stand.dxf
@@ -104,13 +91,19 @@ jobs:
       - name: Publish Windows preview (self-contained, no machine control)
         if: matrix.os == 'windows-latest'
         run: dotnet publish src/AICutPro.App/AICutPro.App.csproj --configuration Release --runtime win-x64 --self-contained true --output dist/AI-CutPro-Windows-Preview -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:AICutProBuildNumber=$env:GITHUB_RUN_NUMBER -p:AICutProBuildCommit=$env:GITHUB_SHA
+      - name: Build portable Windows OCR runtime and record source and licenses
+        if: matrix.os == 'windows-latest'
+        run: |
+          & ./packaging/Build-PortableOcr.ps1 -OutputDirectory dist/AI-CutPro-Windows-Preview/ocr
+          $ocr = 'dist/AI-CutPro-Windows-Preview/ocr'
+          dotnet run --project tests/AICutPro.ScanNumber.Checks --configuration Release -- "$ocr/tesseract.exe" "$ocr/tessdata"
       - name: Pack exact Windows x64 preview and verify its ZIP before extraction
         if: matrix.os == 'windows-latest'
         run: |
           $unpack = Join-Path $env:RUNNER_TEMP 'AI CutPro - первый запуск'
           $candidate = "${{ github.sha }}"
           $exe = 'dist/AI-CutPro-Windows-Preview/AICutPro.App.exe'
-          python tests/windows_portable_preview.py --candidate $candidate --executable $exe pack --guide docs/WINDOWS_PREVIEW_START_RU.md --output dist/AI-CutPro-Portable
+          python tests/windows_portable_preview.py --candidate $candidate --executable $exe pack --guide docs/WINDOWS_PREVIEW_START_RU.md --ocr-dir dist/AI-CutPro-Windows-Preview/ocr --output dist/AI-CutPro-Portable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/windows_portable_preview.py --candidate $candidate --executable $exe verify --archive dist/AI-CutPro-Portable/AI-CutPro-Windows-x64.zip --extract $unpack
       - name: Install the verified Windows preview into a fresh user directory
@@ -171,7 +164,9 @@ jobs:
       - name: Windows opens a scan and builds verified separate 2D geometry
         if: runner.os == 'Windows'
         timeout-minutes: 2
-        run: python -u tests/windows_scan_sketch.py dist/AI-CutPro-Windows-Preview/AICutPro.App.exe
+        run: |
+          $unpack = Join-Path $env:RUNNER_TEMP 'AI CutPro - установка'
+          python -u tests/windows_scan_sketch.py (Join-Path $unpack 'AICutPro.App.exe') --bundled-ocr
       - name: Windows native standalone Open and analytic area of Framedeck J2 R14
         if: matrix.os == 'windows-latest'
         timeout-minutes: 2

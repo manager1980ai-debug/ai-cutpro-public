@@ -74,10 +74,14 @@ public partial class MainWindow
         bitmap.Save(normalized);
         var imageBytes = normalized.ToArray();
         var suggestions = await System.Threading.Tasks.Task.Run(() => SuggestScanContours(imageBytes));
-        var reader = LocalScanNumberReader.FindExecutable();
+        var bundled = Path.Combine(AppContext.BaseDirectory, "ocr", "tesseract.exe");
+        var modelPath = Path.Combine(AppContext.BaseDirectory, "ocr", "tessdata");
+        var useBundle = OperatingSystem.IsWindows() && File.Exists(bundled)
+            && File.Exists(Path.Combine(modelPath, "eng.traineddata"));
+        var reader = useBundle ? bundled : LocalScanNumberReader.FindExecutable();
         var dialog = new ScanReviewWindow(name, bitmap, suggestions,
             region => SuggestScanContours(imageBytes, region),
-            reader is null ? null : region => LocalScanNumberReader.ReadAsync(reader, imageBytes, region));
+            reader is null ? null : region => LocalScanNumberReader.ReadAsync(reader, imageBytes, region, useBundle ? modelPath : null));
         var drawing = await dialog.ShowDialog<DxfImportResult?>(this);
         if (drawing is null) return;
 
@@ -172,13 +176,15 @@ internal sealed class ScanReviewWindow : Window
         ScanNumberCandidate? number = null;
         var readingNumber = false;
         var numberHint = Label(readNumber is null
-            ? "Локальный Tesseract не найден. Размеры можно ввести вручную."
+            ? "Распознавание недоступно в этой установке. Размеры можно ввести вручную."
             : "Для считывания обведите одно напечатанное число без обозначений. Проверьте, что размер на листе в миллиметрах.");
         AutomationProperties.SetAutomationId(numberHint, "ScanReadNumberStatus");
         var read = new Button { Content = "Прочитать выделенное число", IsEnabled = false };
         AutomationProperties.SetAutomationId(read, "ScanReadNumber");
         var widthFromScan = new Button { Content = "Подставить в ширину", IsVisible = false };
         var heightFromScan = new Button { Content = "Подставить в высоту", IsVisible = false };
+        AutomationProperties.SetAutomationId(widthFromScan, "ScanApplyReadWidth");
+        AutomationProperties.SetAutomationId(heightFromScan, "ScanApplyReadHeight");
         void ClearNumber()
         {
             number = null;

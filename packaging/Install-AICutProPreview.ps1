@@ -19,6 +19,11 @@ $limits = [System.Collections.Generic.Dictionary[string,long]]::new([StringCompa
 $limits.Add($exeName, 150000000)
 $limits.Add($guideName, 65536)
 $limits.Add($manifestName, 16384)
+$ocrExe = 'ocr/tesseract.exe'
+$limits.Add($ocrExe, 30000000)
+$limits.Add('ocr/tessdata/eng.traineddata', 10000000)
+$limits.Add('ocr/NOTICE.txt', 1000000)
+$limits.Add('ocr/provenance.json', 65536)
 
 function Copy-ExactEntry($Entry, [IO.Stream]$Output) {
     $source = $Entry.Open()
@@ -68,7 +73,7 @@ $archivePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFrom
 $package = [IO.File]::Open($archivePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
 $staging = $null
 try {
-    if ($package.Length -le 0 -or $package.Length -gt 151000000) { throw 'Preview ZIP size is invalid.' }
+    if ($package.Length -le 0 -or $package.Length -gt 192000000) { throw 'Preview ZIP size is invalid.' }
     if ((Get-FileHash -Algorithm SHA256 -InputStream $package).Hash -ine $ExpectedSha256) {
         throw 'Preview ZIP SHA-256 does not match the trusted digest.'
     }
@@ -83,7 +88,16 @@ try {
             }
             $entries.Add($entry.FullName, $entry)
         }
-        if ($entries.Count -ne $limits.Count) { throw 'The preview ZIP is incomplete.' }
+        $bundledOcr = $entries.Count -eq $limits.Count
+        if ($entries.Count -ne 3 -and !$bundledOcr) { throw 'The preview ZIP is incomplete.' }
+        $payload = @($exeName, $guideName)
+        if ($bundledOcr) {
+            $payload += @($ocrExe, 'ocr/tessdata/eng.traineddata', 'ocr/NOTICE.txt', 'ocr/provenance.json')
+        }
+        foreach ($name in ($payload + $manifestName)) {
+            if (!$entries.ContainsKey($name)) { throw 'The preview ZIP is incomplete.' }
+        }
+        $schema = if ($bundledOcr) { 2 } else { 1 }
 
         $manifestBytes = [IO.MemoryStream]::new()
         try {
@@ -92,14 +106,14 @@ try {
             $manifest = $strictUtf8.GetString($manifestBytes.ToArray()) | ConvertFrom-Json
         } finally { $manifestBytes.Dispose() }
 
-        if ($manifest.schema -cne 1 -or $manifest.candidate -cne $commit -or
+        if ($manifest.schema -cne $schema -or $manifest.candidate -cne $commit -or
             $manifest.runtime -cne 'win-x64' -or
             $manifest.self_contained -isnot [bool] -or !$manifest.self_contained -or
             $manifest.scope -cne 'Windows x64 portable preview; no machine control; no manual acceptance' -or
-            @($manifest.files.PSObject.Properties).Count -ne 2) {
+            @($manifest.files.PSObject.Properties).Count -ne $payload.Count) {
             throw 'Unexpected preview revision, runtime or scope.'
         }
-        foreach ($name in @($exeName, $guideName)) {
+        foreach ($name in $payload) {
             $meta = $manifest.files.PSObject.Properties[$name].Value
             if ($meta.bytes -ne $entries[$name].Length -or $meta.sha256 -cnotmatch '\A[0-9a-f]{64}\z') {
                 throw "Invalid manifest for $name."
@@ -110,8 +124,9 @@ try {
         $work = Join-Path $parent ('.aicutpro-preview-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
         $staging = $work
-        foreach ($name in @($exeName, $guideName, $manifestName)) {
+        foreach ($name in ($payload + $manifestName)) {
             $file = Join-Path $staging $name
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file)) | Out-Null
             $output = [IO.File]::Open($file, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
             try {
                 Copy-ExactEntry $entries[$name] $output
@@ -123,11 +138,15 @@ try {
             }
         }
         Confirm-Amd64Image (Join-Path $staging $exeName)
+        if ($bundledOcr) { Confirm-Amd64Image (Join-Path $staging $ocrExe) }
         # Do not strip the Internet-origin mark from a downloaded package.
         if ($env:OS -eq 'Windows_NT' -and
             (Get-Item -LiteralPath $archivePath -Stream *).Stream -contains 'Zone.Identifier') {
             $zone = Get-Content -LiteralPath $archivePath -Stream Zone.Identifier -Raw
             Set-Content -LiteralPath (Join-Path $staging $exeName) -Stream Zone.Identifier -Value $zone -NoNewline
+            if ($bundledOcr) {
+                Set-Content -LiteralPath (Join-Path $staging $ocrExe) -Stream Zone.Identifier -Value $zone -NoNewline
+            }
         }
         [IO.Directory]::Move($staging, $target)
         $staging = $null

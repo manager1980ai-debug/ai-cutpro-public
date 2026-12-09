@@ -1,18 +1,24 @@
 """Open a synthetic PNG using the native picker and build separate editable geometry."""
 import hashlib
 import pathlib
+import os
 import subprocess
 import sys
 import tempfile
 import time
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from pywinauto import Desktop
 import win32clipboard
 from windows_sidebar import by_id, wait_main
 
 
-def check(executable, source):
+def check(executable, source, bundled_ocr=False):
+    if bundled_ocr:
+        assert (executable.parent / "ocr/tesseract.exe").is_file()
+        assert (executable.parent / "ocr/tessdata/eng.traineddata").is_file()
+        for env in ("ProgramFiles", "ProgramFiles(x86)"):
+            assert not (pathlib.Path(os.environ[env]) / "Tesseract-OCR/tesseract.exe").exists()
     before = hashlib.sha256(source.read_bytes()).digest()
     proc = subprocess.Popen([str(executable)], cwd=executable.parent)
     desktop = Desktop(backend="uia")
@@ -136,15 +142,27 @@ def check(executable, source):
             return (window_rect.left + x0 + round(x * (x1 - x0)),
                     window_rect.top + y0 + round(y * (y1 - y0)))
 
-        start = move_point(0.02, 0.04)
-        finish = move_point(0.48, 0.96)
-        mouse.move(coords=start)
-        mouse.press(coords=start)
-        try:
-            mouse.move(coords=finish)
-            time.sleep(0.15)
-        finally:
-            mouse.release(coords=finish)
+        def select(left, top, right, bottom):
+            start, finish = move_point(left, top), move_point(right, bottom)
+            mouse.move(coords=start)
+            mouse.press(coords=start)
+            try:
+                mouse.move(coords=finish)
+                time.sleep(0.15)
+            finally:
+                mouse.release(coords=finish)
+
+        if bundled_ocr:
+            select(0.52, 0.74, 0.97, 0.97)
+            apply(review, "ScanReadNumber")
+            wait(lambda: "Предложено: 150 мм" in control(review, "ScanReadNumberStatus").window_text(),
+                 "printed width read by bundled OCR")
+            control(review, "ScanPlateWidth").iface_value.SetValue("123")
+            apply(review, "ScanApplyReadWidth")
+            if float(control(review, "ScanPlateWidth").iface_value.CurrentValue) != 150:
+                raise RuntimeError("OCR suggestion was not applied to width")
+            print("GUI bundled scan OCR PASS: printed width read from the installed ZIP and applied only on request")
+        select(0.02, 0.04, 0.48, 0.96)
         wait(lambda: "Выбранная область: возможных отверстий 1" in status.window_text(),
              "one hole in the selected left view")
         print("GUI scan region PASS: mouse isolates one view on a two-view scan")
@@ -176,7 +194,8 @@ def check(executable, source):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cutpro-scan-") as temp:
         path = pathlib.Path(temp) / "plate-scan.png"
-        image = Image.new("RGB", (760, 260), (241, 243, 247))
+        bundled = "--bundled-ocr" in sys.argv[2:]
+        image = Image.new("RGB", (760, 340 if bundled else 260), (241, 243, 247))
         draw = ImageDraw.Draw(image)
         draw.rectangle((40, 30, 340, 230), outline="black", width=2)
         draw.ellipse((112, 162, 128, 178), outline="black", width=2)
@@ -186,5 +205,8 @@ if __name__ == "__main__":
         draw.rectangle((420, 30, 720, 230), outline="black", width=2)
         draw.ellipse((502, 150, 518, 166), outline="black", width=2)
         draw.ellipse((602, 100, 626, 124), outline="black", width=2)
+        if bundled:
+            font = ImageFont.truetype(str(pathlib.Path(os.environ["WINDIR"]) / "Fonts/arial.ttf"), 47)
+            draw.text((505, 260), "150", fill="black", font=font)
         image.save(path)
-        check(pathlib.Path(sys.argv[1]).resolve(strict=True), path)
+        check(pathlib.Path(sys.argv[1]).resolve(strict=True), path, bundled)
