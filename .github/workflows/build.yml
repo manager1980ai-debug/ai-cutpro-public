@@ -20,6 +20,27 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
       - run: dotnet build src/AICutPro.App/AICutPro.App.csproj --configuration Release --no-restore
         if: matrix.os != 'ubuntu-latest'
+      - name: Install local Tesseract for the synthetic OCR check (Windows runner only)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $uri = 'https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'aicutpro-ocr-ci.exe'
+          Invoke-WebRequest -Uri $uri -OutFile $installer
+          $expected = 'BEE9E3434BD94FD65387D9BE28CD467A41F61B1275383B55B0F59A1331270AE4'
+          if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne $expected) {
+            throw 'Unexpected Tesseract installer SHA-256'
+          }
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Tesseract setup failed: $($process.ExitCode)" }
+      - name: Install local Tesseract for the synthetic OCR check (Ubuntu runner only)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+      - name: Read one cropped size using real offline OCR and reject two labels
+        if: matrix.os != 'macos-latest'
+        run: dotnet run --project tests/AICutPro.ScanNumber.Checks --configuration Release
       - name: Fetch and verify the original LattePanda R2013 drawing
         run: python tests/fetch_lattepanda_dxf.py external-dxf-fixtures/input/lattepanda-stand.dxf
       - name: Fetch and verify the original Framedeck R14 drawing
