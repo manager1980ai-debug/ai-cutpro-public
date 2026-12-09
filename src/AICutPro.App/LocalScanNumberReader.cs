@@ -56,7 +56,13 @@ internal static class LocalScanNumberReader
         if (tessdataPath is not null)
         {
             process.StartInfo.ArgumentList.Add("--tessdata-dir");
-            process.StartInfo.ArgumentList.Add(tessdataPath);
+            // Windows starts the child with a Unicode working directory. Pass the
+            // bundled model folder as an ASCII relative argument so the native
+            // CLI does not have to decode the user's installation/profile name.
+            var bundledData = Path.Combine(process.StartInfo.WorkingDirectory, "tessdata");
+            var useRelative = OperatingSystem.IsWindows() && string.Equals(
+                Path.GetFullPath(tessdataPath), bundledData, StringComparison.OrdinalIgnoreCase);
+            process.StartInfo.ArgumentList.Add(useRelative ? "tessdata" : tessdataPath);
         }
         process.StartInfo.ArgumentList.Add("-c");
         process.StartInfo.ArgumentList.Add("tessedit_create_tsv=1");
