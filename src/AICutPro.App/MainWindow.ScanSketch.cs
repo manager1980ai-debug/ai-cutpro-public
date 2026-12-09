@@ -74,7 +74,10 @@ public partial class MainWindow
         bitmap.Save(normalized);
         var imageBytes = normalized.ToArray();
         var suggestions = await System.Threading.Tasks.Task.Run(() => SuggestScanContours(imageBytes));
-        var dialog = new ScanReviewWindow(name, bitmap, suggestions, region => SuggestScanContours(imageBytes, region));
+        var reader = LocalScanNumberReader.FindExecutable();
+        var dialog = new ScanReviewWindow(name, bitmap, suggestions,
+            region => SuggestScanContours(imageBytes, region),
+            reader is null ? null : region => LocalScanNumberReader.ReadAsync(reader, imageBytes, region));
         var drawing = await dialog.ShowDialog<DxfImportResult?>(this);
         if (drawing is null) return;
 
@@ -124,7 +127,8 @@ internal sealed class ScanReviewWindow : Window
     private readonly List<(StackPanel Row, TextBox X, TextBox Y, TextBox D)> _rows = [];
 
     public ScanReviewWindow(string name, Bitmap bitmap, ScanContourSuggestions? suggestions,
-        Func<ScanImageRegion, ScanContourSuggestions?> suggestFromRegion)
+        Func<ScanImageRegion, ScanContourSuggestions?> suggestFromRegion,
+        Func<ScanImageRegion, System.Threading.Tasks.Task<ScanNumberCandidate?>>? readNumber)
     {
         Title = "AI CutPro | Размеры со скана";
         Width = 1040;
@@ -142,7 +146,7 @@ internal sealed class ScanReviewWindow : Window
 
         var fields = new StackPanel { Spacing = 8, Margin = new Thickness(12) };
         fields.Children.Add(Label("Прямоугольная деталь с круглыми отверстиями"));
-        fields.Children.Add(Label("Подписи пока не распознаются автоматически. Перенесите размеры со скана вручную. Все поля в миллиметрах. X отсчитывается вправо, Y вверх от нижнего левого угла детали."));
+        fields.Children.Add(Label("Все поля в миллиметрах. Значения можно ввести вручную или сверить предложенное число с оригиналом. X отсчитывается вправо, Y вверх от нижнего левого угла детали."));
         fields.Children.Add(Label("Ширина детали, мм"));
         fields.Children.Add(_width);
         fields.Children.Add(Label("Высота детали, мм"));
@@ -164,10 +168,69 @@ internal sealed class ScanReviewWindow : Window
             UpdateHint(value is null
                 ? $"{area}: уверенной подсказки нет. Отверстия можно ввести вручную."
                 : $"{area}: возможных отверстий {value.Holes.Count}. Подсказка по контуру, не по цифрам.", value);
+        ScanImageRegion? currentSelection = null;
+        ScanNumberCandidate? number = null;
+        var readingNumber = false;
+        var numberHint = Label(readNumber is null
+            ? "Локальный Tesseract не найден. Размеры можно ввести вручную."
+            : "Для считывания обведите одно напечатанное число без обозначений. Проверьте, что размер на листе в миллиметрах.");
+        AutomationProperties.SetAutomationId(numberHint, "ScanReadNumberStatus");
+        var read = new Button { Content = "Прочитать выделенное число", IsEnabled = false };
+        AutomationProperties.SetAutomationId(read, "ScanReadNumber");
+        var widthFromScan = new Button { Content = "Подставить в ширину", IsVisible = false };
+        var heightFromScan = new Button { Content = "Подставить в высоту", IsVisible = false };
+        void ClearNumber()
+        {
+            number = null;
+            widthFromScan.IsVisible = heightFromScan.IsVisible = false;
+        }
+        void ApplyReadNumber(TextBox field)
+        {
+            if (number is { } value)
+            {
+                field.Text = value.Millimetres.ToString("0.###", CultureInfo.CurrentCulture);
+                InvalidateReview();
+                ClearNumber();
+            }
+        }
+        widthFromScan.Click += (_, _) => ApplyReadNumber(_width);
+        heightFromScan.Click += (_, _) => ApplyReadNumber(_height);
         var selectionRevision = 0;
+        read.Click += async (_, _) =>
+        {
+            if (readingNumber || readNumber is null || currentSelection is not { } selected) return;
+            var revision = selectionRevision;
+            ClearNumber();
+            readingNumber = true;
+            read.IsEnabled = false;
+            numberHint.Text = "Читаю выделенное число…";
+            try
+            {
+                var detected = await System.Threading.Tasks.Task.Run(() => readNumber(selected));
+                if (revision != selectionRevision) return;
+                number = detected;
+                widthFromScan.IsVisible = heightFromScan.IsVisible = detected is not null;
+                numberHint.Text = detected is { } value
+                    ? $"Предложено: {value.Millimetres:0.###} мм. Проверьте число на изображении."
+                    : "Одно надёжно читаемое число не найдено. Уточните рамку или введите размер вручную.";
+            }
+            finally
+            {
+                readingNumber = false;
+                read.IsEnabled = currentSelection.HasValue;
+            }
+        };
         image.SelectionChanged += async region =>
         {
             var revision = ++selectionRevision;
+            currentSelection = region;
+            ClearNumber();
+            if (readNumber is not null)
+            {
+                read.IsEnabled = region.HasValue && !readingNumber;
+                numberHint.Text = region.HasValue ? "Для чтения в рамке должно быть только одно число." :
+                    "Обведите одно напечатанное число без обозначений.";
+            }
             InvalidateReview();
             if (region is not { } selected) { ShowResult("Весь лист", suggestions); return; }
             UpdateHint("Проверяю выбранную область…", null);
@@ -180,6 +243,13 @@ internal sealed class ScanReviewWindow : Window
         fields.Children.Add(hint);
         fields.Children.Add(reset);
         fields.Children.Add(apply);
+        fields.Children.Add(numberHint);
+        if (readNumber is not null)
+        {
+            fields.Children.Add(read);
+            fields.Children.Add(widthFromScan);
+            fields.Children.Add(heightFromScan);
+        }
         ShowResult("Весь лист", suggestions);
         fields.Children.Add(_holes);
         var add = new Button { Content = "Добавить отверстие" };

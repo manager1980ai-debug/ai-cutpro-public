@@ -7,6 +7,20 @@ static void Assert(bool condition, string message)
 }
 
 ConfirmedScanPlateChecks.Run();
+static string ScanWord(string score, string value) =>
+    "5\t1\t1\t1\t1\t1\t8\t8\t40\t20\t" + score + "\t" + value + "\n";
+Assert(ScanNumberCandidate.FromTesseractTsv(ScanWord("93.2", "123,5")) is { Millimetres: 123.5 },
+    "Recognized decimal comma is retained without guessing units");
+Assert(ScanNumberCandidate.FromTesseractTsv(ScanWord("82", "45.25")) is { Millimetres: 45.25 },
+    "Recognized decimal dot is retained");
+Assert(new[] {
+    ScanWord("62", "12"), ScanWord("94", "12 cm"), ScanWord("94", "Ø12"),
+    ScanWord("96", "1e3"), ScanWord("NaN", "10"), ScanWord("95", "12") + ScanWord("95", "34"),
+    ScanWord("97", "100001"), ScanWord("95", "0"),
+}.All(text => ScanNumberCandidate.FromTesseractTsv(text) is null),
+    "Uncertain, ambiguous, unit-bearing or out-of-range OCR is not used");
+Console.WriteLine("Scan label parsing PASS: single numeric suggestion, low confidence and ambiguity rejected");
+
 var contourMask = new byte[380 * 260];
 void TraceRect(int l, int t, int r, int b)
 {
