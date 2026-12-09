@@ -41,12 +41,18 @@ try {
     if ($LASTEXITCODE) { throw 'Could not enumerate static OCR packages' }
 } finally { Pop-Location }
 $inventory = [ordered]@{}
+$enabled = @()
 foreach ($line in ($packages | Sort-Object)) {
+    if ($line -match '^(?<name>[a-z0-9-]+)\[(?<feature>[a-z0-9-]+)\]:x64-windows-static\s') {
+        $enabled += "$($Matches.name)[$($Matches.feature)]"
+        continue
+    }
     if ($line -notmatch '^(?<name>[a-z0-9-]+):x64-windows-static\s+(?<version>\S+)') {
         throw "Unexpected vcpkg package entry: $line"
     }
     $inventory[$Matches.name] = $Matches.version
 }
+if ($enabled -match '^tesseract\[') { throw 'Unexpected optional Tesseract feature in portable OCR' }
 if (Compare-Object $licenses @($inventory.Keys)) { throw 'Review licensing for the changed static dependency inventory' }
 $notices = @('AI CutPro portable OCR: third-party license and copyright notices.')
 foreach ($name in $licenses) {
@@ -61,6 +67,7 @@ $notices -join "`n" | Set-Content -Encoding utf8 -LiteralPath (Join-Path $Output
     target = 'x64-windows-static'
     requested_features = @('tesseract[core]', 'leptonica[core]')
     packages = $inventory
+    enabled_features = $enabled
     engine_version = $version.Trim()
     exe_sha256 = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
     model_source = "$modelBase/eng.traineddata"
