@@ -7,6 +7,42 @@ static void Assert(bool condition, string message)
 }
 
 ConfirmedScanPlateChecks.Run();
+var contourMask = new byte[380 * 260];
+void TraceRect(int l, int t, int r, int b)
+{
+    for (var x = l; x <= r; x++) { contourMask[t * 380 + x] = 1; contourMask[b * 380 + x] = 1; }
+    for (var y = t; y <= b; y++) { contourMask[y * 380 + l] = 1; contourMask[y * 380 + r] = 1; }
+}
+void TraceCircle(int cx, int cy, int r)
+{
+    for (var degree = 0; degree < 360; degree++)
+    {
+        var angle = degree * Math.PI / 180;
+        var x = (int)Math.Round(cx + r * Math.Cos(angle));
+        var y = (int)Math.Round(cy + r * Math.Sin(angle));
+        contourMask[y * 380 + x] = 1;
+    }
+}
+TraceRect(40, 30, 340, 230);
+TraceCircle(120, 170, 8);
+TraceCircle(240, 110, 12);
+TraceRect(20, 248, 28, 256);
+var contourProposal = ScanContourDetector.Detect(contourMask, 380, 260);
+Assert(contourProposal?.Holes.Count == 2, "Two ring contours detected, isolated square ignored");
+var suggestedHoles = contourProposal!.Convert(150, 100);
+Assert(suggestedHoles[0] == new ScanHoleDimensions(40, 30, 8) &&
+       suggestedHoles[1] == new ScanHoleDimensions(100, 60, 12),
+    "Preview positions use operator-entered scale and bottom-left origin");
+var mismatchRejected = false;
+try { contourProposal.Convert(150, 180); }
+catch (FormatException) { mismatchRejected = true; }
+Assert(mismatchRejected, "Inconsistent aspect ratio refuses suggestions");
+TraceRect(62, 50, 180, 90);
+Assert(ScanContourDetector.Detect(contourMask, 380, 260) is null,
+    "Complex framed drawing must not be interpreted as a quick plate suggestion");
+Assert(ScanContourDetector.Detect(new byte[380 * 260], 380, 260) is null,
+    "Blank sketch must not invent suggestions");
+Console.WriteLine("Scan contour suggestion PASS: two circles, real scale, complex page and blank refused");
 PreviewPartInspectionChecks.Run();
 WorkspaceRulerChecks.Run();
 

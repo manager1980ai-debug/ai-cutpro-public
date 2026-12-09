@@ -113,9 +113,16 @@ def check(executable, source):
              "explicit confirmation refusal")
         control(review, "ScanPlateWidth").iface_value.SetValue("150")
         control(review, "ScanPlateHeight").iface_value.SetValue("100")
-        apply(review, "ScanAddHole")
-        for identity, value in (("ScanHoleX", "40"), ("ScanHoleY", "30"), ("ScanHoleDiameter", "8")):
-            control(review, identity).iface_value.SetValue(value)
+        apply(review, "ScanSuggestHoles")
+        for identity, expected in (("ScanHoleX", 40), ("ScanHoleY", 30), ("ScanHoleDiameter", 8)):
+            actual = control(review, identity).iface_value.CurrentValue
+            if abs(float(actual.replace(",", ".")) - expected) > 0.5:
+                raise RuntimeError(f"Unexpected suggested {identity}: {actual!r}")
+        control(review, "ScanHoleDiameter").iface_value.SetValue("10")
+        apply(review, "ScanBuildDrawing")
+        wait(lambda: "Сначала сверьте" in control(review, "ScanValidationMessage").window_text(),
+             "suggested dimensions still require explicit confirmation")
+        print("GUI scan suggestions PASS: scaled hole is editable and needs confirmation")
         time.sleep(0.3)
         control(review, "ScanConfirmValues").iface_toggle.Toggle()
         apply(review, "ScanBuildDrawing")

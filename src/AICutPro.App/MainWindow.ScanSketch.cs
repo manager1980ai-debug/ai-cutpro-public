@@ -70,7 +70,11 @@ public partial class MainWindow
         var ratio = Math.Min(1, 2000.0 / Math.Max(info.Width, info.Height));
         buffer.Position = 0;
         using var bitmap = Bitmap.DecodeToWidth(buffer, Math.Max(1, (int)Math.Round(info.Width * ratio)));
-        var dialog = new ScanReviewWindow(name, bitmap);
+        using var normalized = new MemoryStream();
+        bitmap.Save(normalized);
+        var imageBytes = normalized.ToArray();
+        var suggestions = await System.Threading.Tasks.Task.Run(() => SuggestScanContours(imageBytes));
+        var dialog = new ScanReviewWindow(name, bitmap, suggestions);
         var drawing = await dialog.ShowDialog<DxfImportResult?>(this);
         if (drawing is null) return;
 
@@ -87,6 +91,24 @@ public partial class MainWindow
         editor.UpdateSummary();
         editor.Show();
     }
+    private static ScanContourSuggestions? SuggestScanContours(byte[] imageBytes)
+    {
+        using var pixels = SKBitmap.Decode(imageBytes);
+        if (pixels is null) return null;
+        var ratio = Math.Min(1, 960.0 / Math.Max(pixels.Width, pixels.Height));
+        var width = Math.Max(1, (int)Math.Round(pixels.Width * ratio));
+        var height = Math.Max(1, (int)Math.Round(pixels.Height * ratio));
+        var mask = new byte[width * height];
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var c = pixels.GetPixel(x * pixels.Width / width, y * pixels.Height / height);
+            mask[y * width + x] = (byte)(c.Alpha > 128 &&
+                (299 * c.Red + 587 * c.Green + 114 * c.Blue) < 150_000 ? 1 : 0);
+        }
+        return ScanContourDetector.Detect(mask, width, height);
+    }
+
 }
 
 internal sealed class ScanReviewWindow : Window
@@ -98,7 +120,7 @@ internal sealed class ScanReviewWindow : Window
     private readonly StackPanel _holes = new() { Spacing = 6 };
     private readonly List<(StackPanel Row, TextBox X, TextBox Y, TextBox D)> _rows = [];
 
-    public ScanReviewWindow(string name, Bitmap bitmap)
+    public ScanReviewWindow(string name, Bitmap bitmap, ScanContourSuggestions? suggestions)
     {
         Title = "AI CutPro | Размеры со скана";
         Width = 1040;
@@ -122,6 +144,16 @@ internal sealed class ScanReviewWindow : Window
         fields.Children.Add(_width);
         fields.Children.Add(Label("Высота детали, мм"));
         fields.Children.Add(_height);
+        if (suggestions is not null)
+        {
+            fields.Children.Add(Label($"На изображении найдено возможных отверстий: {suggestions.Holes.Count}. Подсказка по контуру, не по цифрам."));
+            var suggest = new Button { Content = "Подставить примерные отверстия" };
+            AutomationProperties.SetAutomationId(suggest, "ScanSuggestHoles");
+            suggest.Click += (_, _) => ApplySuggestions(suggestions);
+            fields.Children.Add(suggest);
+        }
+        else
+            fields.Children.Add(Label("Уверенной подсказки по контурам нет. Добавьте отверстия вручную."));
         fields.Children.Add(_holes);
         var add = new Button { Content = "Добавить отверстие" };
         AutomationProperties.SetAutomationId(add, "ScanAddHole");
@@ -148,6 +180,30 @@ internal sealed class ScanReviewWindow : Window
 
         _width.TextChanged += InvalidateReview;
         _height.TextChanged += InvalidateReview;
+    }
+
+    private void ApplySuggestions(ScanContourSuggestions suggestions)
+    {
+        try
+        {
+            if (_rows.Count > 0)
+                throw new FormatException("Сначала уберите существующие строки. Подсказка не заменяет введённые отверстия.");
+            var width = Value(_width, "ширина детали");
+            var height = Value(_height, "высота детали");
+            var proposed = suggestions.Convert(width, height);
+            _ = ConfirmedScanPlate.Build(width, height, proposed, true);
+            foreach (var item in proposed)
+            {
+                AddHole();
+                var row = _rows[^1];
+                row.Row.Children.OfType<TextBlock>().First().Text = "Отверстие: проверьте предложенные размеры";
+                row.X.Text = item.Xmm.ToString("0.###", CultureInfo.CurrentCulture);
+                row.Y.Text = item.Ymm.ToString("0.###", CultureInfo.CurrentCulture);
+                row.D.Text = item.DiameterMm.ToString("0.###", CultureInfo.CurrentCulture);
+            }
+            _confirm.IsChecked = false;
+        }
+        catch (FormatException ex) { _error.Text = ex.Message; }
     }
 
     private void AddHole()
