@@ -1,0 +1,79 @@
+name: Verify self-contained Windows OCR candidate
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/portable-ocr-spike.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  portable-ocr:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      VCPKG_PIN: f986b05c3624773d2af153059733ef0e3c01c91b
+      MODEL_PIN: 65727574dfcd264acbb0c3e07860e4e9e9b22185
+      MODEL_SHA256: 7D4322BD2A7749724879683FC3912CB542F19906C83BCC1A52132556427170B2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build static Tesseract without HTTP, archive support or training tools
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'aicutpro-vcpkg'
+          git init $pkg
+          git -C $pkg fetch --depth 1 https://github.com/microsoft/vcpkg.git $env:VCPKG_PIN
+          if ($LASTEXITCODE) { throw 'vcpkg fetch failed' }
+          git -C $pkg checkout --detach FETCH_HEAD
+          if ((git -C $pkg rev-parse HEAD).Trim() -ne $env:VCPKG_PIN) { throw 'Unexpected vcpkg commit' }
+          & (Join-Path $pkg 'bootstrap-vcpkg.bat') -disableMetrics
+          if ($LASTEXITCODE) { throw 'vcpkg bootstrap failed' }
+          Push-Location $pkg
+          try {
+            & .\vcpkg.exe install 'tesseract[core]' 'leptonica[core]' --triplet x64-windows-static --binarysource=clear
+            if ($LASTEXITCODE) { throw 'Static OCR build failed' }
+            & .\vcpkg.exe list
+          } finally {
+            Pop-Location
+          }
+      - name: Stage only the OCR executable and pinned English model (without installing)
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'aicutpro offline OCR'
+          $model = Join-Path $root 'tessdata'
+          New-Item -ItemType Directory -Force $model | Out-Null
+          $exe = Join-Path $root 'tesseract.exe'
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'aicutpro-vcpkg\installed\x64-windows-static\tools\tesseract\tesseract.exe') $exe
+          $eng = Join-Path $model 'eng.traineddata'
+          Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/$env:MODEL_PIN/eng.traineddata" -OutFile $eng
+          if ((Get-FileHash -Algorithm SHA256 $eng).Hash -ne $env:MODEL_SHA256) { throw 'Unexpected OCR model' }
+          Get-FileHash -Algorithm SHA256 $exe, $eng | Format-List
+          $version = (& $exe --version | Out-String)
+          if ($LASTEXITCODE -or $version -match 'libcurl|libarchive') {
+            throw "Unexpected OCR capabilities: $version"
+          }
+          Write-Host $version
+          $licenses = Join-Path $env:RUNNER_TEMP 'aicutpro-vcpkg\installed\x64-windows-static\share'
+          Get-ChildItem $licenses -Filter copyright -Recurse | ForEach-Object { Write-Host $_.Directory.Name }
+      - name: Verify the two-file runtime in the exact reader without installer, PATH or registry setup
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'aicutpro offline OCR'
+          $exe = Join-Path $root 'tesseract.exe'
+          $model = Join-Path $root 'tessdata'
+          foreach ($system in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($system -and (Test-Path (Join-Path $system 'Tesseract-OCR\tesseract.exe'))) {
+              throw 'This runner already has system Tesseract; not a valid test.'
+            }
+          }
+          dotnet build tests/AICutPro.ScanNumber.Checks --configuration Release
+          if ($LASTEXITCODE) { throw 'Reader test failed to build' }
+          $dotnet = (Get-Command dotnet).Source
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:TESSDATA_PREFIX = Join-Path $root 'nonexistent'
+          & $dotnet tests/AICutPro.ScanNumber.Checks/bin/Release/net8.0/AICutPro.ScanNumber.Checks.dll $exe $model
+          if ($LASTEXITCODE) { throw 'Portable OCR did not work independently.' }

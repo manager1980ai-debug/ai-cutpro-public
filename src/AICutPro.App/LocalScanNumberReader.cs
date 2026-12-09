@@ -22,7 +22,7 @@ internal static class LocalScanNumberReader
     }
 
     internal static async Task<ScanNumberCandidate?> ReadAsync(
-        string executable, byte[] scan, ScanImageRegion region)
+        string executable, byte[] scan, ScanImageRegion region, string? tessdataPath = null)
     {
         using var bitmap = SKBitmap.Decode(scan);
         if (bitmap is null || region.ToPixels(bitmap.Width, bitmap.Height) is not { } pixels ||
@@ -51,8 +51,15 @@ internal static class LocalScanNumberReader
                 WorkingDirectory = Path.GetDirectoryName(executable)!
             }
         };
-        foreach (var arg in new[] { "stdin", "stdout", "-l", "eng", "--psm", "7", "tsv" })
+        foreach (var arg in new[] { "stdin", "stdout", "-l", "eng", "--psm", "7" })
             process.StartInfo.ArgumentList.Add(arg);
+        if (tessdataPath is not null)
+        {
+            process.StartInfo.ArgumentList.Add("--tessdata-dir");
+            process.StartInfo.ArgumentList.Add(tessdataPath);
+        }
+        process.StartInfo.ArgumentList.Add("-c");
+        process.StartInfo.ArgumentList.Add("tessedit_create_tsv=1");
         // Use the system installation's own language assets, not an inherited user directory.
         process.StartInfo.Environment.Remove("TESSDATA_PREFIX");
         try
