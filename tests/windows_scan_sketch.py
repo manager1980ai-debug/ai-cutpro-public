@@ -7,7 +7,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 from pywinauto import Desktop
 import win32clipboard
 from windows_sidebar import by_id, wait_main
@@ -153,14 +153,25 @@ def check(executable, source, bundled_ocr=False):
                 mouse.release(coords=finish)
 
         if bundled_ocr:
-            select(0.52, 0.74, 0.97, 0.97)
+            # Reuse the printed label already validated against the exact same
+            # production reader. Select comfortably inside the white margin.
+            select(427 / 760, 241 / 350, 623 / 760, 328 / 350)
+            wait(lambda: control(review, "ScanReadNumber").is_enabled(), "OCR enabled for the mouse selection")
             apply(review, "ScanReadNumber")
-            wait(lambda: "Предложено: 150 мм" in control(review, "ScanReadNumberStatus").window_text(),
-                 "printed width read by bundled OCR")
-            control(review, "ScanPlateWidth").iface_value.SetValue("123")
+            read_status = control(review, "ScanReadNumberStatus")
+            try:
+                wait(lambda: any(f"Предложено: {n} мм" in read_status.window_text()
+                                 for n in ("125.5", "125,5")), "printed width read by bundled OCR")
+            except RuntimeError as err:
+                raise RuntimeError(f"{err}; OCR status={read_status.window_text()!r}; "
+                                   f"selection status={status.window_text()!r}; image bounds={bounds!r}") from err
+            width = control(review, "ScanPlateWidth")
+            if width.iface_value.CurrentValue != "150":
+                raise RuntimeError("OCR changed width before the user requested it")
             apply(review, "ScanApplyReadWidth")
-            if float(control(review, "ScanPlateWidth").iface_value.CurrentValue) != 150:
-                raise RuntimeError("OCR suggestion was not applied to width")
+            wait(lambda: width.iface_value.CurrentValue.replace(",", ".") == "125.5",
+                 "explicitly applied printed width")
+            width.iface_value.SetValue("150")
             print("GUI bundled scan OCR PASS: printed width read from the installed ZIP and applied only on request")
         select(0.02, 0.04, 0.48, 0.96)
         wait(lambda: "Выбранная область: возможных отверстий 1" in status.window_text(),
@@ -195,7 +206,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cutpro-scan-") as temp:
         path = pathlib.Path(temp) / "plate-scan.png"
         bundled = "--bundled-ocr" in sys.argv[2:]
-        image = Image.new("RGB", (760, 340 if bundled else 260), (241, 243, 247))
+        image = Image.new("RGB", (760, 350 if bundled else 260), (241, 243, 247))
         draw = ImageDraw.Draw(image)
         draw.rectangle((40, 30, 340, 230), outline="black", width=2)
         draw.ellipse((112, 162, 128, 178), outline="black", width=2)
@@ -206,7 +217,8 @@ if __name__ == "__main__":
         draw.ellipse((502, 150, 518, 166), outline="black", width=2)
         draw.ellipse((602, 100, 626, 124), outline="black", width=2)
         if bundled:
-            font = ImageFont.truetype(str(pathlib.Path(os.environ["WINDIR"]) / "Fonts/arial.ttf"), 47)
-            draw.text((505, 260), "150", fill="black", font=font)
+            fixture = pathlib.Path(__file__).parent / "AICutPro.ScanNumber.Checks/printed-sizes.png"
+            with Image.open(fixture) as printed:
+                image.paste(printed.crop((0, 0, 198, 94)), (426, 238))
         image.save(path)
         check(pathlib.Path(sys.argv[1]).resolve(strict=True), path, bundled)
