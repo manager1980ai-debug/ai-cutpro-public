@@ -113,6 +113,41 @@ def check(executable, source):
              "explicit confirmation refusal")
         control(review, "ScanPlateWidth").iface_value.SetValue("150")
         control(review, "ScanPlateHeight").iface_value.SetValue("100")
+        # The full page contains two competing views. Select just the left one
+        # through actual mouse input, then confirm the other one is ignored.
+        from PIL import ImageChops
+        from pywinauto import mouse
+        status = control(review, "ScanSelectionStatus")
+        wait(lambda: "Весь лист: уверенной подсказки нет" in status.window_text(),
+             "ambiguous whole-page detection")
+        review.set_focus()
+        screenshot = review.capture_as_image().convert("RGB")
+        diffs = ImageChops.difference(screenshot, Image.new("RGB", screenshot.size,
+                                                             (241, 243, 247))).split()
+        mask = ImageChops.lighter(ImageChops.lighter(diffs[0], diffs[1]), diffs[2]).point(
+            lambda v: 255 if v == 0 else 0)
+        bounds = mask.getbbox()
+        if not bounds:
+            raise RuntimeError("Cannot locate the synthetic image color on screen")
+        x0, y0, x1, y1 = bounds
+        window_rect = review.rectangle()
+
+        def move_point(x, y):
+            return (window_rect.left + x0 + round(x * (x1 - x0)),
+                    window_rect.top + y0 + round(y * (y1 - y0)))
+
+        start = move_point(0.02, 0.04)
+        finish = move_point(0.48, 0.96)
+        mouse.move(coords=start)
+        mouse.press(coords=start)
+        try:
+            mouse.move(coords=finish)
+            time.sleep(0.15)
+        finally:
+            mouse.release(coords=finish)
+        wait(lambda: "Выбранная область: возможных отверстий 1" in status.window_text(),
+             "one hole in the selected left view")
+        print("GUI scan region PASS: mouse isolates one view on a two-view scan")
         apply(review, "ScanSuggestHoles")
         for identity, expected in (("ScanHoleX", 40), ("ScanHoleY", 30), ("ScanHoleDiameter", 8)):
             actual = control(review, identity).iface_value.CurrentValue
@@ -141,12 +176,15 @@ def check(executable, source):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cutpro-scan-") as temp:
         path = pathlib.Path(temp) / "plate-scan.png"
-        image = Image.new("RGB", (380, 260), "white")
+        image = Image.new("RGB", (760, 260), (241, 243, 247))
         draw = ImageDraw.Draw(image)
         draw.rectangle((40, 30, 340, 230), outline="black", width=2)
         draw.ellipse((112, 162, 128, 178), outline="black", width=2)
         draw.text((170, 239), "150", fill="black")
         draw.text((10, 112), "100", fill="black")
         draw.text((138, 155), "D8", fill="black")
+        draw.rectangle((420, 30, 720, 230), outline="black", width=2)
+        draw.ellipse((502, 150, 518, 166), outline="black", width=2)
+        draw.ellipse((602, 100, 626, 124), outline="black", width=2)
         image.save(path)
         check(pathlib.Path(sys.argv[1]).resolve(strict=True), path)

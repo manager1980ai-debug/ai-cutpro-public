@@ -74,7 +74,7 @@ public partial class MainWindow
         bitmap.Save(normalized);
         var imageBytes = normalized.ToArray();
         var suggestions = await System.Threading.Tasks.Task.Run(() => SuggestScanContours(imageBytes));
-        var dialog = new ScanReviewWindow(name, bitmap, suggestions);
+        var dialog = new ScanReviewWindow(name, bitmap, suggestions, region => SuggestScanContours(imageBytes, region));
         var drawing = await dialog.ShowDialog<DxfImportResult?>(this);
         if (drawing is null) return;
 
@@ -91,18 +91,21 @@ public partial class MainWindow
         editor.UpdateSummary();
         editor.Show();
     }
-    private static ScanContourSuggestions? SuggestScanContours(byte[] imageBytes)
+    private static ScanContourSuggestions? SuggestScanContours(byte[] imageBytes, ScanImageRegion? region = null)
     {
         using var pixels = SKBitmap.Decode(imageBytes);
         if (pixels is null) return null;
-        var ratio = Math.Min(1, 960.0 / Math.Max(pixels.Width, pixels.Height));
-        var width = Math.Max(1, (int)Math.Round(pixels.Width * ratio));
-        var height = Math.Max(1, (int)Math.Round(pixels.Height * ratio));
+        var area = region?.ToPixels(pixels.Width, pixels.Height);
+        if (region is not null && area is null) return null;
+        var (left, top, areaWidth, areaHeight) = area ?? (0, 0, pixels.Width, pixels.Height);
+        var ratio = Math.Min(1, 960.0 / Math.Max(areaWidth, areaHeight));
+        var width = Math.Max(1, (int)Math.Round(areaWidth * ratio));
+        var height = Math.Max(1, (int)Math.Round(areaHeight * ratio));
         var mask = new byte[width * height];
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
-            var c = pixels.GetPixel(x * pixels.Width / width, y * pixels.Height / height);
+            var c = pixels.GetPixel(left + x * areaWidth / width, top + y * areaHeight / height);
             mask[y * width + x] = (byte)(c.Alpha > 128 &&
                 (299 * c.Red + 587 * c.Green + 114 * c.Blue) < 150_000 ? 1 : 0);
         }
@@ -120,7 +123,8 @@ internal sealed class ScanReviewWindow : Window
     private readonly StackPanel _holes = new() { Spacing = 6 };
     private readonly List<(StackPanel Row, TextBox X, TextBox Y, TextBox D)> _rows = [];
 
-    public ScanReviewWindow(string name, Bitmap bitmap, ScanContourSuggestions? suggestions)
+    public ScanReviewWindow(string name, Bitmap bitmap, ScanContourSuggestions? suggestions,
+        Func<ScanImageRegion, ScanContourSuggestions?> suggestFromRegion)
     {
         Title = "AI CutPro | Размеры со скана";
         Width = 1040;
@@ -129,8 +133,7 @@ internal sealed class ScanReviewWindow : Window
         MinHeight = 440;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var image = new Image { Source = bitmap, Stretch = Stretch.Uniform };
-        AutomationProperties.SetName(image, "Исходный скан");
+        var image = new ScanImageSelection(bitmap);
         var photo = new DockPanel { Margin = new Thickness(12) };
         var caption = Label(name);
         DockPanel.SetDock(caption, Dock.Top);
@@ -144,16 +147,40 @@ internal sealed class ScanReviewWindow : Window
         fields.Children.Add(_width);
         fields.Children.Add(Label("Высота детали, мм"));
         fields.Children.Add(_height);
-        if (suggestions is not null)
+        fields.Children.Add(Label("Если на листе несколько видов, зажмите мышь и обведите рамкой один вид целиком. Оставьте небольшой отступ вокруг контура детали."));
+        ScanContourSuggestions? active = suggestions;
+        var hint = Label("");
+        AutomationProperties.SetAutomationId(hint, "ScanSelectionStatus");
+        var apply = new Button { Content = "Подставить примерные отверстия" };
+        AutomationProperties.SetAutomationId(apply, "ScanSuggestHoles");
+        apply.Click += (_, _) => { if (active is not null) ApplySuggestions(active); };
+        void UpdateHint(string message, ScanContourSuggestions? value)
         {
-            fields.Children.Add(Label($"На изображении найдено возможных отверстий: {suggestions.Holes.Count}. Подсказка по контуру, не по цифрам."));
-            var suggest = new Button { Content = "Подставить примерные отверстия" };
-            AutomationProperties.SetAutomationId(suggest, "ScanSuggestHoles");
-            suggest.Click += (_, _) => ApplySuggestions(suggestions);
-            fields.Children.Add(suggest);
+            active = value;
+            hint.Text = message;
+            apply.IsVisible = value is not null;
         }
-        else
-            fields.Children.Add(Label("Уверенной подсказки по контурам нет. Добавьте отверстия вручную."));
+        void ShowResult(string area, ScanContourSuggestions? value) =>
+            UpdateHint(value is null
+                ? $"{area}: уверенной подсказки нет. Отверстия можно ввести вручную."
+                : $"{area}: возможных отверстий {value.Holes.Count}. Подсказка по контуру, не по цифрам.", value);
+        var selectionRevision = 0;
+        image.SelectionChanged += async region =>
+        {
+            var revision = ++selectionRevision;
+            InvalidateReview();
+            if (region is not { } selected) { ShowResult("Весь лист", suggestions); return; }
+            UpdateHint("Проверяю выбранную область…", null);
+            var found = await System.Threading.Tasks.Task.Run(() => suggestFromRegion(selected));
+            if (revision == selectionRevision) ShowResult("Выбранная область", found);
+        };
+        var reset = new Button { Content = "Снять выделение" };
+        AutomationProperties.SetAutomationId(reset, "ScanClearSelection");
+        reset.Click += (_, _) => image.ClearSelection();
+        fields.Children.Add(hint);
+        fields.Children.Add(reset);
+        fields.Children.Add(apply);
+        ShowResult("Весь лист", suggestions);
         fields.Children.Add(_holes);
         var add = new Button { Content = "Добавить отверстие" };
         AutomationProperties.SetAutomationId(add, "ScanAddHole");

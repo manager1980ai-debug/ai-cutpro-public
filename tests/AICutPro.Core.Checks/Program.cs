@@ -43,6 +43,14 @@ Assert(ScanContourDetector.Detect(contourMask, 380, 260) is null,
 Assert(ScanContourDetector.Detect(new byte[380 * 260], 380, 260) is null,
     "Blank sketch must not invent suggestions");
 Console.WriteLine("Scan contour suggestion PASS: two circles, real scale, complex page and blank refused");
+var pickView = new ScanImageRegion(0.025, 0.05, 0.475, 0.95);
+Assert(pickView.ToPixels(800, 400) is (20, 20, 360, 360),
+    "Preview selection maps exactly onto original image pixels");
+Assert(new ScanImageRegion(-0.02, 0, 0.48, 1).ToPixels(800, 400) is null &&
+       new ScanImageRegion(0, 0, 0.01, 0.1).ToPixels(800, 400) is null &&
+       new ScanImageRegion(0.5, 0, 0.45, 1).ToPixels(800, 400) is null,
+    "Tiny, reversed and out-of-image selections are rejected");
+
 PreviewPartInspectionChecks.Run();
 WorkspaceRulerChecks.Run();
 
